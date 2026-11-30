@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, shiftOf, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, shiftOf, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istParts, istToday, istRange, istToUtc, addDays } from '../../../functions/src/time';
 import type { Expense } from '../types';
@@ -197,6 +197,7 @@ const sumOf = (xs: { amount: number }[]) => xs.reduce((s, e) => s + Math.round(e
 
 /** Admin only (reads all of that day's orders). */
 async function recomputeDay(date: string) {
+  if ((await getDoc(dayRef(date))).data()?.closed) return; // closed: its bills are gone, the record is the truth
   const snap = await getDocs(query(col('orders'), where('date', '==', date)));
   await setDoc(dayRef(date), { ...daySummary(snap.docs.map(toOrder)), date, updatedAt: serverTimestamp() }, { merge: true });
 }
@@ -217,12 +218,13 @@ async function markPrinted(orderId: string, tableId = '') {
 }
 
 // ---------------- table layout (admin) + live table status (all staff) ----------------
-const FIXTURE_TYPES = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door', 'toilet', 'stairs', 'water', 'tv', 'plant', 'window', 'pillar', 'custom'];
+const FIXTURE_TYPES = ['wall', 'entry', 'exit', 'desk', 'service', 'washbasin', 'kitchen', 'door', 'toilet', 'stairs', 'water', 'tv', 'plant', 'window', 'pillar', 'custom'];
 const SEATS = [2, 4, 6, 8];
 type HallLayout = { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number; label?: string }[] };
 type Layout = { halls: Record<PriceCategory, HallLayout> };
 const emptyHall = (): HallLayout => ({ cols: 6, rows: 8, tables: [], fixtures: [] });
-const asLayout = (d: DocumentData | undefined): Layout => ({ halls: { ac: { ...emptyHall(), ...(d?.halls?.ac ?? {}) }, nonac: { ...emptyHall(), ...(d?.halls?.nonac ?? {}) } } });
+const asHall = (h: Partial<HallLayout> | undefined): HallLayout => { const x = { ...emptyHall(), ...(h ?? {}) }; return { ...x, tables: normalizeTableLabels(x.tables) }; };
+const asLayout = (d: DocumentData | undefined): Layout => ({ halls: { ac: asHall(d?.halls?.ac), nonac: asHall(d?.halls?.nonac) } });
 function readLayout(b: Json): Layout {
   const int = (v: unknown, lo: number, hi: number) => { const n = Number(v); need(Number.isInteger(n) && n >= lo && n <= hi, 'Invalid layout'); return n; };
   const hall = (h: Json | undefined): HallLayout => {
@@ -262,22 +264,38 @@ async function openingCash(from: string, to: string) {
   return { entries: docs.map((d) => ({ date: d.date as string, shift: d.shift as number, amount: d.amount as number, byName: d.byName as string, at: iso(d.at) })), total: sumOf(docs as { amount: number }[]) };
 }
 
-// ---------------- range totals (current month: per day; earlier months: monthly roll-ups) ----------------
+// ---------------- range totals: closed days / months / years + what is still open ----------------
 const monthEnd = (m: string) => addDays(`${addMonths(m, 1)}-01`, -1);
-async function rangeSummary(from: string, to: string): Promise<{ summary: Summary; wholeMonths: boolean }> {
-  const lastPast = addMonths(istToday().slice(0, 7), -1);
-  const [days, months] = await Promise.all([
+type Range = { summary: Summary; halls: PeriodSummary['halls']; wholeMonths: boolean; expensesTotal: number; expenseItems: { name: string; amount: number }[]; openingCash: number };
+/**
+ * Totals for [from, to]. Kept data: one record per closed day (current month), per closed month (current year)
+ * and per closed year — plus today's live bills, expenses and opening cash. A month or year record can only be
+ * counted whole (`wholeMonths` tells the screen when the range cut one in half).
+ */
+async function rangeSummary(from: string, to: string): Promise<Range> {
+  const [days, months, years, exps, cash] = await Promise.all([
     getDocs(query(col('dailyStats'), where('date', '>=', from), where('date', '<=', to))),
-    from.slice(0, 7) <= lastPast
-      ? getDocs(query(col('monthlySummaries'), where('month', '>=', from.slice(0, 7)), where('month', '<=', to.slice(0, 7) < lastPast ? to.slice(0, 7) : lastPast)))
-      : Promise.resolve(null),
+    getDocs(query(col('monthlySummaries'), where('month', '>=', from.slice(0, 7)), where('month', '<=', to.slice(0, 7)))),
+    getDocs(query(col('yearlySummaries'), where('year', '>=', from.slice(0, 4)), where('year', '<=', to.slice(0, 4)))),
+    getDocs(query(col('expenses'), where('date', '>=', from), where('date', '<=', to))),
+    getDocs(query(col('openingCash'), where('date', '>=', from), where('date', '<=', to))),
   ]);
-  const rolled = (months?.docs ?? []).map((d) => d.data() as Summary & { month: string });
-  const seen = new Set(rolled.map((m) => m.month));
-  let s = summarize([]);
-  for (const m of rolled) s = mergeSummaries(s, m);
-  for (const d of days.docs) { const x = d.data() as Summary & { date: string }; if (!seen.has(x.date.slice(0, 7))) s = mergeSummaries(s, x); }
-  return { summary: s, wholeMonths: rolled.some((m) => `${m.month}-01` < from || monthEnd(m.month) > to) };
+  const ys = years.docs.map((d) => d.data() as PeriodSummary & { year: string });
+  const yearSet = new Set(ys.map((y) => y.year));
+  const ms = months.docs.map((d) => d.data() as PeriodSummary & { month: string }).filter((m) => !yearSet.has(m.month.slice(0, 4)));
+  const monthSet = new Set(ms.map((m) => m.month));
+  const ds = days.docs.map((d) => d.data() as PeriodSummary & { date: string }).filter((d) => !yearSet.has(d.date.slice(0, 4)) && !monthSet.has(d.date.slice(0, 7)));
+  let p: PeriodSummary | undefined;
+  for (const x of [...ys, ...ms, ...ds]) p = mergePeriods(p, x);
+  // Not yet closed (today, or a day the admin's phone has not closed yet): live entries.
+  const liveExp = exps.docs.map((d) => d.data() as { description: string; amount: number });
+  const liveCash = cash.docs.map((d) => d.data() as { amount: number });
+  const total = mergePeriods(p, { ...summarize([]), expensesTotal: sumOf(liveExp), expenseItems: groupExpenses(liveExp.map((e) => ({ name: e.description, amount: e.amount }))), openingCash: sumOf(liveCash) });
+  return {
+    summary: mergeSummaries(summarize([]), total), halls: total.halls,
+    wholeMonths: ys.some((y) => `${y.year}-01-01` < from || `${y.year}-12-31` > to) || ms.some((m) => `${m.month}-01` < from || monthEnd(m.month) > to),
+    expensesTotal: total.expensesTotal ?? 0, expenseItems: total.expenseItems ?? [], openingCash: total.openingCash ?? 0,
+  };
 }
 
 // ---------------- backups (gzip in Firestore; Spark has no Cloud Storage) ----------------
@@ -295,46 +313,95 @@ async function saveBackup(name: string, data: unknown) {
   return `backups/${name}`;
 }
 
-/** Monthly retention (was a nightly Cloud Function). Runs on the admin's phone, at most once a day. */
-async function runRollup() {
-  const currentMonth = istToday().slice(0, 7);
-  const cutoff = Timestamp.fromDate(istToUtc(`${currentMonth}-01`));
-  const rolled: Record<string, number> = {};
-  for (;;) {
-    const snap = await getDocs(query(col('orders'), where('createdAt', '<', cutoff), orderBy('createdAt'), limit(400)));
-    if (snap.empty) break;
-    const orders = snap.docs.map(toOrder);
-    const month = orders[0]!.date.slice(0, 7);
-    const docs = snap.docs.filter((_d, i) => orders[i]!.date.slice(0, 7) === month);
-    const chunk = orders.filter((o) => o.date.slice(0, 7) === month);
-    const dates = chunk.map((o) => o.date).sort();
-    await saveBackup(`monthly_${month}_${stamp()}.json`, toExportJson(chunk, dates[0]!, dates.at(-1)!));
-    const ref = doc(db, 'monthlySummaries', month);
-    await runTransaction(db, async (tx) => {
-      const existing = (await tx.get(ref)).data() as Summary | undefined;
-      const fresh = await Promise.all(docs.map((d) => tx.get(d.ref)));
-      const live = fresh.filter((d) => d.exists()).map(toOrder);
-      if (!live.length) return;
-      tx.set(ref, { ...mergeSummaries(existing, summarize(live)), month, updatedAt: serverTimestamp() });
-      fresh.forEach((d) => { if (d.exists()) tx.delete(d.ref); });
-      rolled[month] = (rolled[month] ?? 0) + live.length;
-    });
+/**
+ * Data compaction (runs on the ADMIN's phone/laptop — only the admin may delete):
+ *   day   → when a new day has started, each earlier day becomes ONE record (dailyStats/{date}: totals, per hall,
+ *           per shift, expenses, opening cash) and its bills, expenses and opening-cash entries are deleted;
+ *   month → when a month has ended, its day records become one record (monthlySummaries/{YYYY-MM});
+ *   year  → when a year has ended, its month records become one record (yearlySummaries/{YYYY}), kept for good.
+ * Safe to repeat: a day is marked `closed`; month/year records are written and their parts deleted in one batch.
+ */
+async function compactDay(date: string) {
+  const ref = dayRef(date);
+  const [dayDoc, orders, exps, cash] = await Promise.all([
+    getDoc(ref),
+    getDocs(query(col('orders'), where('date', '==', date))),
+    getDocs(query(col('expenses'), where('date', '==', date))),
+    getDocs(query(col('openingCash'), where('date', '==', date))),
+  ]);
+  const day = dayDoc.data() as (DaySummary & { seq?: number; closed?: boolean }) | undefined;
+  if (day?.closed && !orders.size && !exps.size && !cash.size) return 0;
+  const all = orders.docs.map(toOrder);
+  // First close: totals recomputed from the bills. Already closed (a late offline bill / expense arrived):
+  // bills were already added to the totals when saved, so only the new expenses / cash are added.
+  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}) } as DaySummary;
+  const next = withDayExtras(base, exps.docs.map((d) => d.data() as { description: string; amount: number; time: string }), cash.docs.map((d) => d.data() as { shift: number; amount: number }));
+  // Unprinted bills of that day still holding a table: free the table.
+  for (const o of all) if (o.tableId && o.status === 'confirmed') await freeTable(o.tableId, o.id).catch(() => undefined);
+  const first = writeBatch(db);
+  first.set(ref, clean({ ...next, date, closed: true, updatedAt: null }));
+  first.update(ref, { updatedAt: serverTimestamp() });
+  exps.docs.forEach((d) => first.delete(d.ref));
+  cash.docs.forEach((d) => first.delete(d.ref));
+  const room = Math.max(0, 450 - exps.size - cash.size);
+  orders.docs.slice(0, room).forEach((d) => first.delete(d.ref));
+  await first.commit();
+  for (let i = room; i < orders.size; i += 450) { const b = writeBatch(db); orders.docs.slice(i, i + 450).forEach((d) => b.delete(d.ref)); await b.commit(); }
+  return orders.size;
+}
+
+async function compactPeriods(today: string) {
+  // months: every day record of an ended month → one month record
+  const curMonth = today.slice(0, 7), curYear = today.slice(0, 4);
+  const oldDays = (await getDocs(query(col('dailyStats'), where('date', '<', `${curMonth}-01`)))).docs;
+  const byMonth = new Map<string, typeof oldDays>();
+  for (const d of oldDays) { const m = String(d.data().date).slice(0, 7); byMonth.set(m, [...(byMonth.get(m) ?? []), d]); }
+  for (const [m, ds] of byMonth) {
+    if (ds.some((d) => !d.data().closed)) continue; // a day not closed yet: next run
+    const ref = doc(db, 'monthlySummaries', m);
+    let p = (await getDoc(ref)).data() as PeriodSummary | undefined;
+    for (const d of ds) p = mergePeriods(p, d.data() as PeriodSummary);
+    const batch = writeBatch(db);
+    batch.set(ref, clean({ ...p, month: m, days: ds.length + Number(((await getDoc(ref)).data()?.days) ?? 0) }));
+    ds.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
   }
-  const oldDays = await getDocs(query(col('dailyStats'), where('date', '<', `${currentMonth}-01`)));
-  await Promise.all(oldDays.docs.map((d) => deleteDoc(d.ref)));
-  const stale = await getDocs(query(col('monthlySummaries'), where('month', '<', addMonths(currentMonth, -12))));
-  await Promise.all(stale.docs.map((d) => deleteDoc(d.ref)));
+  // years: every month record of an ended year → one year record
+  const oldMonths = (await getDocs(query(col('monthlySummaries'), where('month', '<', `${curYear}-01`)))).docs;
+  const byYear = new Map<string, typeof oldMonths>();
+  for (const d of oldMonths) { const y = String(d.data().month).slice(0, 4); byYear.set(y, [...(byYear.get(y) ?? []), d]); }
+  for (const [y, msDocs] of byYear) {
+    const ref = doc(db, 'yearlySummaries', y);
+    let p = (await getDoc(ref)).data() as PeriodSummary | undefined;
+    for (const d of msDocs) p = mergePeriods(p, d.data() as PeriodSummary);
+    const batch = writeBatch(db);
+    batch.set(ref, clean({ ...p, year: y }));
+    msDocs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
+async function runCompaction() {
+  const today = istToday();
+  const dates = new Set<string>();
+  const before = (c: string) => getDocs(query(col(c), where('date', '<', today), limit(500)));
+  for (const c of ['orders', 'expenses', 'openingCash']) (await before(c)).docs.forEach((d) => dates.add(String(d.data().date)));
+  (await getDocs(query(col('dailyStats'), where('date', '<', today)))).docs.forEach((d) => { if (!d.data().closed) dates.add(String(d.data().date)); });
+  let bills = 0;
+  for (const d of [...dates].sort()) bills += await compactDay(d);
+  await compactPeriods(today);
   // Old print jobs (TTL policies need billing, so the free plan cleans them here).
   const oldJobs = await getDocs(query(col('printJobs'), where('expiresAt', '<', Timestamp.now()), limit(400)));
   await Promise.all(oldJobs.docs.map((d) => deleteDoc(d.ref)));
-  const result = { currentMonth, rolled, summariesDeleted: stale.docs.map((d) => d.id), printJobsDeleted: oldJobs.size };
-  return result;
+  return { daysClosed: dates.size, billsRemoved: bills, rolled: {} as Record<string, number> };
 }
-function rollupOncePerDay(u: Me) {
-  if (u.role !== 'admin') return;
-  const key = 'srbh.rollupDay', today = istToday();
-  try { if (localStorage.getItem(key) === today) return; localStorage.setItem(key, today); } catch { /* ignore */ }
-  void runRollup().catch((e) => console.warn('monthly roll-up skipped', e));
+/** Admin device: at app start, on the first bill of a new day and at most every 30 minutes otherwise. */
+let compacting: Promise<unknown> | null = null;
+function compactSoon(u: Me, force = false) {
+  if (u.role !== 'admin' || compacting) return;
+  const key = 'srbh.compactAt';
+  try { if (!force && Date.now() - Number(localStorage.getItem(key) ?? 0) < 30 * 60_000) return; localStorage.setItem(key, String(Date.now())); } catch { /* ignore */ }
+  compacting = runCompaction().catch((e) => console.warn('compaction skipped', e)).finally(() => { compacting = null; });
 }
 
 // ---------------- seed (first admin) ----------------
@@ -406,14 +473,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     meCache = null;
     const u = await me(true);
     await updateDoc(users(u.id), { lastLoginAt: serverTimestamp(), lastSeenAt: serverTimestamp() });
-    rollupOncePerDay(u);
+    compactSoon(u, true);
     return { user: publicUser(u.id, u), csrfToken: '' };
   }
   if (key === 'POST /auth/logout') { meCache = null; stopLive(); await signOut(auth); return { ok: true }; }
   if (key === 'GET /auth/me') {
     const u = await me(true);
     if (!u.lastSeenAt || Date.now() - u.lastSeenAt.toMillis() > 3600_000) void updateDoc(users(u.id), { lastSeenAt: serverTimestamp() }).catch(() => undefined);
-    rollupOncePerDay(u);
+    compactSoon(u, true);
     return { user: publicUser(u.id, u), csrfToken: '' };
   }
   if (key === 'POST /auth/change-password') {
@@ -622,14 +689,38 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       };
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
-      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, seq, updatedAt: serverTimestamp() });
+      // A late (offline) bill for an already closed day keeps that day closed (its totals are adjusted, not recounted).
+      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, seq, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
       if (tableId && !busy) tx.set(TABLES(), { t: { [tableId]: { orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at) } } }, { merge: true });
       return { order: asOrder, duplicate: false };
-    });
+    }).then((r) => { if (!r.duplicate && Number((r.order as unknown as { orderNo?: number }).orderNo) === 1) compactSoon(u, true); return r; }); // first bill of a new day → close earlier days
   }
   if (key === 'GET /orders') {
     const r = await queryOrders(await me(), q);
     return { ...r, summary: summarize(r.orders) };
+  }
+  // Shift closing: mark the ticked bills Online and the rest Cash, all at once (waiters: only their own bills).
+  if (key === 'POST /orders/payments') {
+    const u = await me();
+    const ids = (v: unknown) => (Array.isArray(v) ? v : []).map(String).filter((i) => ID.test(i)).slice(0, 500);
+    const online = new Set(ids(b.online)), cash = ids(b.cash).filter((i) => !online.has(i));
+    need(online.size + cash.length > 0, 'No bills selected');
+    let done = 0, skipped = 0;
+    for (const [id, payment] of [...[...online].map((i) => [i, 'online'] as const), ...cash.map((i) => [i, 'cash'] as const)]) {
+      const ok = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(orderRef(id)).catch(() => null);
+        if (!snap?.exists()) return false;
+        const cur = toOrder(snap);
+        if ((u.role === 'waiter' && cur.waiterId !== u.id) || cur.status === 'cancelled' || cur.guest || cur.payment === payment) return false;
+        const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
+        const next = { ...cur, payment };
+        tx.update(orderRef(id), { payment, paidAt: serverTimestamp() });
+        tx.set(dayRef(cur.date), { ...applyToDay(day, cur, next), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
+        return true;
+      }).catch(() => false);
+      if (ok) done++; else skipped++;
+    }
+    return { done, skipped };
   }
   if (key === 'POST /orders/delete') {
     await adminOnly();
@@ -732,8 +823,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const reason = text(b.reason, 200);
       need(reason.length >= 3, 'Give a reason');
       if (o.status === 'cancelled') fail(409, 'Already cancelled');
-      await updateDoc(orderRef(o.id), { status: 'cancelled', cancelReason: reason, cancelledBy: a.id, cancelledAt: serverTimestamp() });
-      await recomputeDay(o.date);
+      await change((cur) => ({ next: { ...cur, status: 'cancelled' }, patch: { status: 'cancelled', cancelReason: reason, cancelledBy: a.id, cancelledAt: serverTimestamp() } }));
       await freeTable(o.tableId, o.id).catch(() => undefined);
       return { ok: true };
     }
@@ -776,15 +866,19 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const date = q.date ?? istToday();
     need(DATE.test(date), 'Date must be YYYY-MM-DD');
     const shift = q.shift === '2' ? 2 : q.shift === '1' ? 1 : shiftOf(istParts(new Date()).time);
-    const admin = u.role === 'admin';
-    const [summary, cash, expenses] = await Promise.all([
-      admin
-        ? queryOrders(u, { from: date, to: date }).then((r) => summarize(r.orders.filter((o) => shiftOf(o.time) === shift)))
-        : getDoc(dayRef(date)).then((d) => (d.data() as DaySummary | undefined)?.shifts?.[String(shift) as '1' | '2'] ?? summarize([])),
+    const admin = u.role === 'admin', sk = String(shift) as '1' | '2';
+    const [day, cash, expenses] = await Promise.all([
+      getDoc(dayRef(date)).then((d) => d.data() as (DaySummary & { closed?: boolean }) | undefined),
       getDoc(cashRef(date, shift)),
       admin ? queryExpenses(u, date, date).then((xs) => xs.filter((e) => shiftOf(e.time) === shift)) : Promise.resolve(null),
     ]);
-    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: (cash.data()?.amount as number | undefined) ?? 0, expensesTotal: expenses ? sumOf(expenses) : null };
+    // Admin + open day: count the bills themselves; otherwise the day record (all a closed day has left).
+    const summary = admin && !day?.closed
+      ? summarize((await queryOrders(u, { from: date, to: date })).orders.filter((o) => shiftOf(o.time) === shift))
+      : day?.shifts?.[sk] ?? summarize([]);
+    const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
+    const spent = expenses ? Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100 : null;
+    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent };
   }
 
   // ===== shared Bluetooth printer: one print station + a queue =====
@@ -881,33 +975,44 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   // ===== dashboard & history (admin) =====
   if (key === 'GET /dashboard') {
     const a = await adminOnly();
+    compactSoon(a);
     const from = q.from ?? istToday(), to = q.to ?? from;
     need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
     need(from <= to, 'Start date is after end date');
     const filtered = !!(q.waiterId || q.tableId || q.menuItemId || q.fromTime || q.toTime || q.status);
     const { start, end } = istRange(from, to);
-    const [range, recent, expenses, cash] = await Promise.all([
-      filtered ? queryOrders(a, q).then((r) => ({ summary: summarize(r.orders), wholeMonths: false })) : rangeSummary(from, to),
+    const [range, recent] = await Promise.all([
+      rangeSummary(from, to),
       getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), orderBy('createdAt', 'desc'), limit(10))),
-      queryExpenses(a, from, to),
-      openingCash(from, to),
     ]);
-    return { from, to, summary: range.summary, wholeMonths: range.wholeMonths, recent: recent.docs.map(toOrder), expensesTotal: sumOf(expenses), openingCash: cash.total };
+    // Filters (waiter / item / time) need the bills themselves: only today's bills still exist.
+    const summary = filtered ? summarize((await queryOrders(a, q)).orders) : range.summary;
+    return { from, to, summary, halls: filtered ? undefined : range.halls, wholeMonths: range.wholeMonths, recent: recent.docs.map(toOrder), expensesTotal: range.expensesTotal, openingCash: range.openingCash };
   }
-  // Admin report totals for any period (earlier months come from the monthly roll-ups).
+  // Admin report totals for any period (closed days / months / years + today).
   if (key === 'GET /report') {
     await adminOnly();
     const from = q.from ?? istToday(), to = q.to ?? from;
     need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
     need(from <= to, 'Start date is after end date');
-    const [range, cash] = await Promise.all([rangeSummary(from, to), openingCash(from, to)]);
-    return { from, to, ...range, openingCash: cash.total };
+    return { from, to, ...(await rangeSummary(from, to)) };
   }
-  if (key === 'GET /monthly') {
+  // Monthly History: this year's closed months (+ this month so far) and every closed year.
+  if (key === 'GET /history' || key === 'GET /monthly') {
     await adminOnly();
-    return (await getDocs(query(col('monthlySummaries'), orderBy('month', 'desc'), limit(12)))).docs.map((d) => ({ ...d.data(), updatedAt: iso(d.data().updatedAt) }));
+    const today = istToday(), curMonth = today.slice(0, 7);
+    const [months, years, days] = await Promise.all([
+      getDocs(query(col('monthlySummaries'), orderBy('month', 'desc'))),
+      getDocs(query(col('yearlySummaries'), orderBy('year', 'desc'))),
+      rangeSummary(`${curMonth}-01`, today),
+    ]);
+    const row = (d: DocumentData) => ({ ...mergeSummaries(summarize([]), d as Summary), expensesTotal: d.expensesTotal ?? 0, openingCash: d.openingCash ?? 0, halls: d.halls ?? {} });
+    const current = { month: curMonth, current: true, ...row({ ...days.summary, expensesTotal: days.expensesTotal, openingCash: days.openingCash, halls: days.halls }) };
+    const monthRows = [current, ...months.docs.filter((d) => d.id !== curMonth).map((d) => ({ month: d.id, ...row(d.data()) }))];
+    if (key === 'GET /monthly') return monthRows;
+    return { months: monthRows, years: years.docs.map((d) => ({ year: d.id, ...row(d.data()) })) };
   }
-  if (key === 'POST /maintenance/rollup') { await adminOnly(); return runRollup(); }
+  if (key === 'POST /maintenance/rollup') { await adminOnly(); return runCompaction(); }
 
   // ===== expense items (the pick-list; one doc config/expenseItems, admin manages) =====
   if (key === 'GET /expense-items') {

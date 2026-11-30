@@ -122,8 +122,8 @@ function Retention() {
   const run = async () => {
     setBusy(true);
     try {
-      const r = await api<{ rolled: Record<string, number> }>('/maintenance/rollup', { method: 'POST' });
-      toast(t('settings.retentionDone', { n: Object.values(r.rolled).reduce((a, b) => a + b, 0) }), 'success');
+      const r = await api<{ daysClosed?: number }>('/maintenance/rollup', { method: 'POST' });
+      toast(t('settings.retentionDone', { n: r.daysClosed ?? 0 }), 'success');
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(false); }
   };
   return (
@@ -159,7 +159,7 @@ function DataManagement() {
         download(new Blob([toJson(r.orders, backupRange.from, backupRange.to)], { type: 'application/json' }), reportFileName('Backup', backupRange.from, backupRange.to, 'json'));
       };
       const ok = await confirm({
-        title: body.mode === 'range' ? (body.to && body.to !== body.from ? t('settings.deleteMonths') : t('settings.deleteDate')) : t('settings.deleteOlder'), danger: true, confirmText: t('common.delete'), requireText: 'DELETE',
+        title: body.mode === 'range' ? (body.to && body.to !== body.from ? t('settings.deleteMonths') : t('settings.deleteDate')) : t('settings.deleteOlder'), danger: true, confirmText: t('common.delete'),
         message: <div className="space-y-3"><p className="font-semibold">{t('settings.affected', { n: dry.count, amount: inr(dry.total) })}</p>
           <button type="button" className="btn-ghost w-full" onClick={backup}>⬇️ {t('settings.backupFirst')}</button></div>,
       });

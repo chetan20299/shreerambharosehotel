@@ -5,6 +5,7 @@ import { useApi, usePendingOps } from '../hooks';
 import { api } from '../services/api';
 import { removePendingOp } from '../services/offlineQueue';
 import { Filters, initialFilters } from '../components/Filters';
+import { Pager, usePaged } from '../components/Pager';
 import { Empty, Field, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { inr, istToday } from '../utils/format';
 import type { Expense } from '../types';
@@ -150,6 +151,7 @@ export default function ExpensesPage() {
   const [when, setWhen] = useState({ date: istToday(), time: istNow() });
   const [saving, setSaving] = useState(false);
   const [manage, setManage] = useState(false);
+  const expPg = usePaged(data?.expenses ?? [], 20, `${f.from}|${f.to}`);
 
   const total = picked.reduce((s, p) => s + (validAmount(amounts[p] ?? '') ? Math.round(Number(amounts[p]) * 100) : 0), 0) / 100;
   const valid = picked.length > 0 && picked.every((p) => validAmount(amounts[p] ?? '')) && when.date && when.time;
@@ -242,7 +244,7 @@ export default function ExpensesPage() {
             <div className="text-lg font-bold text-error tabular-nums" data-testid="expense-total">{inr(data.total)}</div>
           </div>
           <ul className="divide-y divide-line">
-            {data.expenses.map((x) => (
+            {expPg.rows.map((x) => (
               <li key={x.id} className="flex items-center gap-3 py-2">
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold truncate">{x.description}</div>
@@ -255,6 +257,7 @@ export default function ExpensesPage() {
               </li>
             ))}
           </ul>
+          <Pager p={expPg} />
         </section>
       )}
 

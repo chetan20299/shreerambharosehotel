@@ -3,6 +3,8 @@ import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { SlipPreview } from '../components/SlipPreview';
+import { DateStepper } from '../components/DateStepper';
+import { ShiftPayments } from '../components/ShiftPayments';
 import { PrinterStatus, printerErrorKey } from '../components/PrinterStatus';
 import { DEFAULT_SETTINGS } from '../components/BillView';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
@@ -63,9 +65,8 @@ export default function ShiftPage() {
   return (
     <div className="space-y-4">
       <PageHeader title={t('shift.title')} />
-      <div className="card p-3 grid gap-3 sm:grid-cols-[auto_1fr] items-end">
-        <label><span className="label">{t('common.date')}</span>
-          <input type="date" className="input input-dt" max={istToday()} value={date} onChange={(e) => setDate(e.target.value || istToday())} data-testid="shift-date" /></label>
+      <div className="card p-3 grid gap-3 lg:grid-cols-2 items-start">
+        <DateStepper label={t('common.date')} value={date} onChange={setDate} testId="shift-date" />
         <div><span className="label">{t('shift.which')}</span>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('shift.which')}>
             {([1, 2] as const).map((n) => (
@@ -76,6 +77,9 @@ export default function ShiftPage() {
           </div>
         </div>
       </div>
+
+      {/* Closing step 1: mark the Online bills (rest = Cash); step 2: the report below */}
+      <ShiftPayments date={date} shift={shift} onSaved={() => void reload(true)} />
 
       {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : data && (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">

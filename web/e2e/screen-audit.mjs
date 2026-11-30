@@ -85,7 +85,7 @@ async function covered(page) {
     if (dialogs.length) dialogs[dialogs.length - 1].setAttribute('data-audit-top', '');
     const scope = dialogs.length ? '[data-audit-top]' : 'main';
     const ctrls = [...document.querySelectorAll(`${scope} button, ${scope} a[href], ${scope} input, ${scope} select`)]
-      .filter((el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.disabled && !el.closest('[data-testid=floor-plan]') && !el.closest('details:not([open]) > :not(summary)'); }).slice(0, 160);
+      .filter((el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.disabled && !el.closest('[aria-hidden=true]') && !el.closest('[data-testid=floor-plan]') && !el.closest('details:not([open]) > :not(summary)'); }).slice(0, 160);
     for (const el of ctrls) {
       el.scrollIntoView({ block: 'center', inline: 'nearest' });
       await new Promise((r) => requestAnimationFrame(() => r()));
@@ -151,8 +151,9 @@ for (const size of SIZES) {
   await go('/new?hall=ac', 'a06-floor-ac');
   await tap('[data-testid="table-T5"]'); await shot('a07-busy-table-modal'); await close();
   await tap('[data-testid=edit-layout]'); await shot('a08-layout-edit', { noCover: true });
-  await tap('[data-testid=tool-table-6]'); await tap('[data-testid=empty-cell]'); await shot('a09-layout-placed-table', { noCover: true });
-  await tap('[data-testid=tool-custom]'); await tap('[data-testid=empty-cell]'); await shot('a10-layout-custom-name'); await close();
+  await tap('[data-testid=wall-around]'); await shot('a08b-layout-walls', { noCover: true });
+  await tap('[data-testid=tool-table-6]'); await page.locator('[data-testid=empty-cell]').nth(3).click(); await settle(); await shot('a09-layout-placed-table', { noCover: true });
+  await tap('[data-testid=tool-custom]'); await page.locator('[data-testid=empty-cell]').nth(3).click(); await settle(); await shot('a10-layout-custom-name'); await close();
   await tap('[data-testid=tool-select]');
   await page.locator('[data-testid="table-T1"]').click(); await settle(); await shot('a11-layout-selected', { noCover: true });
   await tap('[data-testid=edit-selected]'); await shot('a11b-layout-table-form'); await close();
@@ -176,6 +177,7 @@ for (const size of SIZES) {
   await page.getByRole('button', { name: 'This year' }).click(); await settle();
   await tap('[data-testid=preview-pdf]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a25-report-preview'); await close();
   await go('/shift', 'a26-shift');
+  await page.locator('[data-testid^=close-bill-]').first().click(); await shot('a26a-shift-payments');
   await tap('[data-testid=shift-preview]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a26b-shift-pdf-preview'); await close();
   await tap('[data-testid=shift-2]'); await shot('a27-shift-2');
   await go('/expenses', 'a28-expenses');
@@ -185,6 +187,7 @@ for (const size of SIZES) {
   await go('/users', 'a32-users');
   await tap('[data-testid=add-user]'); await shot('a33-user-form'); await close();
   await go('/history', 'a34-history');
+  await tap('[data-testid=history-years]'); await shot('a34b-history-years');
   await go('/settings', 'a35-settings');
   await tap('[data-testid=profile-button]'); await shot('a36-profile-menu', { viewportOnly: true, noCover: true }); await close();
   if (size.width < 768) { await tap('[data-testid=menu-button]'); await shot('a37-drawer', { viewportOnly: true, noCover: true }); await close(); }

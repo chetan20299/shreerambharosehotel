@@ -81,6 +81,8 @@ service cloud.firestore {
     match /printJobs/{id} { allow read, write: if staff(); }
     match /printStation/{id} { allow read, write: if staff(); }
     match /monthlySummaries/{m} { allow read, write: if admin(); }
+    // One record per ended year (made from its months when the next year starts); kept for good.
+    match /yearlySummaries/{y} { allow read, write: if admin(); }
     match /backups/{name} {
       allow read, write: if admin();
       match /chunks/{i} { allow read, write: if admin(); }

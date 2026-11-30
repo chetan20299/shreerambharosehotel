@@ -6,7 +6,7 @@ import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Loader } from '../components/Brand';
 import { BillView } from '../components/BillView';
-import { Field, Modal, Spinner, useUi } from '../components/ui';
+import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { parseQty } from './OrderEntry';
 import { inr } from '../utils/format';
 import type { Order, Payment } from '../types';
@@ -37,8 +37,9 @@ export function BillPage() {
     <div>
       <div className="mb-4">
         <h1 className="text-2xl font-bold flex flex-wrap items-center gap-2">
+          <BackButton fallback="/orders" />
           {t('bill.billNo')} {order.billNo}
-          {(order.printCount ?? 0) > 0 && <span className="chip bg-secondary-soft text-secondary text-sm" data-testid="print-count">🖨️ {t('bill.printed', { n: order.printCount ?? 0 })}</span>}
+          {(order.printCount ?? 0) > 0 && <span className="chip bg-[#1F5F4A] text-white font-bold text-sm whitespace-nowrap shadow-sm" data-testid="print-count">✓ 🖨️ {t('bill.printed', { n: order.printCount ?? 0 })}</span>}
           {order.guest && <span className="chip bg-accent-soft text-primary-dark text-sm">🎁 {t('bill.guest')}</span>}
         </h1>
         <div className="text-sm text-muted">{[where, order.waiterName, `${order.date.split('-').reverse().join('-')} ${order.time.slice(0, 5)}`].filter(Boolean).join(' · ')}</div>

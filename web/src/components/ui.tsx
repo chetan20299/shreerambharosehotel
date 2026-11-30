@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router';
 import { useI18n } from '../i18n';
 import { ApiError } from '../services/api';
-import { ThaliLoader } from './Brand';
+import { Loader } from './Brand';
 
 /** Modal dialog. Android back button closes it (we push a history entry while open). */
 export function Modal({ open, onClose, title, children, footer }: {
@@ -107,7 +108,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       {/* Phones: toasts at the top (never over the bottom bar, cart bar or a bottom-sheet dialog); larger screens: bottom */}
       <div className="fixed z-50 left-0 right-0 top-[calc(env(safe-area-inset-top)+4.25rem)] md:top-auto md:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
         {toasts.map((x) => (
-          <div key={x.id} role="alert" className={`pointer-events-auto max-w-md w-full rounded-xl px-4 py-3 font-semibold text-white shadow-lg ${x.kind === 'success' ? 'bg-success' : x.kind === 'error' ? 'bg-error' : 'bg-ink'}`}>{x.msg}</div>
+          <div key={x.id} role="alert" className={`pointer-events-none max-w-md w-full rounded-xl px-4 py-3 font-semibold text-white shadow-lg ${x.kind === 'success' ? 'bg-success' : x.kind === 'error' ? 'bg-error' : 'bg-ink'}`}>{x.msg}</div>
         ))}
       </div>
     </Ctx.Provider>
@@ -115,10 +116,29 @@ export function UiProvider({ children }: { children: ReactNode }) {
 }
 export const useUi = () => useContext(Ctx);
 
-export function PageHeader({ title, actions }: { title: ReactNode; actions?: ReactNode }) {
+/**
+ * "← Back": the previous screen of this app, or `fallback` (home) when the app was opened directly on this screen.
+ * `onBack` replaces the default (e.g. ask before leaving an unsaved order).
+ */
+export function BackButton({ fallback = '/', onBack }: { fallback?: string; onBack?: () => void }) {
+  const { t } = useI18n();
+  const nav = useNavigate();
+  const go = () => { if (onBack) return onBack(); if ((history.state?.idx ?? 0) > 0) nav(-1); else nav(fallback, { replace: true }); };
+  return (
+    <button type="button" className="btn-ghost bg-white !min-h-11 !px-3 shrink-0" onClick={go} aria-label={t('common.back')} data-testid="back">
+      <span aria-hidden>←</span><span className="max-[360px]:sr-only">{t('common.back')}</span>
+    </button>
+  );
+}
+
+/** Page title row. Every screen except the home screens shows ← Back (pass `back={false}` on a home screen). */
+export function PageHeader({ title, actions, back = true, onBack }: { title: ReactNode; actions?: ReactNode; back?: boolean; onBack?: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-      <h1 className="text-2xl font-bold">{title}</h1>
+      <div className="flex items-center gap-2 min-w-0">
+        {back && <BackButton onBack={onBack} />}
+        <h1 className="text-2xl font-bold min-w-0">{title}</h1>
+      </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
   );
@@ -166,22 +186,14 @@ export function Spinner({ className = '' }: { className?: string }) {
   return <span aria-hidden className={`inline-block h-4 w-4 rounded-full border-2 border-current border-r-transparent animate-[spin_.7s_linear_infinite] ${className}`} />;
 }
 
-/** Placeholder rows while a list loads (keeps layout stable instead of a blank screen). */
-export function SkeletonList({ rows = 4, tall = false }: { rows?: number; tall?: boolean }) {
-  return (
-    <div className="grid gap-2" aria-busy="true" aria-live="polite">
-      <div className="flex justify-center" data-testid="loader"><ThaliLoader size={84} /></div>
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className={`card p-3 flex items-center gap-3 ${tall ? 'min-h-24' : 'min-h-16'}`}>
-          <div className="flex-1 space-y-2"><div className="h-4 w-1/2 rounded bg-line/80 animate-pulse" /><div className="h-3 w-3/4 rounded bg-line/60 animate-pulse" /></div>
-          <div className="h-10 w-20 rounded-xl bg-line/70 animate-pulse" />
-        </div>
-      ))}
-    </div>
-  );
+/** While a list / page loads: only the hotel loader, in the centre of the screen (same on every device). */
+export function SkeletonList(_: { rows?: number; tall?: boolean }) {
+  const { t } = useI18n();
+  return <div className="min-h-[40dvh]" data-testid="loader-area"><Loader label={t('loader.loading')} /></div>;
 }
 
-/** Placeholder tiles for stat rows / charts. */
-export function SkeletonGrid({ count = 4, className = 'grid-cols-2 lg:grid-cols-4', h = 'h-24' }: { count?: number; className?: string; h?: string }) {
-  return <><div className="flex justify-center mb-2" data-testid="loader"><ThaliLoader size={84} /></div><div className={`grid gap-3 ${className}`} aria-busy="true">{Array.from({ length: count }, (_, i) => <div key={i} className={`card ${h} animate-pulse bg-line/40`} />)}</div></>;
+/** Same as SkeletonList (kept for the grid-shaped screens). */
+export function SkeletonGrid(_: { count?: number; className?: string; h?: string }) {
+  const { t } = useI18n();
+  return <div className="min-h-[40dvh]" data-testid="loader-area"><Loader label={t('loader.loading')} /></div>;
 }

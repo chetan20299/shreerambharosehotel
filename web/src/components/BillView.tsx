@@ -162,8 +162,9 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
       <div className="order-1 md:order-2">
         <SlipPreview id="print-area" lines={lines} paperWidth={s.paperWidth} highlight={result?.kind === 'printed'}>
           {(result?.kind === 'printed' || (order.printCount ?? 0) > 0) && (
-            <span className="print-stamp absolute top-3 right-2 rounded-md border-2 border-success text-success font-black text-xs tracking-widest px-2 py-0.5 bg-white/90" data-testid="printed-stamp">
-              {t('bill.stampPrinted')}{(order.printCount ?? 0) > 1 ? ` ×${order.printCount}` : ''}</span>
+            <div className="mb-2 flex justify-center" data-testid="printed-stamp">
+              <span className="print-stamp rounded-lg bg-[#1F5F4A] text-white font-black text-sm tracking-widest px-3 py-1 shadow">
+                ✓ {t('bill.stampPrinted')}{(order.printCount ?? 0) > 1 ? ` ×${order.printCount}` : ''}</span></div>
           )}
         </SlipPreview>
       </div>

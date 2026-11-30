@@ -135,11 +135,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 /* Connect-printer dialog + printed stamp (BillView.tsx) */
 @keyframes bt-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @keyframes paper-peek { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6px); } }
-@keyframes stamp-in { 0% { transform: scale(2) rotate(-12deg); opacity: 0; } 100% { transform: scale(1) rotate(-12deg); opacity: 1; } }
+@keyframes stamp-in { 0% { transform: scale(1.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
 .bt-pulse, .bt-wave { animation: bt-pulse 1.2s ease-in-out infinite; }
 .bt-w2 { animation-delay: .3s; }
 .anim-paper-peek { animation: paper-peek 1.6s ease-in-out infinite; }
-.print-stamp { transform: rotate(-12deg); animation: stamp-in .35s ease-out both; }
+.print-stamp { display: inline-block; animation: stamp-in .35s ease-out both; } /* printed badge: straight, fully readable */
 @media (prefers-reduced-motion: reduce) { .bt-pulse, .bt-wave, .anim-paper-peek, .print-stamp { animation: none; } }
 
 /* no-zoom inputs: phones zoom into any input under 16px, which breaks the layout. */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildItems, summarize, HttpError, priceOrder, shiftOf, applyToDay, daySummary, mergeSummaries as mergeDay, billNumber, type MenuItem, type Order } from '../../src/orders.js';
+import { buildItems, summarize, HttpError, priceOrder, shiftOf, applyToDay, daySummary, mergeSummaries as mergeDay, billNumber, mergePeriods, withDayExtras, normalizeTableLabels, type MenuItem, type Order } from '../../src/orders.js';
 import { istParts, istRange, addDays } from '../../src/time.js';
 import { hashPassword, verifyPassword, parseCookies, sessionCookie, safeEqual } from '../../src/security.js';
 
@@ -123,6 +123,37 @@ describe('per-hall menu', () => {
   it('an item hidden in a hall cannot be ordered there', () => {
     expect(buildItems([{ menuItemId: 'ac-only', quantity: 1 }], hallMenu, 'ac').total).toBe(220);
     expect(() => buildItems([{ menuItemId: 'ac-only', quantity: 1 }], hallMenu, 'nonac')).toThrow(/not on the Non-AC Hall menu/);
+  });
+});
+
+describe('daily / monthly / yearly closing', () => {
+  const items = buildItems([{ menuItemId: 'thali-full', quantity: 2 }], menu).items; // 260
+  const ac = order({ id: 'a', items, ...priceOrder(items), payment: 'cash', priceCategory: 'ac', time: '12:00:00' });
+  const non = order({ id: 'n', items, ...priceOrder(items, 10), payment: 'online', priceCategory: 'nonac', time: '19:00:00' });
+  it('running day totals keep a per-hall split equal to the bills', () => {
+    let day = applyToDay(undefined, null, ac); day = applyToDay(day, null, non);
+    expect(day.halls?.ac).toMatchObject({ orderCount: 1, totalAmount: 260, cashAmount: 260 });
+    expect(day.halls?.nonac).toMatchObject({ orderCount: 1, totalAmount: 250, onlineAmount: 250, discountAmount: 10 });
+    expect(daySummary([ac, non]).halls?.ac?.totalAmount).toBe(260);
+  });
+  it('closing a day adds expenses and opening cash (per item, per shift)', () => {
+    const d = withDayExtras(daySummary([ac, non]), [{ description: 'Milk', amount: 100, time: '09:00' }, { description: 'Milk', amount: 50, time: '18:30' }, { description: 'Gas', amount: 900, time: '10:00' }], [{ shift: 1, amount: 2000 }]);
+    expect(d).toMatchObject({ expensesTotal: 1050, openingCash: 2000, expensesByShift: { 1: 1000, 2: 50 }, openingCashByShift: { 1: 2000 } });
+    expect(d.expenseItems).toEqual([{ name: 'Gas', amount: 900 }, { name: 'Milk', amount: 150 }]);
+  });
+  it('days → month → year keep every total', () => {
+    const d1 = withDayExtras(daySummary([ac]), [{ description: 'Milk', amount: 100, time: '09:00' }], [{ shift: 1, amount: 500 }]);
+    const d2 = withDayExtras(daySummary([non]), [{ description: 'Milk', amount: 40, time: '09:00' }], []);
+    const month = mergePeriods(mergePeriods(undefined, d1), d2);
+    const year = mergePeriods(mergePeriods(undefined, month), month);
+    expect(month).toMatchObject({ orderCount: 2, totalAmount: 510, cashAmount: 260, onlineAmount: 250, thaliCount: 4, expensesTotal: 140, openingCash: 500 });
+    expect(month.expenseItems).toEqual([{ name: 'Milk', amount: 140 }]);
+    expect(month.halls?.ac?.totalAmount).toBe(260);
+    expect(year).toMatchObject({ orderCount: 4, totalAmount: 1020, expensesTotal: 280, openingCash: 1000 });
+    expect(year.halls?.nonac?.discountAmount).toBe(20);
+  });
+  it('table numbers: T1… per hall; old A1 / 1 labels converted, own names kept', () => {
+    expect(normalizeTableLabels([{ label: 'A1' }, { label: 'A3' }, { label: 'T1' }, { label: 'VIP' }, { label: '2' }]).map((t) => t.label)).toEqual(['T2', 'T3', 'T1', 'VIP', 'T4']);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { Expense, Order, Settings, ShiftReport, Summary } from '../types';
+import type { Order, Settings, ShiftReport, Summary } from '../types';
 import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
 
 // All exported files are English-only, regardless of the UI language.
@@ -42,7 +42,7 @@ export interface Section { title: string; head?: string[]; body: (string | numbe
 export interface ReportModel { title: string; range: string; generated: string; note?: string; sections: Section[] }
 
 /** Sales report: totals, payments, halls, shifts, items; with `expenses` also expenses, net profit and cash in counter. */
-export function reportModel(s: Summary, range: string, opts: { expenses?: Expense[]; openingCash?: number; note?: string } = {}): ReportModel {
+export function reportModel(s: Summary, range: string, opts: { expenses?: { name: string; amount: number }[]; openingCash?: number; note?: string } = {}): ReportModel {
   const n = (v: number | undefined) => v ?? 0;
   const bucketRows = (rows: Summary['byCategory']) => (rows ?? []).map((b) => [b.label, b.orders, n(b.thalis), rs(n(b.discount)), rs(b.amount)]);
   const sections: Section[] = [
@@ -65,9 +65,9 @@ export function reportModel(s: Summary, range: string, opts: { expenses?: Expens
     const net = Math.round((s.totalAmount - spent) * 100) / 100;
     const cash = n(opts.openingCash);
     sections.push(
-      { title: 'Expenses', tone: 'red', head: ['Date', 'Time', 'Expense', 'Added by', 'Amount'], right: [4],
-        body: opts.expenses.length ? opts.expenses.map((e) => [e.date, e.time, ascii(e.description), ascii(e.addedByName), rs(e.amount)]) : [['', '', 'No expenses in this period', '', rs(0)]],
-        foot: ['', '', '', 'Total expenses', rs(spent)] },
+      { title: 'Expenses (item-wise)', tone: 'red', head: ['Expense', 'Amount'], right: [1],
+        body: opts.expenses.length ? opts.expenses.map((e) => [ascii(e.name), rs(e.amount)]) : [['No expenses in this period', rs(0)]],
+        foot: ['Total expenses', rs(spent)] },
       { title: 'Profit', tone: net >= 0 ? 'green' : 'red', summary: true, right: [1], body: [
         ['Net sales', rs(s.totalAmount)], ['Total expenses', `- ${rs(spent)}`], [net >= 0 ? 'Gross profit' : 'Loss', rs(Math.abs(net))],
       ] },

@@ -78,5 +78,8 @@ export function Loader({ label, full = false }: { label?: string; full?: boolean
       {label && <div className="font-semibold text-center text-ink/80">{label.replace(/…$|\.\.\.$/, '')}<span className="loader-dots" aria-hidden /></div>}
     </div>
   );
-  return full ? <div className="fixed inset-0 z-50 grid place-items-center bg-bg/95">{body}</div> : body;
+  // Always in the centre of the screen (phone, tablet, laptop). `full`: startup / blocking work — covers the app.
+  return full
+    ? <div className="fixed inset-0 z-50 grid place-items-center bg-bg/95">{body}</div>
+    : <div className="fixed inset-0 z-20 grid place-items-center pointer-events-none" aria-busy="true">{body}</div>;
 }

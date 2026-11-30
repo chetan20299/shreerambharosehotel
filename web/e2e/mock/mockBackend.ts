@@ -49,7 +49,7 @@ function seed(): DB {
     users, me: null, seq: {}, orders: [], menu, status: {}, cash: [{ date: today, shift: 1, amount: 2000, byName: 'Ramesh Kumar' }],
     layout: { halls: {
       ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }, { id: 'f8', type: 'custom', label: 'Sweets counter', x: 3, y: 0 }] },
-      nonac: { cols: 7, rows: 7, tables: tables('', 6, 10), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }] },
+      nonac: { cols: 7, rows: 7, tables: tables('', 6), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }] },
     } },
     expenses: [
       { id: 'e1', description: 'Vegetables', amount: 1250, date: today, time: '08:30', addedBy: 'ramesh', addedByName: 'Ramesh Kumar' },
@@ -128,13 +128,32 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     admin(); const f = q.from ?? istToday(), t = q.to ?? f;
     return { from: f, to: t, summary: all(f, t), wholeMonths: f < `${istToday().slice(0, 7)}-01`, recent: db.orders.slice(0, 10), expensesTotal: db.expenses.filter((e) => inRange(e, f, t)).reduce((s, e) => s + e.amount, 0), openingCash: db.cash.filter((c) => inRange(c, f, t)).reduce((s, c) => s + c.amount, 0) };
   }
-  if (key === 'GET /report') { admin(); const f = q.from ?? istToday(), t = q.to ?? f; return { from: f, to: t, summary: all(f, t), wholeMonths: f < `${istToday().slice(0, 7)}-01`, openingCash: db.cash.filter((c) => inRange(c, f, t)).reduce((s, c) => s + c.amount, 0) }; }
+  if (key === 'GET /report') {
+    admin(); const f = q.from ?? istToday(), t = q.to ?? f;
+    const ex = db.expenses.filter((e) => inRange(e, f, t));
+    return { from: f, to: t, summary: all(f, t), wholeMonths: false, openingCash: db.cash.filter((c) => inRange(c, f, t)).reduce((s, c) => s + c.amount, 0),
+      expensesTotal: ex.reduce((s, e) => s + e.amount, 0), expenseItems: ex.map((e) => ({ name: e.description, amount: e.amount })) };
+  }
   if (key === 'GET /shift-report') {
     const u = me(); const d = q.date ?? istToday(), sh = q.shift === '2' ? 2 : 1;
     const os = db.orders.filter((o) => o.date === d && shiftOf(o.time) === sh);
     return { date: d, shift: sh, summary: summarize(os), openingCash: db.cash.find((c) => c.date === d && c.shift === sh)?.amount ?? 0, expensesTotal: u.role === 'admin' ? db.expenses.filter((e) => e.date === d && shiftOf(e.time) === sh).reduce((s, e) => s + e.amount, 0) : null };
   }
-  if (key === 'GET /monthly') { admin(); return [{ month: '2026-10', updatedAt: null, ...summarize(db.orders) }]; }
+  if (key === 'GET /monthly' || key === 'GET /history') {
+    admin();
+    const halls = { ac: summarize(db.orders.filter((o) => o.priceCategory === 'ac')), nonac: summarize(db.orders.filter((o) => o.priceCategory !== 'ac')) };
+    const row = { ...summarize(db.orders), expensesTotal: 2350, openingCash: 2000, halls };
+    const months = [{ month: istToday().slice(0, 7), current: true, ...row }, { month: '2026-10', ...row }, { month: '2026-09', ...row }];
+    return key === 'GET /monthly' ? months : { months, years: [{ year: '2025', ...row }] };
+  }
+  if (key === 'POST /orders/payments') {
+    const u = me(); const on = new Set((b.online as string[]) ?? []); let done = 0;
+    for (const id of [...on, ...((b.cash as string[]) ?? [])]) {
+      const i = db.orders.findIndex((o) => o.id === id && (u.role === 'admin' || o.waiterId === u.id) && !o.guest && o.status !== 'cancelled');
+      if (i >= 0) { db.orders[i] = { ...db.orders[i]!, payment: on.has(id) ? 'online' : 'cash' }; done++; }
+    }
+    return { done, skipped: 0 };
+  }
   if (key === 'GET /backups') { admin(); return [{ name: 'monthly_2026-10_backup.json', size: 20480, created: new Date().toISOString() }]; }
   if (key === 'GET /print-station') return { station: null, pending: 0 };
   if (key === 'POST /orders') {

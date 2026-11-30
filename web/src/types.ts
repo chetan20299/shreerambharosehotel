@@ -19,8 +19,8 @@ export interface MenuData { categories: MenuCategory[]; items: MenuItem[] }
 export const priceFor = (m: Pick<MenuItem, 'price' | 'acPrice'>, cat: PriceCategory) => (cat === 'ac' ? m.acPrice ?? m.price : m.price);
 
 export type Payment = 'cash' | 'online';
-export type FixtureType = 'entry' | 'exit' | 'desk' | 'washbasin' | 'kitchen' | 'door' | 'toilet' | 'stairs' | 'water' | 'tv' | 'plant' | 'window' | 'pillar' | 'custom';
-export const FIXTURE_TYPES: FixtureType[] = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door', 'toilet', 'stairs', 'water', 'tv', 'plant', 'window', 'pillar', 'custom'];
+export type FixtureType = 'wall' | 'entry' | 'exit' | 'desk' | 'service' | 'washbasin' | 'kitchen' | 'door' | 'toilet' | 'stairs' | 'water' | 'tv' | 'plant' | 'window' | 'pillar' | 'custom';
+export const FIXTURE_TYPES: FixtureType[] = ['wall', 'entry', 'exit', 'desk', 'service', 'washbasin', 'kitchen', 'door', 'toilet', 'stairs', 'water', 'tv', 'plant', 'window', 'pillar', 'custom'];
 export interface LayoutTable { id: string; label: string; seats: 2 | 4 | 6 | 8; x: number; y: number }
 /** `label`: own name written on the block (required for 'custom', optional to rename any other element). */
 export interface Fixture { id: string; type: FixtureType; x: number; y: number; label?: string }

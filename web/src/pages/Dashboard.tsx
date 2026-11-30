@@ -25,7 +25,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={t('dash.title')} actions={<Link to="/shift" className="btn-ghost bg-white">🧾 {t('shift.title')}</Link>} />
+      <PageHeader back={false} title={t('dash.title')} actions={<Link to="/shift" className="btn-ghost bg-white">🧾 {t('shift.title')}</Link>} />
       <Filters value={f} onChange={setF} times={false} />
       {loading && !data ? <SkeletonGrid count={4} /> : error && !data ? <Empty text={errorText(error)} onRetry={() => reload()} /> : s && data && (
         <>

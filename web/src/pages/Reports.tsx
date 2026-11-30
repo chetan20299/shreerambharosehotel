@@ -4,9 +4,10 @@ import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { Filters, filterQuery, initialFilters, PRESETS, WAITER_PRESETS, type FilterState } from '../components/Filters';
 import { Loader } from '../components/Brand';
-import { Empty, Modal, PageHeader, SkeletonGrid, SkeletonList, Stat, useUi } from '../components/ui';
+import { Empty, Modal, PageHeader, SkeletonList, Stat, useUi } from '../components/ui';
 import { reportModel, reportPdf, shareOrDownload, HOTEL, type ReportModel } from '../exports';
 import { ReportPreview } from '../components/ReportPreview';
+import { Pager, usePaged } from '../components/Pager';
 import { saveReport } from '../utils/saveFolder';
 import { reportName } from '../utils/shift';
 import { api } from '../services/api';
@@ -17,7 +18,7 @@ export const rangeLabel = (f: Pick<FilterState, 'from' | 'to' | 'fromTime' | 'to
   `${f.from}${f.fromTime ? ` ${f.fromTime}` : ''}${f.to !== f.from || f.toTime ? ` to ${f.to}${f.toTime ? ` ${f.toTime}` : ''}` : ''}`;
 
 type OrdersRes = { from: string; to: string; orders: Order[]; summary: Summary };
-type ReportRes = { from: string; to: string; summary: Summary; wholeMonths: boolean; openingCash: number };
+type ReportRes = { from: string; to: string; summary: Summary; wholeMonths: boolean; openingCash: number; expensesTotal: number; expenseItems: { name: string; amount: number }[] };
 
 /**
  * Reports by day / week / month / quarter / year. Admin totals come from the day totals and (for earlier months)
@@ -31,10 +32,11 @@ export default function ReportsPage() {
   const isAdmin = user?.role === 'admin';
   const [f, setF] = useState(initialFilters('today'));
   const timed = !!(f.fromTime || f.toTime || f.waiterId || f.menuItemId);
-  const thisMonth = f.from >= `${istToday().slice(0, 7)}-01`;
+  // Only today's bills are kept (earlier days are closed into totals), so the bill list exists only for today.
+  const hasToday = f.to >= istToday();
   // Admin: fast totals for any period (unless filtered by time/waiter/item → computed from the bills).
   const report = useApi<ReportRes>(isAdmin && !timed ? '/report' : null, { from: f.from, to: f.to });
-  const orders = useApi<OrdersRes>(!isAdmin || timed || thisMonth ? '/orders' : null, filterQuery(f));
+  const orders = useApi<OrdersRes>(!isAdmin || timed || hasToday ? '/orders' : null, filterQuery(f));
   const summary = isAdmin && !timed ? report.data?.summary : orders.data?.summary;
   const range = isAdmin && !timed ? report.data : orders.data;
   const loading = (isAdmin && !timed ? report.loading && !report.data : orders.loading && !orders.data);
@@ -42,11 +44,15 @@ export default function ReportsPage() {
   const [busy, setBusy] = useState(false);
   const [withExpense, setWithExpense] = useState(true);
   const [preview, setPreview] = useState<ReportModel | null>(null);
+  const itemsPg = usePaged(summary?.byItem ?? [], 20, `${f.from}|${f.to}`);
+  const billsPg = usePaged(orders.data?.orders ?? [], 15, JSON.stringify(f));
 
   const build = async () => {
     if (!summary || !range) return null;
     const { from, to } = range; // server-clamped range (waiters: own orders, last 30 days)
-    const expenses = withExpense ? (await api<{ expenses: Expense[] }>('/expenses', { query: { from, to } })).expenses : undefined;
+    // Expenses per item for the period (closed days keep item totals; today's entries are live).
+    const expenses = !withExpense ? undefined : report.data && !timed ? report.data.expenseItems
+      : (await api<{ expenses: Expense[] }>('/expenses', { query: { from, to } })).expenses.map((e) => ({ name: e.description, amount: e.amount }));
     const note = report.data?.wholeMonths && !timed ? 'Earlier months are counted as whole months (monthly totals).' : undefined; // PDF is English
     return reportModel(summary, rangeLabel({ ...f, from, to }), { expenses, openingCash: report.data?.openingCash, note });
   };
@@ -77,7 +83,7 @@ export default function ReportsPage() {
       <PageHeader title={t('reports.title')} />
       <Filters value={f} onChange={setF} admin={isAdmin} presets={isAdmin ? PRESETS : WAITER_PRESETS} />
       {busy && <Loader full label={t('loader.export')} />}
-      {loading ? <div className="space-y-3"><SkeletonGrid count={4} /><SkeletonList rows={4} /></div> : error ? <Empty text={errorText(error)} onRetry={() => { void report.reload(); void orders.reload(); }} /> : s && range && (
+      {loading ? <SkeletonList /> : error ? <Empty text={errorText(error)} onRetry={() => { void report.reload(); void orders.reload(); }} /> : s && range && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
             <Stat label={t('reports.totalOrders')} value={s.orderCount} />
@@ -115,17 +121,18 @@ export default function ReportsPage() {
           <div className="card overflow-x-auto mb-4">
             <table className="w-full text-sm">
               <thead><tr><th className="th">{t('common.item')}</th><th className="th text-right">{t('common.qty')}</th><th className="th text-right">{t('common.amount')}</th></tr></thead>
-              <tbody>{s.byItem.map((i) => <tr key={i.menuItemId}><td className="td">{i.name}{i.isThali ? ' 🍽️' : ''}</td><td className="td text-right tabular-nums">{i.quantity}</td><td className="td text-right tabular-nums">{inr(i.amount)}</td></tr>)}</tbody>
+              <tbody>{itemsPg.rows.map((i) => <tr key={i.menuItemId}><td className="td">{i.name}{i.isThali ? ' 🍽️' : ''}</td><td className="td text-right tabular-nums">{i.quantity}</td><td className="td text-right tabular-nums">{inr(i.amount)}</td></tr>)}</tbody>
             </table>
           </div>
+          <Pager p={itemsPg} testId="items-pager" />
 
           <h2 className="font-bold mb-2">{t('reports.detailed')}</h2>
           {!orders.data ? <Empty text={t('reports.detailMonthOnly')} /> : !orders.data.orders.length ? <Empty text={t('orders.none')} /> : (
-            <div className="card overflow-x-auto">
+            <><div className="card overflow-x-auto">
               <table className="w-full text-sm min-w-[760px]">
                 <thead><tr>{(['bill.billNo', 'common.date', 'common.time', 'common.hall', 'common.table', 'common.item', 'common.qty', 'common.amount', 'pay.title', 'common.total'] as const).map((k) =>
                   <th key={k} className={`th ${['common.qty', 'common.amount', 'common.total'].includes(k) ? 'text-right' : ''}`}>{t(k)}</th>)}</tr></thead>
-                <tbody>{orders.data.orders.flatMap((o) => o.items.map((i, k) => (
+                <tbody>{billsPg.rows.flatMap((o) => o.items.map((i, k) => (
                   <tr key={`${o.id}-${k}`} className={o.status === 'cancelled' ? 'line-through text-muted' : ''}>
                     <td className="td">{k ? '' : o.billNo}</td><td className="td">{k ? '' : o.date}</td><td className="td">{k ? '' : o.time.slice(0, 5)}</td>
                     <td className="td">{k ? '' : o.priceCategory ? t(`hall.${o.priceCategory}`) : ''}</td><td className="td">{k ? '' : o.tableLabel}</td>
@@ -136,6 +143,7 @@ export default function ReportsPage() {
                   </tr>)))}</tbody>
               </table>
             </div>
+            <Pager p={billsPg} testId="bills-pager" /></>
           )}
         </>
       )}

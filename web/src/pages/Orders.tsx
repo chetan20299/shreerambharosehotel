@@ -6,6 +6,7 @@ import { useApi, usePending } from '../hooks';
 import { api } from '../services/api';
 import { removePending, type PendingOrder } from '../services/offlineQueue';
 import { Filters, filterQuery, initialFilters } from '../components/Filters';
+import { Pager, usePaged } from '../components/Pager';
 import { BillView } from '../components/BillView';
 import { Empty, Modal, PageHeader, SkeletonList, useUi } from '../components/ui';
 import { PROVISIONAL } from '../printing/receipt';
@@ -18,7 +19,7 @@ const payMatch = (o: Order, k: PayFilter) => k === 'all' || (o.status !== 'cance
   k === 'guest' ? !!o.guest : k === 'unpaid' ? !o.guest && !o.payment && o.total > 0 : !o.guest && o.payment === k));
 
 const STATUS_CHIP: Record<Order['status'], string> = {
-  confirmed: 'bg-primary-soft text-primary', billed: 'bg-secondary-soft text-secondary', cancelled: 'bg-error/10 text-error',
+  confirmed: 'bg-primary-soft text-primary', billed: 'bg-[#1F5F4A] text-white font-bold', cancelled: 'bg-error/10 text-error',
 };
 
 /** Pending offline order shaped like an order so it can be shown/printed as a PROVISIONAL bill. */
@@ -54,6 +55,7 @@ export function OrdersPage() {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const shown = (data?.orders ?? []).filter((o) => payMatch(o, pay) && (!q.trim() ||
     norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
+  const pg = usePaged(shown, 20, `${JSON.stringify(f)}|${q}|${pay}`);
 
   const discard = async (p: PendingOrder) => {
     if (await confirm({ title: t('net.discard'), message: t('net.discardConfirm', { table: p.tableLabel }), danger: true, confirmText: t('net.discard') })) removePending(p.idempotencyKey);
@@ -70,7 +72,7 @@ export function OrdersPage() {
     try {
       const dry = await Promise.all(chunks.map((c) => send(c, true)));
       const count = dry.reduce((s, d) => s + d.count, 0), total = dry.reduce((s, d) => s + (d.total ?? 0), 0);
-      const ok = await confirm({ title: t('orders.deleteSelected', { n: count }), message: t('settings.affected', { n: count, amount: inr(total) }), danger: true, confirmText: t('common.delete'), requireText: 'DELETE' });
+      const ok = await confirm({ title: t('orders.deleteSelected', { n: count }), message: t('settings.affected', { n: count, amount: inr(total) }), danger: true, confirmText: t('common.delete') });
       if (!ok) return;
       let n = 0, path = '';
       for (const c of chunks) { const r = await send(c, false); n += r.count; path = r.backupPath ?? path; }
@@ -131,7 +133,7 @@ export function OrdersPage() {
           )}
           <div className="mb-3 text-sm font-semibold text-muted">{t('common.orders')}: {data.summary.orderCount} · {t('common.total')}: <span className="text-ink">{inr(data.summary.totalAmount)}</span></div>
           <div className="grid gap-2">
-            {shown.map((o) => (
+            {pg.rows.map((o) => (
               <div key={o.id} className="card p-3 flex items-center gap-3">
                 {isAdmin && <input type="checkbox" className="h-5 w-5 accent-primary" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={o.billNo} />}
                 <Link to={`/orders/${o.id}`} className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
@@ -145,7 +147,7 @@ export function OrdersPage() {
                   <div className="text-right">
                     <div className="font-bold text-lg tabular-nums">{inr(o.total)}{o.discount && !o.guest ? <span className="block text-xs text-error font-semibold">−{inr(o.discount)}</span> : null}</div>
                     <div className="mt-1 flex flex-col items-end gap-1">
-                      <span className={`chip text-xs whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? t('bill.printed', { n: o.printCount ?? 1 }) : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
+                      <span className={`chip text-xs whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? `✓ ${t('bill.printed', { n: o.printCount ?? 1 })}` : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
                       {o.status !== 'cancelled' && <span className={`chip text-xs whitespace-nowrap ${o.guest ? 'bg-accent-soft text-primary-dark' : o.payment === 'cash' ? 'bg-success/15 text-success' : o.payment === 'online' ? 'bg-secondary-soft text-secondary' : 'bg-error/10 text-error'}`}>
                         {o.guest ? `🎁 ${o.guestName || t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
                     </div>
@@ -154,6 +156,7 @@ export function OrdersPage() {
               </div>
             ))}
           </div>
+          <Pager p={pg} />
         </>
       )}
 

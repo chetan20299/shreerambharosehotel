@@ -240,12 +240,27 @@ const prune = (s: Summary): Summary => {
 };
 
 /** dailyStats document: the whole day + one summary per shift (shift report for waiters, who cannot read other waiters' bills). */
-export type DaySummary = Summary & { shifts: Partial<Record<'1' | '2', Summary>> };
+type ShiftKey = '1' | '2';
+/**
+ * Totals of a closed period (one day, month or year) — the only thing kept once its bills are deleted:
+ * the whole hotel + each hall (+ each shift for a day), expenses (total + per item, per shift) and opening cash.
+ */
+export type PeriodSummary = Summary & {
+  halls?: Partial<Record<PriceCategory, Summary>>;
+  expensesTotal?: number; expenseItems?: { name: string; amount: number }[]; expensesByShift?: Partial<Record<ShiftKey, number>>;
+  openingCash?: number; openingCashByShift?: Partial<Record<ShiftKey, number>>;
+};
+/** dailyStats document: the whole day, one summary per shift (shift report for waiters) and per hall. */
+export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>> };
+
+const HALL_KEYS: PriceCategory[] = ['ac', 'nonac'];
+const hallOf = (o: Order) => o.priceCategory ?? 'nonac';
 
 export function daySummary(orders: Order[]): DaySummary {
-  const shifts: DaySummary['shifts'] = {};
+  const shifts: DaySummary['shifts'] = {}, halls: NonNullable<DaySummary['halls']> = {};
   for (const s of ['1', '2'] as const) { const os = orders.filter((o) => String(shiftOf(o.time)) === s); if (os.length) shifts[s] = summarize(os); }
-  return { ...summarize(orders), shifts };
+  for (const h of HALL_KEYS) { const os = orders.filter((o) => hallOf(o) === h); if (os.length) halls[h] = summarize(os); }
+  return { ...summarize(orders), shifts, halls };
 }
 
 /**
@@ -265,5 +280,67 @@ export function applyToDay(day: Partial<DaySummary> | undefined, before: Order |
     const a = after && String(shiftOf(after.time)) === k ? after : null;
     if (b || a) shifts[k] = step(shifts[k], b, a);
   }
-  return { ...step(day as Summary | undefined, before, after), shifts };
+  const halls: NonNullable<DaySummary['halls']> = { ...(day?.halls ?? {}) };
+  for (const h of HALL_KEYS) {
+    const b = before && hallOf(before) === h ? before : null;
+    const a = after && hallOf(after) === h ? after : null;
+    if (b || a) halls[h] = step(halls[h], b, a);
+  }
+  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift };
+  return { ...step(day as Summary | undefined, before, after), shifts, halls, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== undefined)) };
+}
+
+const addNum = (a?: number, b?: number) => Math.round(((a ?? 0) + (b ?? 0)) * 100) / 100;
+const addMap = <K extends string>(a: Partial<Record<K, number>> = {}, b: Partial<Record<K, number>> = {}) => {
+  const out = { ...a } as Partial<Record<K, number>>;
+  for (const [k, v] of Object.entries(b) as [K, number][]) out[k] = addNum(out[k], v);
+  return out;
+};
+/** Expense items grouped by name (amounts added). */
+export function groupExpenses(items: { name: string; amount: number }[]) {
+  const m = new Map<string, number>();
+  for (const i of items) m.set(i.name, addNum(m.get(i.name), i.amount));
+  return [...m.entries()].map(([name, amount]) => ({ name, amount })).sort((x, y) => y.amount - x.amount);
+}
+/** Adds period `b` into `a`: totals, halls, expenses and opening cash (shifts are per day only). */
+export function mergePeriods(a: PeriodSummary | undefined, b: PeriodSummary): PeriodSummary {
+  const base = mergeSummaries(mergeSummaries(summarize([]), a ?? summarize([])), b);
+  const halls: NonNullable<PeriodSummary['halls']> = {};
+  for (const h of HALL_KEYS) if (a?.halls?.[h] || b.halls?.[h]) halls[h] = mergeSummaries(mergeSummaries(summarize([]), a?.halls?.[h] ?? summarize([])), b.halls?.[h] ?? summarize([]));
+  return {
+    ...base, halls,
+    expensesTotal: addNum(a?.expensesTotal, b.expensesTotal),
+    expenseItems: groupExpenses([...(a?.expenseItems ?? []), ...(b.expenseItems ?? [])]),
+    openingCash: addNum(a?.openingCash, b.openingCash),
+  };
+}
+/** Adds a day's expenses / opening cash entries (before those entries are deleted) to its day totals. */
+export function withDayExtras<T extends PeriodSummary>(day: T, expenses: { description: string; amount: number; time: string }[], cash: { shift: number; amount: number }[]): T {
+  const byShift = (xs: { amount: number; shift: ShiftKey }[]) => xs.reduce<Partial<Record<ShiftKey, number>>>((m, x) => ({ ...m, [x.shift]: addNum(m[x.shift], x.amount) }), {});
+  return {
+    ...day,
+    expensesTotal: addNum(day.expensesTotal, expenses.reduce((t, e) => addNum(t, e.amount), 0)),
+    expenseItems: groupExpenses([...(day.expenseItems ?? []), ...expenses.map((e) => ({ name: e.description, amount: e.amount }))]),
+    expensesByShift: addMap(day.expensesByShift, byShift(expenses.map((e) => ({ amount: e.amount, shift: String(shiftOf(e.time)) as ShiftKey })))),
+    openingCash: addNum(day.openingCash, cash.reduce((t, c) => addNum(t, c.amount), 0)),
+    openingCashByShift: addMap(day.openingCashByShift, byShift(cash.map((c) => ({ amount: c.amount, shift: String(c.shift) as ShiftKey })))),
+  };
+}
+
+/**
+ * Tables are numbered T1, T2, … in each hall (AC and Non-AC both start at T1; the hall is always shown with the
+ * table). Labels from older versions (A1, A2 … or 1, 2 …) become T-numbers, keeping the number when it is free.
+ */
+export function normalizeTableLabels<T extends { label: string }>(tables: T[]): T[] {
+  const isT = (l: string) => /^T\d+$/i.test(l.trim());
+  const used = new Set(tables.filter((t) => isT(t.label)).map((t) => t.label.trim().toUpperCase()));
+  const legacy = (l: string) => /^A?\d+$/i.test(l.trim());
+  return tables.map((t) => {
+    if (isT(t.label)) return { ...t, label: t.label.trim().toUpperCase() };
+    if (!legacy(t.label)) return t; // a name the admin chose (e.g. "VIP") stays
+    let label = `T${Number(t.label.replace(/\D/g, ''))}`;
+    for (let n = 1; used.has(label); n++) label = `T${n}`;
+    used.add(label);
+    return { ...t, label };
+  });
 }

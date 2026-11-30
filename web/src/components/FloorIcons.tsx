@@ -28,10 +28,13 @@ export function TableIcon({ look, label, seats }: { look: TableLook; label: stri
 }
 
 const FIX: Record<FixtureType, { bg: string; fg: string; path: string }> = {
+  wall: { bg: '#5D4037', fg: '#8D6E63', path: 'M2 22h60M2 42h60M22 2v20M42 22v20M22 42v20' },
   entry: { bg: '#DCEBE4', fg: '#1F5F4A', path: 'M14 8h18v48H14zM40 32H58M46 24l-8 8 8 8' },
   exit: { bg: '#F9DEDC', fg: '#C62828', path: 'M14 8h18v48H14zM38 32h20M50 24l8 8-8 8' },
   door: { bg: '#F1E7D8', fg: '#6B4A2B', path: 'M18 8h28v48H18zM38 32h2M18 56h28' },
   kitchen: { bg: '#FBEFD3', fg: '#8A3214', path: 'M14 30h36v18a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6zM10 30h44M24 22c0-4 4-4 4-8M34 22c0-4 4-4 4-8' },
+  // Service counter: serving bell on a counter
+  service: { bg: '#FFF3E0', fg: '#E65100', path: 'M14 40a18 18 0 0 1 36 0zM10 40h44M32 22v-4M28 18h8M12 48h40M16 48v8M48 48v8' },
   desk: { bg: '#E3ECF7', fg: '#1D4E89', path: 'M8 26h48v8H8zM12 34v20M52 34v20M22 18h20v8H22zM28 14h8' },
   washbasin: { bg: '#E0F2F1', fg: '#00695C', path: 'M10 30h44a22 22 0 0 1-44 0zM32 30V16h8M40 16v4M26 52h12' },
   toilet: { bg: '#EDE7F6', fg: '#4527A0', path: 'M20 14a5 5 0 1 0 0.1 0M44 14a5 5 0 1 0 0.1 0M14 26h12v12h-3v16h-6V38h-3zM38 26h12l4 16h-5v12h-10V42h-5z' },

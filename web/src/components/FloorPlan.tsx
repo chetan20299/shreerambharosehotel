@@ -7,8 +7,10 @@ import { FixtureIcon, TableIcon, type TableLook } from './FloorIcons';
 import { FIXTURE_TYPES, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
 
 const SEATS = [2, 4, 6, 8] as const;
-const ZOOMS = [2.5, 3.25, 4, 5, 6.25]; // block size in rem (manual zoom)
+const ZOOMS = [2.25, 2.75, 3.25, 3.75, 4.25, 5, 5.75, 6.5]; // block size in rem (manual zoom, finer steps)
 const ZOOM_KEY = 'srbh.layoutZoom';
+/** Equal space between all blocks and around the plan (px). Walls reach across GAP to join into a line. */
+const GAP = 8, PAD = 14;
 type Sel = { kind: 'table' | 'fixture'; id: string };
 /** Editing tool: select/move, place a table with N seats, or place an element. */
 type Tool = { kind: 'select' } | { kind: 'table'; seats: 2 | 4 | 6 | 8 } | { kind: 'fixture'; type: FixtureType };
@@ -20,7 +22,7 @@ function gridSize(h: HallLayout) {
   for (const p of [...h.tables, ...h.fixtures]) { cols = Math.max(cols, p.x + 1); rows = Math.max(rows, p.y + 1); }
   return { cols, rows };
 }
-/** Next free table number T1, T2, … (unique across both halls, so a bill's table number is never ambiguous). */
+/** Next free table number T1, T2, … in this hall (each hall starts at T1; the hall is shown with the table everywhere). */
 export function nextTableLabel(labels: string[]) {
   const used = new Set(labels.map((l) => l.trim().toUpperCase()));
   let n = 1;
@@ -47,8 +49,10 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
   const [tableForm, setTableForm] = useState<LayoutTable | null>(null);
   const [nameForm, setNameForm] = useState<{ id?: string; type: FixtureType; label: string; x: number; y: number } | null>(null);
   const [saving, setSaving] = useState(false);
+  // Zoom is remembered per user on this phone/browser: the plan always opens at the size they chose.
+  const zoomKey = `${ZOOM_KEY}.${userId}`;
   const [userZoom, setUserZoom] = useState<number | null>(() => {
-    try { const z = Number(localStorage.getItem(ZOOM_KEY)); if (ZOOMS.includes(z)) return z; } catch { /* ignore */ }
+    try { const z = Number(localStorage.getItem(`${ZOOM_KEY}.${userId}`)); if (ZOOMS.includes(z)) return z; } catch { /* ignore */ }
     return null;
   });
   const planRef = useRef<HTMLDivElement>(null);
@@ -67,16 +71,16 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
   const { cols, rows } = gridSize(view);
   const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   // Fit: blocks exactly fill the plan width (36–96 px each; a wider hall pans sideways). +/− switch to fixed sizes.
-  const fitPx = Math.max(36, Math.min(96, Math.floor((planWidth - 16 - (cols - 1) * 4) / cols)));
+  const fitPx = Math.max(36, Math.min(96, Math.floor((planWidth - 2 * PAD - (cols - 1) * GAP) / cols)));
   const cellPx = userZoom ? userZoom * remPx : fitPx;
   const zoom = userZoom ?? ZOOMS.reduce((a, z) => (Math.abs(z * remPx - fitPx) < Math.abs(a * remPx - fitPx) ? z : a), ZOOMS[0]!);
   const roomy = cellPx >= 56; // room for the status line under each table
   const setZoomLevel = (dir: 1 | -1) => {
     const n = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoom) + dir))]!;
-    try { localStorage.setItem(ZOOM_KEY, String(n)); } catch { /* ignore */ }
+    try { localStorage.setItem(zoomKey, String(n)); } catch { /* ignore */ }
     setUserZoom(n);
   };
-  const fitToScreen = () => { try { localStorage.removeItem(ZOOM_KEY); } catch { /* ignore */ } setUserZoom(null); };
+  const fitToScreen = () => { try { localStorage.removeItem(zoomKey); } catch { /* ignore */ } setUserZoom(null); };
   const dirty = edit && !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
   const cellMap = useMemo(() => {
     const m = new Map<string, { kind: 'table'; item: LayoutTable } | { kind: 'fixture'; item: Fixture }>();
@@ -87,9 +91,8 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
   const lookOf = (tb: LayoutTable): TableLook => { const b = data.status[tb.id]; return !b ? 'free' : b.waiterId === userId ? 'mine' : 'busy'; };
   const busyCount = saved.tables.filter((x) => data.status[x.id]).length;
   const fixtureName = (f: Pick<Fixture, 'type' | 'label'>) => f.label || t(`fixture.${f.type}`);
-  const otherHall = data.layout.halls[hall === 'ac' ? 'nonac' : 'ac'];
-  const allLabels = () => [...otherHall.tables, ...(draft?.tables ?? [])].map((x) => x.label);
-  const labelTaken = (label: string, id?: string) => [...otherHall.tables, ...(draft?.tables ?? [])]
+  const allLabels = () => (draft?.tables ?? []).map((x) => x.label); // numbers are per hall
+  const labelTaken = (label: string, id?: string) => (draft?.tables ?? [])
     .some((x) => x.id !== id && x.label.trim().toLowerCase() === label.trim().toLowerCase());
 
   // ---------- admin editing (draft of this hall, saved with one PUT of the whole layout) ----------
@@ -113,6 +116,13 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     if ([...view.tables, ...view.fixtures].some((p) => p.x >= nc || p.y >= nr)) { toast(t('layout.notEmpty'), 'error'); return; }
     update((d) => { d.cols = Math.min(40, nc); d.rows = Math.min(60, nr); });
   };
+  /** Wall all around: fills the empty blocks on the outer edge (doors, entries and tables on the edge stay). */
+  const wallAround = () => update((d) => {
+    const taken = new Set([...d.tables, ...d.fixtures].map((p) => `${p.x}:${p.y}`));
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      if ((x === 0 || y === 0 || x === cols - 1 || y === rows - 1) && !taken.has(`${x}:${y}`)) d.fixtures.push({ id: newId('w'), type: 'wall', x, y });
+    }
+  });
   const grow = (d: HallLayout, x: number, y: number) => { d.cols = Math.min(40, Math.max(cols, x + 2)); d.rows = Math.min(60, Math.max(rows, y + 2)); };
   const tapCell = (x: number, y: number) => {
     const hit = cellMap.get(`${x}:${y}`);
@@ -175,6 +185,23 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
           <TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} />
           {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold text-muted truncate px-0.5">
             {edit ? t('tables.seats', { n: tb.seats }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : t('tables.available')}</span>}
+        </button>,
+      );
+    } else if (hit?.kind === 'fixture' && hit.item.type === 'wall') {
+      const f = hit.item, n = (dx: number, dy: number) => cellMap.get(`${x + dx}:${y + dy}`);
+      const isWall = (dx: number, dy: number) => { const c = n(dx, dy); return c?.kind === 'fixture' && c.item.type === 'wall'; };
+      // A wall is a thick line through the block's middle, joined (across the gaps) to neighbouring walls → a border.
+      const style2 = { ...style, marginLeft: isWall(-1, 0) ? -GAP / 2 : 0, marginRight: isWall(1, 0) ? -GAP / 2 : 0, marginTop: isWall(0, -1) ? -GAP / 2 : 0, marginBottom: isWall(0, 1) ? -GAP / 2 : 0 };
+      const T = '32%', M = '34%';
+      const arms = [
+        isWall(-1, 0) && { left: 0, right: M, top: M, bottom: M }, isWall(1, 0) && { left: M, right: 0, top: M, bottom: M },
+        isWall(0, -1) && { top: 0, bottom: M, left: M, right: M }, isWall(0, 1) && { top: M, bottom: 0, left: M, right: M },
+      ].filter(Boolean) as Record<string, string | number>[];
+      cells.push(
+        <button key={`w${f.id}`} style={style2} disabled={!edit} onClick={() => tapCell(x, y)} aria-label={t('fixture.wall')} title={t('fixture.wall')} data-testid="fixture-wall"
+          className={`relative disabled:opacity-100 disabled:cursor-default rounded ${sel?.id === f.id ? 'ring-4 ring-primary z-10' : ''}`}>
+          <span className="absolute rounded-sm bg-[#5D4037]" style={{ left: M, top: M, width: T, height: T }} />
+          {arms.map((a, i) => <span key={i} className="absolute bg-[#5D4037]" style={a} />)}
         </button>,
       );
     } else if (hit?.kind === 'fixture') {
@@ -240,6 +267,7 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
                 ))}
               </div>
               <div className="flex gap-2 overflow-x-auto [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button]:!min-h-10 [&>button]:!py-1 [&>button]:text-sm">
+                <button className="btn-ghost bg-white" onClick={wallAround} data-testid="wall-around">🧱 {t('layout.wallAround')}</button>
                 <button className="btn-ghost bg-white" onClick={() => resize(0, 1)} data-testid="add-row">＋ {t('layout.addRow')}</button>
                 <button className="btn-ghost bg-white" onClick={() => resize(1, 0)} data-testid="add-col">＋ {t('layout.addCol')}</button>
                 <button className="btn-ghost bg-white" onClick={() => resize(0, -1)}>－ {t('layout.removeRow')}</button>
@@ -254,11 +282,12 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
       <div ref={planRef} className={`card overflow-auto overscroll-contain min-h-[16rem] ${edit
         ? 'ring-2 ring-accent max-h-[calc(100dvh-var(--bottom-bar)-21rem)] md:max-h-[calc(100dvh-20rem)]'
         : 'max-h-[calc(100dvh-var(--bottom-bar)-15.5rem)] md:max-h-[calc(100dvh-14rem)]'}`} data-testid="floor-plan">
-        <div className="grid gap-1 p-2 w-max min-w-full"
+        <div className="grid w-max min-w-full"
           style={{
             gridTemplateColumns: `repeat(${cols}, ${cellRem})`, gridTemplateRows: `repeat(${rows}, ${cellRem})`,
             backgroundImage: edit ? undefined : 'radial-gradient(#E3D6BF 1.3px, transparent 1.3px)',
-            backgroundSize: `calc(${cellRem} + 0.25rem) calc(${cellRem} + 0.25rem)`, backgroundPosition: '0.4rem 0.4rem',
+            gap: GAP, padding: PAD,
+            backgroundSize: `calc(${cellRem} + ${GAP}px) calc(${cellRem} + ${GAP}px)`, backgroundPosition: `${PAD - GAP / 2}px ${PAD - GAP / 2}px`,
           }}>
           {cells}
         </div>

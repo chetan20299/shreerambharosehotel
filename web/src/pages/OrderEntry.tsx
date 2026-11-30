@@ -6,7 +6,7 @@ import { useApi } from '../hooks';
 import { api, ApiError } from '../services/api';
 import { addPending, toOrderBody } from '../services/offlineQueue';
 import { Loader } from '../components/Brand';
-import { Field, Modal, Spinner, useUi } from '../components/ui';
+import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
 import { FloorPlan } from '../components/FloorPlan';
 import { OpeningCashCard } from '../components/OpeningCash';
@@ -50,6 +50,7 @@ const useTables = () => useApi<TablesData>('/tables', undefined, { poll: POLL.ta
 
 function HallStep() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const nav = useNavigate();
   const { data } = useTables();
   const freeIn = (h: PriceCategory) => {
@@ -58,7 +59,8 @@ function HallStep() {
   };
   return (
     <div className="space-y-4 max-w-3xl">
-      <h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1>
+      {/* Waiters start here (home); the admin came from the dashboard → Back */}
+      <div className="flex items-center gap-2">{user?.role === 'admin' && <BackButton fallback="/dashboard" />}<h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1></div>
       <OpeningCashCard />
       <p className="text-muted">{t('neworder.choose')}</p>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -102,7 +104,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <button className="btn-ghost !px-3" onClick={() => nav('/new')} aria-label={t('common.back')}>←</button>
+        <BackButton onBack={() => nav('/new')} />
         <h1 className="text-2xl font-bold flex-1 min-w-0">{hall === 'ac' ? '❄️' : '🌀'} {t(`hall.${hall}`)}</h1>
         <button className="btn-ghost bg-white !min-h-11" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('tables.noTable')}</button>
       </div>
@@ -221,7 +223,7 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
   return (
     <div className="pb-24 md:pb-28">
       <div className="flex items-center gap-2 mb-4">
-        <button className="btn-ghost !px-3" onClick={leave} aria-label={t('common.back')}>←</button>
+        <BackButton onBack={leave} />
         <div className="min-w-0">
           <h1 className="text-2xl font-bold">{addTo ? `${t('bill.addItem')} · ${t('bill.billNo')} ${sp.get('bill') ?? ''}` : t('tables.newOrder')}</h1>
           {where && <div className="text-sm font-semibold text-primary" data-testid="order-where">{where}</div>}
