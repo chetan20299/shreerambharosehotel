@@ -11,7 +11,9 @@ import { LanguagePicker } from '../components/LanguagePicker';
 import { useUi } from '../components/ui';
 import { PrinterStatus } from '../components/PrinterStatus';
 import { usePrinter } from '../printing/printer';
+import { applyUpdate, useUpdateReady } from '../utils/appUpdate';
 import { InstallApp } from '../components/InstallApp';
+import { versionText } from '../components/AppUpdate';
 import { Icon, type IconName } from '../components/Icon';
 import type { User } from '../types';
 
@@ -36,14 +38,13 @@ const initials = (name = '') => name.split(/\s+/).map((w) => w.replace(/[^\p{L}\
 /** A new app version is ready: update when convenient (updating reloads the page, which drops the printer link). */
 function UpdateBanner() {
   const { t } = useI18n();
-  const [ready, setReady] = useState(() => !!(window as { srbhUpdate?: () => void }).srbhUpdate);
+  const ready = useUpdateReady();
   const printing = usePrinter().status === 'printing'; // never reload in the middle of a print
-  useEffect(() => { const on = () => setReady(true); addEventListener('srbh:update', on); return () => removeEventListener('srbh:update', on); }, []);
   if (!ready) return null;
   return (
     <div className="bg-secondary text-white px-4 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="update-banner">
       <span>✨ {t('app.updateReady')}</span>
-      <button className="btn !min-h-10 !py-1 bg-white text-secondary" disabled={printing} onClick={() => (window as { srbhUpdate?: () => void }).srbhUpdate?.()}>{t('app.updateNow')}</button>
+      <button className="btn !min-h-10 !py-1 bg-white text-secondary" disabled={printing} onClick={applyUpdate}>{t('app.updateNow')}</button>
     </div>
   );
 }
@@ -105,6 +106,7 @@ function ProfileMenu({ onLogout }: { onLogout: () => void }) {
           <div className="mt-4"><div className="label">{t('lang.label')}</div><LanguagePicker /></div>
           <Link to="/settings" className="btn-ghost w-full mt-3" role="menuitem">⚙️ {t('profile.account')}</Link>
           <button className="btn-ghost w-full mt-2 text-error" onClick={onLogout} role="menuitem" data-testid="logout">🚪 {t('nav.logout')}</button>
+          <Link to="/settings" className="block mt-3 text-center text-xs text-muted tabular-nums" data-testid="profile-version">{t('update.installed')}: {versionText()}</Link>
         </div>
       )}
     </div>
@@ -282,6 +284,7 @@ export function AppLayout() {
               <div data-testid="drawer-printer"><PrinterStatus variant="card" /></div>
               <LanguagePicker />
               <button className="btn-ghost w-full text-error" onClick={doLogout}><Icon name="logout" className="h-5 w-5" /> {t('nav.logout')}</button>
+              <p className="text-center text-xs text-muted tabular-nums">{t('update.installed')}: {versionText()}</p>
             </div>
           </div>
         </div>

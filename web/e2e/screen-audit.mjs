@@ -188,7 +188,8 @@ for (const size of SIZES) {
   await go('/settings', 'a35-settings');
   await tap('[data-testid=profile-button]'); await shot('a36-profile-menu', { viewportOnly: true, noCover: true }); await close();
   if (size.width < 768) { await tap('[data-testid=menu-button]'); await shot('a37-drawer', { viewportOnly: true, noCover: true }); await close(); }
-  await page.evaluate(() => { window.srbhUpdate = () => {}; dispatchEvent(new Event('srbh:update')); }); await shot('a38-update-banner', { viewportOnly: true, noCover: true });
+  await page.evaluate(() => window.__srbhUpdateReady()); await shot('a38-update-banner', { viewportOnly: true, noCover: true });
+  await go('/settings'); await page.evaluate(() => window.__srbhUpdateReady()); await page.locator('[data-testid=app-update]').scrollIntoViewIfNeeded(); await shot('a39-settings-update-ready');
 
   // ---------- waiter ----------
   await login('ramesh');

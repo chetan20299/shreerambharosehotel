@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { buildReceipt, toBase64 } from './escpos';
 import { printable, receiptLines, type Copy, type Line } from './receipt';
 import type { Order, Settings } from '../types';
+import { isIntentionalReload } from '../utils/appUpdate';
 
 /**
  * Bluetooth printer service with observable connection state.
@@ -205,6 +206,7 @@ export function restorePrinter(): Promise<boolean> {
 // A page refresh always closes the Bluetooth link (browser rule). While a printer is connected, ask before leaving.
 if (typeof window !== 'undefined') {
   addEventListener('beforeunload', (e) => {
+    if (isIntentionalReload()) return; // Update now / Reload app: the user chose to restart
     if (state.status === 'connected' || state.status === 'printing') { e.preventDefault(); e.returnValue = ''; }
   });
 }

@@ -2,9 +2,16 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
+import pkg from './package.json' with { type: 'json' };
+
+const BUILD = new Date().toISOString();
 
 export default defineConfig({
+  // App version (package.json) + build time: shown in Settings → App update, and published as /version.json so a
+  // phone can tell whether a newer version is live.
+  define: { __APP_VERSION__: JSON.stringify(pkg.version), __APP_BUILD__: JSON.stringify(BUILD) },
   plugins: [
+    { name: 'version-json', generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: pkg.version, build: BUILD }) }); } },
     react(),
     tailwindcss(),
     VitePWA({

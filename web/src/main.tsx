@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
+import { setRegistration, setUpdateReady } from './utils/appUpdate';
 import './index.css';
 import { Root } from './App';
 import './components/InstallApp'; // capture the install prompt before any screen mounts
@@ -10,8 +11,11 @@ import './components/InstallApp'; // capture the install prompt before any scree
 // tablet left open all day still learns about a new version.
 const updateSW = registerSW({
   immediate: true,
-  onNeedRefresh: () => { (window as { srbhUpdate?: () => void }).srbhUpdate = () => void updateSW(true); dispatchEvent(new Event('srbh:update')); },
-  onRegisteredSW: (_url, reg) => { if (reg) setInterval(() => { if (navigator.onLine) void reg.update().catch(() => undefined); }, 60 * 60_000); },
+  onNeedRefresh: () => setUpdateReady(() => updateSW(true)),
+  onRegisteredSW: (_url, reg) => {
+    setRegistration(reg);
+    if (reg) setInterval(() => { if (navigator.onLine) void reg.update().catch(() => undefined); }, 60 * 60_000);
+  },
 });
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);
 document.getElementById('splash')?.remove();

@@ -31,8 +31,14 @@ export function InstallApp({ className = 'chip gap-2 bg-primary text-white min-h
   };
   return (
     <>
-      <button className={className} onClick={install} data-testid="install-app">📲 <span>{t('app.install')}</span></button>
+      <button className={className} onClick={install} data-testid="install-app">
+        <img src="/pwa-192x192.png" alt="" className="h-6 w-6 rounded-md bg-white/20" /><span>{t('app.install')}</span></button>
       <Modal open={help} onClose={() => setHelp(false)} title={t('app.install')}>
+        {/* The icon the app gets on the home screen */}
+        <div className="flex items-center gap-3 mb-4 rounded-xl bg-bg p-3">
+          <img src="/pwa-192x192.png" alt="" className="h-16 w-16 rounded-2xl shadow" />
+          <p className="text-sm text-muted">{t('install.iconNote')}</p>
+        </div>
         <ol className="list-decimal pl-5 space-y-2 font-semibold" data-testid="install-steps">
           {isIos()
             ? <><li>{t('install.ios1')}</li><li>{t('install.ios2')}</li><li>{t('install.done')}</li></>

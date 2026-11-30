@@ -579,6 +579,18 @@ export const en = {
   'shift.previewPdf': 'Preview PDF',
   'shift.whatsappHelp': 'WhatsApp opens with the report ready — choose any chat to send it.',
   'shift.short': 'Shift',
+  'update.title': 'App update',
+  'update.available': 'New version ready',
+  'update.latest': 'Latest version',
+  'update.check': 'Check for updates',
+  'update.checking': 'Checking for updates',
+  'update.reload': 'Reload app',
+  'update.help': 'Updating restarts the app (a few seconds). The printer reconnects by itself if auto-reconnect is On.',
+  'update.unsupported': 'A newer version is online. Tap “Reload app” to get it.',
+  'update.waitPrint': 'A bill is printing — update after it finishes.',
+  'update.installed': 'Version on this phone',
+  'update.live': 'Latest version online',
+  'install.iconNote': 'The app appears on your home screen with this hotel logo. If an old icon still shows, remove the app from the home screen and install it again.',
 } as const;
 
 export type Key = keyof typeof en;

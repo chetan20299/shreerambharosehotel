@@ -6,6 +6,7 @@ import { api } from '../services/api';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { PrinterStatus } from '../components/PrinterStatus';
 import { PrintStationCard } from '../components/PrintStation';
+import { AppUpdateCard } from '../components/AppUpdate';
 import { DEFAULT_SETTINGS } from '../components/BillView';
 import { Field, PageHeader, useUi } from '../components/ui';
 import { download, toJson, reportFileName } from '../exports';
@@ -29,6 +30,7 @@ export function SettingsPage() {
       <Section title={t('printer.title')}><PrinterStatus variant="card" /><p className="text-sm text-muted mt-2">{t('printer.tips')}</p></Section>
       <Section title={t('station.title')}><PrintStationCard /></Section>
       <ReportFolder />
+      <Section title={t('update.title')}><AppUpdateCard /></Section>
       <ChangePassword />
       {isAdmin && <><HotelSettings /><Retention /><DataManagement /><Logs /></>}
     </div>
