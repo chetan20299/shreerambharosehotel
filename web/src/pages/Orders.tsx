@@ -55,7 +55,7 @@ export function OrdersPage() {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const shown = (data?.orders ?? []).filter((o) => payMatch(o, pay) && (!q.trim() ||
     norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
-  const pg = usePaged(shown, 20, `${JSON.stringify(f)}|${q}|${pay}`);
+  const pg = usePaged(shown, 10, `${JSON.stringify(f)}|${q}|${pay}`); // 10 bills per page, newest first
 
   const discard = async (p: PendingOrder) => {
     if (await confirm({ title: t('net.discard'), message: t('net.discardConfirm', { table: p.tableLabel }), danger: true, confirmText: t('net.discard') })) removePending(p.idempotencyKey);

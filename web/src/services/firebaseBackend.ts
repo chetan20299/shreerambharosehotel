@@ -983,7 +983,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const { start, end } = istRange(from, to);
     const [range, recent] = await Promise.all([
       rangeSummary(from, to),
-      getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), orderBy('createdAt', 'desc'), limit(10))),
+      getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), orderBy('createdAt', 'desc'), limit(5))), // Dashboard: latest 5 bills
     ]);
     // Filters (waiter / item / time) need the bills themselves: only today's bills still exist.
     const summary = filtered ? summarize((await queryOrders(a, q)).orders) : range.summary;

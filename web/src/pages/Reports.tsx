@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
@@ -45,7 +45,9 @@ export default function ReportsPage() {
   const [withExpense, setWithExpense] = useState(true);
   const [preview, setPreview] = useState<ReportModel | null>(null);
   const itemsPg = usePaged(summary?.byItem ?? [], 20, `${f.from}|${f.to}`);
-  const billsPg = usePaged(orders.data?.orders ?? [], 15, JSON.stringify(f));
+  // Detailed transactions: newest first, 10 bills per page.
+  const latestFirst = useMemo(() => [...(orders.data?.orders ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || Number(b.billNo) - Number(a.billNo)), [orders.data]);
+  const billsPg = usePaged(latestFirst, 10, JSON.stringify(f));
 
   const build = async () => {
     if (!summary || !range) return null;

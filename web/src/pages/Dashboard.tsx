@@ -103,7 +103,7 @@ export default function DashboardPage() {
                   <Link to="/orders" className="text-sm font-semibold text-primary">{t('nav.orders')} →</Link>
                 </div>
                 <ul className="divide-y divide-line">
-                  {data.recent.slice(0, 6).map((o) => (
+                  {data.recent.slice(0, 5).map((o) => ( // latest 5 only
                     <li key={o.id}>
                       <Link to={`/orders/${o.id}`} className={`flex items-center justify-between gap-2 py-2 ${o.status === 'cancelled' ? 'opacity-60 line-through' : ''}`}>
                         <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{o.time.slice(0, 5)}{o.tableLabel ? ` · ${o.tableLabel}` : ''} · {o.waiterName}</span></span>
