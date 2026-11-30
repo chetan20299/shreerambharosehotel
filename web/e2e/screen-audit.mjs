@@ -33,6 +33,19 @@ function inspect(touch) {
     const r = el.getBoundingClientRect();
     if ((r.right > W + 1 || r.left < -1) && !clippedByAncestor(el) && getComputedStyle(el).position !== 'fixed') out.push(`STICKS-OUT: ${name(el)} [${Math.round(r.left)}→${Math.round(r.right)} of ${W}]`);
   }
+  // Bottom reach: scrolled to the very end, the last thing on the screen must sit fully above the bottom bar(s).
+  {
+    const bar = [...document.querySelectorAll('[data-testid=bottom-nav], .fixed.bottom-0, [class*="bottom-[var(--bottom-bar)]"]')]
+      .filter((e) => visible(e) && getComputedStyle(e).position === 'fixed' && !e.closest('[role=dialog]'));
+    const top = Math.min(H, ...bar.map((e) => e.getBoundingClientRect().top));
+    const main = document.querySelector('main');
+    if (main && !document.querySelector('[role=dialog]')) {
+      const saved = scrollY; scrollTo(0, document.documentElement.scrollHeight);
+      const last = [...main.querySelectorAll('*')].filter((e) => visible(e) && !e.children.length && getComputedStyle(e).position !== 'fixed' && !e.closest('.fixed')).pop();
+      if (last && last.getBoundingClientRect().bottom > top + 1) out.push(`BOTTOM-HIDDEN: ${name(last)} ends at ${Math.round(last.getBoundingClientRect().bottom)} but bars start at ${Math.round(top)}`);
+      scrollTo(0, saved);
+    }
+  }
   // Boxes that need sideways scrolling to show everything (chip rows and the floor plan are meant to; tables usually not).
   for (const el of document.querySelectorAll('body *')) {
     if (!visible(el) || el.closest('[role=tablist], [data-testid=floor-plan], [data-testid=layout-toolbar], .sr-only')) continue;
@@ -135,11 +148,13 @@ for (const size of SIZES) {
   await go('/new', 'a04-new-hall');
   await tap('[data-testid=opening-cash-edit]'); await shot('a05-opening-cash-modal'); await close();
   await go('/new?hall=ac', 'a06-floor-ac');
-  await tap('[data-testid="table-A5"]'); await shot('a07-busy-table-modal'); await close();
+  await tap('[data-testid="table-T5"]'); await shot('a07-busy-table-modal'); await close();
   await tap('[data-testid=edit-layout]'); await shot('a08-layout-edit', { noCover: true });
-  await tap('[data-testid=empty-cell]'); await shot('a09-layout-add-modal');
-  await tap('[data-testid=add-table-here]'); await shot('a10-layout-table-form'); await close(); await close();
-  await page.locator('[data-testid="table-A1"]').click(); await settle(); await shot('a11-layout-selected', { noCover: true });
+  await tap('[data-testid=tool-table-6]'); await tap('[data-testid=empty-cell]'); await shot('a09-layout-placed-table', { noCover: true });
+  await tap('[data-testid=tool-custom]'); await tap('[data-testid=empty-cell]'); await shot('a10-layout-custom-name'); await close();
+  await tap('[data-testid=tool-select]');
+  await page.locator('[data-testid="table-T1"]').click(); await settle(); await shot('a11-layout-selected', { noCover: true });
+  await tap('[data-testid=edit-selected]'); await shot('a11b-layout-table-form'); await close();
   await page.getByRole('button', { name: 'Done' }).last().click(); await settle();
   await go('/new?hall=nonac', 'a12-floor-nonac');
   await go('/new?hall=ac&table=tA3', 'a13-menu-empty');
@@ -154,12 +169,13 @@ for (const size of SIZES) {
   await tap('[data-testid=pay-cash]'); await shot('a18-bill-paid-cash');
   await tap('[data-testid=bill-edit]'); await shot('a19-edit-bill-modal');
   await page.fill('[data-testid=edit-discount]', '50'); await tap('[data-testid=edit-save]'); await shot('a20-bill-discount');
-  await tap('[data-testid=guest-toggle]'); await shot('a21-guest-confirm'); await page.getByRole('dialog').getByRole('button', { name: /Guest bill/ }).click(); await settle(); await shot('a22-bill-guest');
+  await tap('[data-testid=guest-toggle]'); await page.fill('[data-testid=guest-name-input]', 'Sharma ji (owner friend)'); await shot('a21-guest-name'); await tap('[data-testid=guest-save]'); await shot('a22-bill-guest');
   await go('/orders', 'a23-orders');
   await go('/reports', 'a24-reports');
   await page.getByRole('button', { name: 'This year' }).click(); await settle();
   await tap('[data-testid=preview-pdf]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a25-report-preview'); await close();
   await go('/shift', 'a26-shift');
+  await tap('[data-testid=shift-preview]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a26b-shift-pdf-preview'); await close();
   await tap('[data-testid=shift-2]'); await shot('a27-shift-2');
   await go('/expenses', 'a28-expenses');
   await tap('[data-testid=manage-items]'); await shot('a29-expense-items-modal'); await close();
@@ -180,7 +196,7 @@ for (const size of SIZES) {
   await go('/new?hall=nonac&table=none', 'w03-menu-no-table');
   await go('/orders', 'w04-orders');
   await page.locator('main a[href^="/orders/"]').first().click(); await page.waitForLoadState('networkidle'); await shot('w05-bill-printed-locked');
-  await go('/reports', 'w06-reports');
+  await page.goto(BASE + '/reports'); await page.waitForURL(/\/new/); // waiters: no Export Reports
   await go('/shift', 'w07-shift');
   await go('/expenses', 'w08-expenses');
   await go('/settings', 'w09-account');

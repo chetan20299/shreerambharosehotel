@@ -1,23 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 128" width="520" height="128"><style>@import url('https://fonts.googleapis.com/css2?family=Rozha+One&amp;family=Hind+Vadodara:wght@500;700&amp;display=swap');</style>
     <g transform="translate(0 0) scale(0.25)">
-  <circle cx="256" cy="256" r="240" fill="#B4441B" />
-  <circle cx="256" cy="256" r="222" fill="none" stroke="#E2A62B" stroke-width="6"/>
-  <circle class="logo-ring" cx="256" cy="256" r="206" fill="none" stroke="#E2A62B" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 18" opacity="0.75"/>
-  <g transform="translate(0 -22)">
-    <path class="logo-bow" pathLength="100" d="M108 286 Q256 40 404 286" fill="none" stroke="#E2A62B" stroke-width="18" stroke-linecap="round"/>
-    <path d="M108 286 q-8 14 -30 18 M404 286 q8 14 30 18" fill="none" stroke="#E2A62B" stroke-width="14" stroke-linecap="round"/>
-    <g class="logo-steam" fill="none" stroke="#FBF6EE" stroke-width="10" stroke-linecap="round">
-      <path d="M206 262 c-16 -18 16 -34 0 -56"/><path d="M256 252 c-16 -20 16 -38 0 -64"/><path d="M306 262 c-16 -18 16 -34 0 -56"/>
-    </g>
-    <path d="M138 286 H374 A118 118 0 0 1 138 286 Z" fill="#FBF6EE" />
-    <rect x="126" y="276" width="260" height="22" rx="11" fill="#E2A62B"/>
-    <g fill="#B4441B">
-      <path d="M253 300 C244 300 237 314 235 330 C233 346 230 356 222 366 C218 372 223 379 231 376 C241 372 250 366 253 360 Z"/>
-      <path d="M 259 300 C 268 300 275 314 277 330 C 279 346 282 356 290 366 C 294 372 289 379 281 376 C 271 372 262 366 259 360 Z"/>
-    </g>
-    <path d="M241 344 q-7 6 -5 16 M271 344 q7 6 5 16" fill="none" stroke="#FBF6EE" stroke-width="3" stroke-linecap="round"/>
-    <rect x="222" y="382" width="68" height="8" rx="4" fill="#E2A62B"/>
-    <rect x="212" y="398" width="88" height="16" rx="8" fill="#E2A62B"/>
-  </g></g>
+  <defs><path id="lt" d="M80 256 A176 176 0 0 1 432 256"/><path id="lb" d="M44 256 A212 212 0 0 0 468 256"/></defs>
+  <circle cx="256" cy="256" r="250" fill="#B4441B" />
+  <circle cx="256" cy="256" r="236" fill="none" stroke="#E2A62B" stroke-width="6"/>
+  <circle cx="256" cy="256" r="148" fill="none" stroke="#E2A62B" stroke-width="5"/>
+  <text font-family="Rozha One, Georgia, serif" font-size="47" fill="#FBF6EE" letter-spacing="3"><textPath href="#lt" startOffset="50%" text-anchor="middle">SHREE RAM BHAROSE</textPath></text>
+  <text font-family="Rozha One, Georgia, serif" font-size="44" fill="#E2A62B" letter-spacing="5"><textPath href="#lb" startOffset="50%" text-anchor="middle">★ HINDU HOTEL ★</textPath></text>
+  <circle cx="256" cy="256" r="132" fill="#FBF6EE" />
+  <path d="M256 160 L272 240 L352 256 L272 272 L256 352 L240 272 L160 256 L240 240 Z" fill="#E2A62B"/>
+  <circle cx="256" cy="256" r="22" fill="#B4441B"/><circle cx="256" cy="256" r="10" fill="#FBF6EE"/></g>
     <text x="144" y="62" font-family="Rozha One, Georgia, serif" font-size="46" fill="#2B1D14">Shree Ram Bharose</text>
     <text x="146" y="104" font-family="Hind Vadodara, sans-serif" font-weight="700" font-size="24" letter-spacing="6" fill="#1F5F4A">HINDU HOTEL</text></svg>

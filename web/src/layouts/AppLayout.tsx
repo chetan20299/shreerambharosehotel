@@ -21,7 +21,7 @@ const NAV: Item[] = [
   { to: '/new', key: 'tables.newOrder', icon: 'plus' },
   { to: '/orders', key: 'nav.orders', icon: 'orders' },
   { to: '/shift', key: 'shift.title', icon: 'shift' },
-  { to: '/reports', key: 'nav.reports', icon: 'reports' },
+  { to: '/reports', key: 'nav.reports', icon: 'reports', admin: true }, // waiters: Shift report only
   { to: '/expenses', key: 'nav.expenses', icon: 'expense' },
   { to: '/menu', key: 'nav.menu', icon: 'menu', admin: true },
   { to: '/users', key: 'nav.users', icon: 'users', admin: true },
@@ -113,12 +113,12 @@ function ProfileMenu({ onLogout }: { onLogout: () => void }) {
 
 function BottomTab({ item, label, badge }: { item: Item; label: string; badge?: number }) {
   return (
-    <NavLink to={item.to} className={({ isActive }) => `relative flex flex-col items-center gap-1 py-1 min-h-14 text-[max(0.68rem,11px)] leading-tight ${isActive ? 'text-primary font-bold' : 'text-muted font-semibold'}`}>
+    <NavLink to={item.to} className={({ isActive }) => `relative flex flex-col items-center justify-center gap-0.5 h-full text-[max(0.68rem,11px)] leading-tight ${isActive ? 'text-primary font-bold' : 'text-muted font-semibold'}`}>
       {({ isActive }) => (
         <>
           <span className={`grid place-items-center h-8 w-12 rounded-full transition ${isActive ? 'bg-primary-soft' : ''}`}><Icon name={item.icon} strokeWidth={isActive ? 2.4 : 2} /></span>
           <span className="line-clamp-1 text-center px-0.5">{label}</span>
-          {!!badge && <span className="absolute top-0 right-[18%] min-w-5 h-5 px-1 rounded-full bg-warning text-white text-[max(0.65rem,10px)] font-bold grid place-items-center">{badge}</span>}
+          {!!badge && <span className="absolute top-1 right-[14%] min-w-5 h-5 px-1 rounded-full bg-warning text-white text-[max(0.65rem,10px)] font-bold grid place-items-center">{badge}</span>}
         </>
       )}
     </NavLink>
@@ -142,7 +142,7 @@ export function AppLayout() {
   const items = NAV.filter((n) => !n.admin || isAdmin).map((n) => (n.to === '/settings' && !isAdmin ? { ...n, key: 'nav.account' as Key } : n));
   // Bottom bar: 2 tabs · big centre "New order" · 1 tab · More (drawer). Admin: Dashboard/Tables · Orders; waiter: Tables/Orders · Reports.
   const find = (to: string) => items.find((i) => i.to === to)!;
-  const bottomLeft = isAdmin ? [find('/dashboard'), find('/orders')] : [find('/orders'), find('/reports')];
+  const bottomLeft = isAdmin ? [find('/dashboard'), find('/orders')] : [find('/orders'), find('/shift')];
   const bottomRight = isAdmin ? [find('/reports')] : [find('/settings')];
   const taskFocus = useFocusMode();
   const focusMode = loc.pathname.startsWith('/order/') || taskFocus; // order entry / layout editing use the full screen
@@ -194,8 +194,8 @@ export function AppLayout() {
   );
 
   return (
-    <div style={{ '--sidebar-w': expanded ? '16rem' : '5rem' } as CSSProperties}
-      className={`min-h-dvh md:pb-0 transition-[padding] ${focusMode ? '' : 'pb-[calc(6.5rem+env(safe-area-inset-bottom))]'} ${expanded ? 'md:pl-64' : 'md:pl-20'}`}>
+    <div style={{ '--sidebar-w': expanded ? '16rem' : '5rem', ...(focusMode ? { '--bottom-bar': '0px' } : {}) } as CSSProperties}
+      className={`min-h-dvh transition-[padding] ${expanded ? 'md:pl-64' : 'md:pl-20'}`}>
       <TopProgress />
 
       {/* ===== Sidebar (tablet & desktop) ===== */}
@@ -240,22 +240,23 @@ export function AppLayout() {
         {others > 0 && <div className="bg-bg border-t border-line px-4 py-2 text-sm text-muted">{t('net.otherWaiter', { n: others })}</div>}
       </header>
 
-      <main className="mx-auto max-w-7xl px-3 py-4 sm:px-4 md:px-6 md:py-6"><Outlet /></main>
+      {/* Bottom padding = bottom bar + breathing room, so the last item of every screen can be scrolled into view. */}
+      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><Outlet /></main>
 
-      {/* ===== Bottom bar (phones): floating, thumb-friendly, raised "New order" in the centre ===== */}
+      {/* ===== Bottom bar (phones): docked to the bottom edge, full width, "New order" in the centre ===== */}
       {!focusMode && (
-        <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-30 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pointer-events-none" data-testid="bottom-nav">
-          <div className="pointer-events-auto mx-auto max-w-md relative grid grid-cols-5 items-end rounded-[1.4rem] border border-line bg-card/95 backdrop-blur shadow-[0_8px_30px_rgba(43,29,20,.18)] px-1 pt-1.5 pb-1.5">
-            {bottomLeft.map((n) => <BottomTab key={n.to} item={n} label={t(n.to === '/reports' ? 'nav.reportsShort' : n.key)} badge={n.to === '/orders' ? mine.length : 0} />)}
+        <nav aria-label="Main" className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(43,29,20,.08)]" data-testid="bottom-nav">
+          <div className="mx-auto max-w-lg grid grid-cols-5 items-stretch h-[4.25rem] px-1">
+            {bottomLeft.map((n) => <BottomTab key={n.to} item={n} label={t(n.to === '/reports' ? 'nav.reportsShort' : n.to === '/shift' ? 'shift.short' : n.key)} badge={n.to === '/orders' ? mine.length : 0} />)}
             <NavLink to="/new" aria-label={t('tables.newOrder')} data-testid="bottom-new-order"
-              className="flex flex-col items-center justify-end gap-1 -mt-7 text-[max(0.68rem,11px)] font-bold text-primary">
-              <span className="grid place-items-center h-14 w-14 rounded-full bg-primary text-white shadow-lg shadow-primary/40 ring-4 ring-bg active:scale-95 transition">
-                <Icon name="plus" className="h-7 w-7" strokeWidth={2.5} />
+              className="flex flex-col items-center justify-center gap-0.5 h-full text-[max(0.68rem,11px)] font-bold text-primary">
+              <span className="grid place-items-center h-10 w-10 rounded-full bg-primary text-white shadow-md shadow-primary/30 active:scale-95 transition">
+                <Icon name="plus" className="h-6 w-6" strokeWidth={2.5} />
               </span>
               <span className="leading-tight text-center line-clamp-1">{t('tables.newOrder')}</span>
             </NavLink>
             {bottomRight.map((n) => <BottomTab key={n.to} item={n} label={t(n.to === '/reports' ? 'nav.reportsShort' : n.key)} badge={n.to === '/orders' ? mine.length : 0} />)}
-            <button onClick={() => setDrawer(true)} className="flex flex-col items-center gap-1 py-1 text-[max(0.68rem,11px)] font-semibold text-muted min-h-14" data-testid="bottom-more">
+            <button onClick={() => setDrawer(true)} className="flex flex-col items-center justify-center gap-0.5 h-full text-[max(0.68rem,11px)] font-semibold text-muted" data-testid="bottom-more">
               <span className="grid place-items-center h-8 w-12 rounded-full"><Icon name="more" /></span>
               <span className="leading-tight line-clamp-1">{t('nav.more')}</span>
             </button>

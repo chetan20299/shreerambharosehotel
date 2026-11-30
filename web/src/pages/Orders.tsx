@@ -53,7 +53,7 @@ export function OrdersPage() {
   const [pay, setPay] = useState<PayFilter>('all');
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const shown = (data?.orders ?? []).filter((o) => payMatch(o, pay) && (!q.trim() ||
-    norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
+    norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
 
   const discard = async (p: PendingOrder) => {
     if (await confirm({ title: t('net.discard'), message: t('net.discardConfirm', { table: p.tableLabel }), danger: true, confirmText: t('net.discard') })) removePending(p.idempotencyKey);
@@ -119,7 +119,7 @@ export function OrdersPage() {
         ))}
       </div>
 
-      {loading && !data ? <SkeletonList rows={5} /> : error ? <Empty text={errorText(error)} /> : !data?.orders.length ? <Empty text={t('orders.none')} /> : !shown.length ? <Empty text={t('search.none', { q })} /> : (
+      {loading && !data ? <SkeletonList rows={5} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : !data?.orders.length ? <Empty text={t('orders.none')} /> : !shown.length ? <Empty text={t('search.none', { q })} /> : (
         <>
           {isAdmin && (
             <label className="card px-3 py-2 mb-2 flex items-center gap-3 font-semibold cursor-pointer select-none" data-testid="orders-select-all">
@@ -147,7 +147,7 @@ export function OrdersPage() {
                     <div className="mt-1 flex flex-col items-end gap-1">
                       <span className={`chip text-xs whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? t('bill.printed', { n: o.printCount ?? 1 }) : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
                       {o.status !== 'cancelled' && <span className={`chip text-xs whitespace-nowrap ${o.guest ? 'bg-accent-soft text-primary-dark' : o.payment === 'cash' ? 'bg-success/15 text-success' : o.payment === 'online' ? 'bg-secondary-soft text-secondary' : 'bg-error/10 text-error'}`}>
-                        {o.guest ? `🎁 ${t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
+                        {o.guest ? `🎁 ${o.guestName || t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
                     </div>
                   </div>
                 </Link>

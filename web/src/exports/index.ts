@@ -1,4 +1,4 @@
-import type { Expense, Order, Settings, Summary } from '../types';
+import type { Expense, Order, Settings, ShiftReport, Summary } from '../types';
 import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
 
 // All exported files are English-only, regardless of the UI language.
@@ -149,5 +149,38 @@ export async function shareOrDownload(blob: Blob, filename: string, title: strin
   return 'downloaded';
 }
 
-/** WhatsApp with the text ready to send (the person picks the chat). */
-export const whatsappText = (text: string) => window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+/**
+ * Opens the WhatsApp app with the text ready; the person then chooses any chat (no fixed number).
+ * Phones: whatsapp:// opens the installed app directly. Laptops: WhatsApp Web.
+ */
+export function whatsappText(text: string) {
+  const t = encodeURIComponent(text);
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) location.href = `whatsapp://send?text=${t}`;
+  else window.open(`https://web.whatsapp.com/send?text=${t}`, '_blank', 'noopener');
+}
+
+/** Shift closing report in the same A4 layout as the sales report (preview + PDF). */
+export function shiftReportModel(r: ShiftReport): ReportModel {
+  const s = r.summary, n = (v: number | undefined) => v ?? 0;
+  const counter = Math.round((r.openingCash + n(s.cashAmount) - n(r.expensesTotal ?? 0)) * 100) / 100;
+  const hours = r.shift === 1 ? '10:00 AM - 4:00 PM' : '6:00 PM - 12:00 AM';
+  const sections: Section[] = [
+    { title: 'Shift totals', tone: 'brand', right: [1], body: [
+      ['Bills', s.orderCount], ['Total thalis', s.thaliCount], ['Gross sales (all items)', rs(n(s.grossAmount) || s.totalAmount)],
+      [`Discount (${n(s.discountOrders)} bills, ${n(s.discountThalis)} thalis)`, `- ${rs(n(s.discountAmount))}`],
+      [`Guest bills - no charge (${n(s.guestCount)} bills)`, `- ${rs(n(s.guestAmount))}`],
+      ['Total sales', rs(s.totalAmount)], ['Cancelled bills (not counted)', s.cancelledCount],
+    ] },
+    { title: 'Payments', tone: 'green', right: [1], body: [['Cash', rs(n(s.cashAmount))], ['Online', rs(n(s.onlineAmount))], ['Not marked paid', rs(n(s.unpaidAmount))]], foot: ['Total sales', rs(s.totalAmount)] },
+    { title: 'AC & Non-AC hall', tone: 'brand', head: ['Hall', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4],
+      body: (['ac', 'nonac'] as const).map((k) => { const b = s.byCategory?.find((x) => x.key === k); return [k === 'ac' ? 'AC Hall' : 'Non-AC Hall', b?.orders ?? 0, b?.thalis ?? 0, rs(b?.discount ?? 0), rs(b?.amount ?? 0)]; }) },
+    { title: 'Cash in counter', tone: 'gold', summary: true, right: [1], body: [
+      ['Opening cash (not income)', rs(r.openingCash)], ['+ Cash sales', rs(n(s.cashAmount))],
+      ...(r.expensesTotal != null ? [['- Expenses (this shift)', rs(r.expensesTotal)]] : []),
+      ['Cash expected in counter', counter < 0 ? `- ${rs(-counter)}` : rs(counter)],
+    ] },
+    { title: 'Item-wise', tone: 'green', head: ['Item', 'Quantity', 'Amount'], right: [1, 2],
+      body: s.byItem.length ? s.byItem.map((i) => [ascii(i.name) + (i.isThali ? ' (thali)' : ''), i.quantity, rs(i.amount)]) : [['No bills in this shift', '', '']] },
+  ];
+  return { title: `Shift ${r.shift} report`, range: `${r.date.split('-').reverse().join('-')} (${hours})`, generated: `${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`, sections };
+}

@@ -1,6 +1,11 @@
 @import "tailwindcss";
 
 /* Design system — Shree Ram Bharose Hindu Hotel */
+/* Height of the docked phone bottom bar (0 on tablets/laptops, where the sidebar is used). Everything that must
+   stay clear of it (page padding, cart bar, toasts, floor plan) uses this one value. */
+:root { --bottom-bar: calc(4.25rem + env(safe-area-inset-bottom)); }
+@media (min-width: 768px) { :root { --bottom-bar: 0px; } }
+
 @theme {
   /* Small print never below 11px, even on 320px phones (root font shrinks there). */
   --text-xs: max(0.75rem, 11px);
@@ -77,6 +82,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 @keyframes steam-rise { 0% { transform: translateY(14px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(-18px); opacity: 0; } }
 @keyframes namaste { 0%, 60%, 100% { transform: rotate(0); } 30% { transform: rotate(-8deg) translateY(4px); } }
 .logo-anim .logo-ring { transform-origin: 256px 256px; animation: rim-spin 8s linear infinite; }
+/* New round text logo: the lettering ring turns slowly */
+.logo-anim .logo-text { transform-origin: 256px 256px; animation: rim-spin 18s linear infinite; }
 .logo-anim .logo-bow { stroke-dasharray: 100; animation: bow-draw 2.4s ease-in-out infinite; }
 .logo-anim .logo-steam path { animation: steam-rise 1.8s ease-out infinite; }
 .logo-anim .logo-steam path:nth-child(2) { animation-delay: .3s; }
@@ -141,3 +148,15 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 input[type='date'], input[type='time'] { min-width: 0; max-width: 100%; display: block; -webkit-appearance: none; appearance: none; }
 input[type='date']::-webkit-date-and-time-value, input[type='time']::-webkit-date-and-time-value { text-align: left; margin: 0; }
 input[type='date']::-webkit-calendar-picker-indicator, input[type='time']::-webkit-calendar-picker-indicator { opacity: .7; padding: 4px; cursor: pointer; }
+
+/* ===== Hotel loader (ThaliLoader): katoris pop in one by one, steam rises, plate bobs ===== */
+@keyframes tl-pop { 0%, 8% { transform: scale(0); opacity: 0; } 18%, 80% { transform: scale(1); opacity: 1; } 92%, 100% { transform: scale(0); opacity: 0; } }
+@keyframes tl-bob { 50% { transform: translateY(-3px); } }
+.thali-loader .tl-plate { animation: tl-bob 1.6s ease-in-out infinite; }
+.thali-loader .tl-k { transform-box: fill-box; transform-origin: center; animation: tl-pop 2.4s ease-in-out infinite; }
+.thali-loader .tl-k2 { animation-delay: .25s; } .thali-loader .tl-k3 { animation-delay: .5s; } .thali-loader .tl-k4 { animation-delay: .75s; }
+.thali-loader .tl-steam path { animation: steam-rise 1.8s ease-out infinite; }
+.thali-loader .tl-steam path:nth-child(2) { animation-delay: .35s; } .thali-loader .tl-steam path:nth-child(3) { animation-delay: .7s; }
+@keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75%, 100% { content: '...'; } }
+.loader-dots::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(1) infinite; }
+@media (prefers-reduced-motion: reduce) { .thali-loader *, .loader-dots::after { animation: none !important; } .loader-dots::after { content: '...'; } }

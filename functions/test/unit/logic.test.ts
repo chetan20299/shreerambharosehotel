@@ -111,6 +111,21 @@ describe('bills: discount, guest, payment, shifts', () => {
   });
 });
 
+describe('per-hall menu', () => {
+  const hallMenu = new Map<string, MenuItem>([
+    ['ac-only', { id: 'ac-only', name: 'AC Special', price: 200, acPrice: 220, type: 'fixed', isThali: true, active: true, hideNonac: true }],
+    ['both', { id: 'both', name: 'Thali', price: 130, acPrice: 150, type: 'fixed', isThali: true, active: true }],
+  ]);
+  it('each hall has its own price', () => {
+    expect(buildItems([{ menuItemId: 'both', quantity: 1 }], hallMenu, 'ac').items[0]!.unitPrice).toBe(150);
+    expect(buildItems([{ menuItemId: 'both', quantity: 1 }], hallMenu, 'nonac').items[0]!.unitPrice).toBe(130);
+  });
+  it('an item hidden in a hall cannot be ordered there', () => {
+    expect(buildItems([{ menuItemId: 'ac-only', quantity: 1 }], hallMenu, 'ac').total).toBe(220);
+    expect(() => buildItems([{ menuItemId: 'ac-only', quantity: 1 }], hallMenu, 'nonac')).toThrow(/not on the Non-AC Hall menu/);
+  });
+});
+
 describe('IST time', () => {
   it('formats in Asia/Kolkata', () => {
     expect(istParts(new Date('2026-11-14T20:00:00Z'))).toEqual({ date: '2026-11-15', time: '01:30:00' });

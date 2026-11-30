@@ -6,6 +6,7 @@ import { Filters, filterQuery, initialFilters, PRESETS, WAITER_PRESETS, type Fil
 import { Loader } from '../components/Brand';
 import { Empty, Modal, PageHeader, SkeletonGrid, SkeletonList, Stat, useUi } from '../components/ui';
 import { reportModel, reportPdf, shareOrDownload, HOTEL, type ReportModel } from '../exports';
+import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
 import { reportName } from '../utils/shift';
 import { api } from '../services/api';
@@ -76,7 +77,7 @@ export default function ReportsPage() {
       <PageHeader title={t('reports.title')} />
       <Filters value={f} onChange={setF} admin={isAdmin} presets={isAdmin ? PRESETS : WAITER_PRESETS} />
       {busy && <Loader full label={t('loader.export')} />}
-      {loading ? <div className="space-y-3"><SkeletonGrid count={4} /><SkeletonList rows={4} /></div> : error ? <Empty text={errorText(error)} /> : s && range && (
+      {loading ? <div className="space-y-3"><SkeletonGrid count={4} /><SkeletonList rows={4} /></div> : error ? <Empty text={errorText(error)} onRetry={() => { void report.reload(); void orders.reload(); }} /> : s && range && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
             <Stat label={t('reports.totalOrders')} value={s.orderCount} />
@@ -144,32 +145,6 @@ export default function ReportsPage() {
           <button className="btn-primary" onClick={() => exportPdf(false)} disabled={busy} data-testid="preview-save">⬇️ {t('reports.savePdf')}</button></>}>
         {preview && <ReportPreview m={preview} />}
       </Modal>
-    </div>
-  );
-}
-
-const TONE_BG = { brand: 'bg-primary', green: 'bg-secondary', red: 'bg-error', gold: 'bg-warning' } as const;
-
-/** On-screen copy of the PDF (same sections and numbers; the PDF is always English). */
-export function ReportPreview({ m }: { m: ReportModel }) {
-  return (
-    <div lang="en" className="text-sm space-y-4" data-testid="report-preview">
-      <div><div className="text-lg font-bold">{HOTEL}</div><div>{m.title}: <b>{m.range}</b></div><div className="text-xs text-muted">Generated: {m.generated}</div>
-        {m.note && <div className="text-xs text-warning font-semibold">{m.note}</div>}</div>
-      {m.sections.map((s) => (
-        <section key={s.title}>
-          <h3 className="font-bold mb-1">{s.title}</h3>
-          <div className="overflow-x-auto rounded-lg border border-line">
-            <table className="w-full">
-              {s.head && <thead><tr className={`${TONE_BG[s.tone]} text-white`}>{s.head.map((h, i) => <th key={i} className={`px-2 py-1 font-semibold ${s.right?.includes(i) ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>}
-              <tbody>{s.body.map((r, ri) => (
-                <tr key={ri} className={s.summary && ri === s.body.length - 1 ? `${TONE_BG[s.tone]} text-white font-bold` : ri % 2 ? 'bg-bg' : ''}>
-                  {r.map((c, i) => <td key={i} className={`px-2 py-1 ${s.right?.includes(i) ? 'text-right tabular-nums' : ''}`}>{c}</td>)}</tr>))}</tbody>
-              {s.foot && <tfoot><tr className="bg-accent-soft font-bold">{s.foot.map((c, i) => <td key={i} className={`px-2 py-1 ${s.right?.includes(i) ? 'text-right tabular-nums' : ''}`}>{c}</td>)}</tr></tfoot>}
-            </table>
-          </div>
-        </section>
-      ))}
     </div>
   );
 }

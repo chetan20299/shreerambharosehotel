@@ -8,7 +8,11 @@ export interface MenuItem {
   isThali: boolean; active: boolean; description?: string; sort?: number;
   /** Price in AC hall; null/undefined = same as `price` (Non-AC). */
   acPrice?: number | null;
+  /** Hidden in that hall's menu (each hall has its own list and prices). Missing = shown. */
+  hideAc?: boolean; hideNonac?: boolean;
 }
+/** Is this item on the menu of this hall? */
+export const inHall = (m: Pick<MenuItem, 'hideAc' | 'hideNonac'>, hall: PriceCategory) => !(hall === 'ac' ? m.hideAc : m.hideNonac);
 export type PriceCategory = 'ac' | 'nonac';
 export type Payment = 'cash' | 'online';
 export const CATEGORY_LABEL: Record<PriceCategory, string> = { ac: 'AC Hall', nonac: 'Non-AC Hall' };
@@ -27,6 +31,8 @@ export interface Order {
   priceCategory?: PriceCategory;
   /** Sum of the items before discount (older orders: missing → same as total). */
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
+  /** Guest bill: guest's name / remark (optional). */
+  guestName?: string;
 }
 
 const MAX_PRICE = 100_000;
@@ -64,6 +70,7 @@ export function buildItems(lines: LineInput[], menu: Map<string, MenuItem>, cate
   const items: OrderItem[] = lines.map((l) => {
     const m = menu.get(l.menuItemId);
     if (!m || (!m.active && !opts.allowInactive)) throw new HttpError(400, 'A menu item is no longer available. Refresh the menu.');
+    if (!opts.allowInactive && !inHall(m, category)) throw new HttpError(400, `${m.name} is not on the ${CATEGORY_LABEL[category]} menu.`);
     if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 500) throw new HttpError(400, 'Invalid quantity');
     const menuPrice = category === 'ac' ? (m.acPrice ?? m.price) : m.price;
     const unit = m.type === 'custom' || (opts.override && l.unitPrice != null) ? l.unitPrice : menuPrice;

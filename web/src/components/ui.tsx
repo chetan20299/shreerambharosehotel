@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
 import { ApiError } from '../services/api';
+import { ThaliLoader } from './Brand';
 
 /** Modal dialog. Android back button closes it (we push a history entry while open). */
 export function Modal({ open, onClose, title, children, footer }: {
@@ -103,7 +104,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
             <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoCapitalize="characters" /></label>
         )}
       </Modal>
-      <div className="fixed z-50 left-0 right-0 bottom-20 sm:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
+      <div className="fixed z-50 left-0 right-0 bottom-[calc(var(--bottom-bar)+0.75rem)] md:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
         {toasts.map((x) => (
           <div key={x.id} role="alert" className={`pointer-events-auto max-w-md w-full rounded-xl px-4 py-3 font-semibold text-white shadow-lg ${x.kind === 'success' ? 'bg-success' : x.kind === 'error' ? 'bg-error' : 'bg-ink'}`}>{x.msg}</div>
         ))}
@@ -147,8 +148,16 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   );
 }
 
-export function Empty({ text }: { text: string }) {
-  return <div className="card p-8 text-center text-muted">{text}</div>;
+/** Empty or failed state. With `onRetry` it is an error box with a "Try again" button (never a dead end). */
+export function Empty({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="card p-8 text-center text-muted" role={onRetry ? 'alert' : undefined} data-testid={onRetry ? 'error-state' : 'empty-state'}>
+      {onRetry && <div className="text-3xl mb-2" aria-hidden>⚠️</div>}
+      <p>{text}</p>
+      {onRetry && <button className="btn-primary mt-4" onClick={onRetry}>↻ {t('common.retry')}</button>}
+    </div>
+  );
 }
 
 /** Inline spinner for buttons ("Saving…"). */
@@ -160,6 +169,7 @@ export function Spinner({ className = '' }: { className?: string }) {
 export function SkeletonList({ rows = 4, tall = false }: { rows?: number; tall?: boolean }) {
   return (
     <div className="grid gap-2" aria-busy="true" aria-live="polite">
+      <div className="flex justify-center" data-testid="loader"><ThaliLoader size={84} /></div>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className={`card p-3 flex items-center gap-3 ${tall ? 'min-h-24' : 'min-h-16'}`}>
           <div className="flex-1 space-y-2"><div className="h-4 w-1/2 rounded bg-line/80 animate-pulse" /><div className="h-3 w-3/4 rounded bg-line/60 animate-pulse" /></div>
@@ -172,5 +182,5 @@ export function SkeletonList({ rows = 4, tall = false }: { rows?: number; tall?:
 
 /** Placeholder tiles for stat rows / charts. */
 export function SkeletonGrid({ count = 4, className = 'grid-cols-2 lg:grid-cols-4', h = 'h-24' }: { count?: number; className?: string; h?: string }) {
-  return <div className={`grid gap-3 ${className}`} aria-busy="true">{Array.from({ length: count }, (_, i) => <div key={i} className={`card ${h} animate-pulse bg-line/40`} />)}</div>;
+  return <><div className="flex justify-center mb-2" data-testid="loader"><ThaliLoader size={84} /></div><div className={`grid gap-3 ${className}`} aria-busy="true">{Array.from({ length: count }, (_, i) => <div key={i} className={`card ${h} animate-pulse bg-line/40`} />)}</div></>;
 }

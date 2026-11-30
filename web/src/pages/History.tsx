@@ -10,14 +10,14 @@ import type { MonthlySummary } from '../types';
 export default function HistoryPage() {
   const { t } = useI18n();
   const { errorText } = useUi();
-  const { data, loading, error } = useApi<MonthlySummary[]>('/monthly');
+  const { data, loading, error, reload } = useApi<MonthlySummary[]>('/monthly');
   const months = [...(data ?? [])].reverse();
 
   return (
     <div>
       <PageHeader title={t('history.title')} />
       <p className="text-muted mb-4">{t('history.help')}</p>
-      {loading && !data ? <Loader label={t('loader.loading')} /> : error ? <Empty text={errorText(error)} /> : !data?.length ? <Empty text={t('history.none')} /> : (
+      {loading && !data ? <Loader label={t('loader.loading')} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : !data?.length ? <Empty text={t('history.none')} /> : (
         <div className="space-y-4">
           <section className="card p-4">
             <h2 className="font-bold mb-3">{t('dash.sales')}</h2>

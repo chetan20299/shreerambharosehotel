@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
-import { Empty, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
+import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { SlipPreview } from '../components/SlipPreview';
 import { PrinterStatus, printerErrorKey } from '../components/PrinterStatus';
 import { DEFAULT_SETTINGS } from '../components/BillView';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
 import { printLines, PrinterError, restorePrinter, usePrinter } from '../printing/printer';
 import { linesText, shiftLines } from '../printing/receipt';
-import { linesPdf, shareOrDownload, whatsappText, HOTEL } from '../exports';
+import { reportPdf, shareOrDownload, shiftReportModel, whatsappText, HOTEL, type ReportModel } from '../exports';
+import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
 import { currentShift, reportName, SHIFTS, type Shift } from '../utils/shift';
 import { inr, istToday } from '../utils/format';
@@ -24,7 +25,7 @@ export default function ShiftPage() {
   const printer = usePrinter();
   const [date, setDate] = useState(istToday());
   const [shift, setShift] = useState<Shift>(currentShift());
-  const { data, loading, error } = useApi<ShiftReport>('/shift-report', { date, shift: String(shift) });
+  const { data, loading, error, reload } = useApi<ShiftReport>('/shift-report', { date, shift: String(shift) });
   const settings = useApi<Settings>('/settings', undefined, { cache: true }).data ?? DEFAULT_SETTINGS;
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState('');
@@ -40,7 +41,9 @@ export default function ShiftPage() {
       setBusy(''); setDone(t('shift.printed')); await pause(1100); setDone('');
     } catch (e) { toast(e instanceof PrinterError ? t(printerErrorKey(e)) : errorText(e), 'error'); } finally { setBusy(''); }
   };
-  const pdf = () => linesPdf(lines, settings.paperWidth);
+  const [preview, setPreview] = useState<ReportModel | null>(null);
+  // PDF = A4 report (same style as Export Reports); the thermal slip on screen is only for the printer.
+  const pdf = () => reportPdf(preview ?? shiftReportModel(data!));
   const share = async () => {
     setBusy('share');
     try {
@@ -74,7 +77,7 @@ export default function ShiftPage() {
         </div>
       </div>
 
-      {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} /> : data && (
+      {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : data && (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">
           <div className="space-y-3 order-2 md:order-1">
             <div className="grid grid-cols-2 gap-2">
@@ -88,16 +91,23 @@ export default function ShiftPage() {
             {printer.status !== 'connected' && printer.status !== 'unsupported' && <PrinterStatus variant="card" />}
             <button className="btn-primary w-full !min-h-14 text-lg" disabled={!!busy || empty || printer.status === 'unsupported'} onClick={print} data-testid="shift-print">
               {busy === 'print' ? <Spinner /> : '🖨️'} {t('shift.print')}</button>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button className="btn-secondary !min-h-12" disabled={!!busy || empty} onClick={() => setPreview(shiftReportModel(data))} data-testid="shift-preview">👁️ {t('shift.previewPdf')}</button>
               <button className="btn border !min-h-12 bg-[#25D366] text-white border-[#25D366]" disabled={!!busy || empty} onClick={() => whatsappText('```\n' + linesText(lines) + '\n```')} data-testid="shift-whatsapp">💬 WhatsApp</button>
-              <button className="btn-ghost bg-white !min-h-12" disabled={!!busy || empty} onClick={share}>{busy === 'share' ? <Spinner /> : '📤'} PDF</button>
-              <button className="btn-ghost bg-white !min-h-12" disabled={!!busy || empty} onClick={save} data-testid="shift-save">{busy === 'save' ? <Spinner /> : '⬇️'} {t('common.save')}</button>
+              <button className="btn-ghost bg-white !min-h-12" disabled={!!busy || empty} onClick={share}>{busy === 'share' ? <Spinner /> : '📤'} {t('reports.sharePdf')}</button>
+              <button className="btn-ghost bg-white !min-h-12" disabled={!!busy || empty} onClick={save} data-testid="shift-save">{busy === 'save' ? <Spinner /> : '⬇️'} {t('reports.savePdf')}</button>
             </div>
+            <p className="text-xs text-muted">{t('shift.whatsappHelp')}</p>
             {empty && <p className="text-sm text-muted">{t('shift.empty')}</p>}
           </div>
           <div className="order-1 md:order-2"><SlipPreview lines={lines} paperWidth={settings.paperWidth} /></div>
         </div>
       )}
+      <Modal open={!!preview} onClose={() => setPreview(null)} title={`👁️ ${t('shift.previewPdf')}`}
+        footer={<><button className="btn-ghost" disabled={!!busy} onClick={share}>📤 {t('reports.sharePdf')}</button>
+          <button className="btn-primary" disabled={!!busy} onClick={save} data-testid="shift-preview-save">⬇️ {t('reports.savePdf')}</button></>}>
+        {preview && <ReportPreview m={preview} />}
+      </Modal>
       <ActionOverlay kind={done ? 'done' : busy === 'print' ? 'printing' : null} label={done || t('anim.printing')} />
     </div>
   );

@@ -217,9 +217,9 @@ async function markPrinted(orderId: string, tableId = '') {
 }
 
 // ---------------- table layout (admin) + live table status (all staff) ----------------
-const FIXTURE_TYPES = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door'];
+const FIXTURE_TYPES = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door', 'toilet', 'stairs', 'water', 'tv', 'plant', 'window', 'pillar', 'custom'];
 const SEATS = [2, 4, 6, 8];
-type HallLayout = { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] };
+type HallLayout = { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number; label?: string }[] };
 type Layout = { halls: Record<PriceCategory, HallLayout> };
 const emptyHall = (): HallLayout => ({ cols: 6, rows: 8, tables: [], fixtures: [] });
 const asLayout = (d: DocumentData | undefined): Layout => ({ halls: { ac: { ...emptyHall(), ...(d?.halls?.ac ?? {}) }, nonac: { ...emptyHall(), ...(d?.halls?.nonac ?? {}) } } });
@@ -238,10 +238,11 @@ function readLayout(b: Json): Layout {
       return { id, label, seats, x, y };
     });
     const fixtures = (Array.isArray(h?.fixtures) ? h!.fixtures as Json[] : []).slice(0, 300).map((f) => {
-      const id = String(f.id ?? ''), type = String(f.type ?? '');
+      const id = String(f.id ?? ''), type = String(f.type ?? ''), label = text(f.label, 20);
       need(ID.test(id) && FIXTURE_TYPES.includes(type), 'Invalid layout item');
+      need(type !== 'custom' || label, 'Give the custom element a name');
       const x = int(f.x, 0, cols - 1), y = int(f.y, 0, rows - 1); place(x, y);
-      return { id, type, x, y };
+      return { id, type, x, y, ...(label ? { label } : {}) };
     });
     return { cols, rows, tables, fixtures };
   };
@@ -529,6 +530,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     if (!partial || p.type !== undefined) out.type = p.type === 'custom' ? 'custom' : 'fixed';
     if (!partial || p.isThali !== undefined) out.isThali = !!p.isThali;
     if (!partial || p.active !== undefined) out.active = p.active !== false;
+    if (!partial || p.hideAc !== undefined) out.hideAc = p.hideAc === true;
+    if (!partial || p.hideNonac !== undefined) out.hideNonac = p.hideNonac === true;
+    if (out.hideAc && out.hideNonac) fail(400, 'Show the item in at least one hall');
     if (!partial || p.description !== undefined) out.description = text(p.description, 200);
     if (!partial || p.sort !== undefined) out.sort = Math.max(0, Math.min(9999, Math.round(Number(p.sort ?? 100)) || 0));
     if (!partial || p.categoryId !== undefined) { out.categoryId = String(p.categoryId ?? ''); need(ID.test(out.categoryId as string), 'Category not found'); }
@@ -711,7 +715,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         const guest = b.guest === undefined ? !!cur.guest : !!b.guest;
         const p = priceOrder(cur.items, cur.discount ?? 0, guest);
         const pay = guest ? null : payment === undefined ? cur.payment ?? null : payment;
-        return { next: { ...cur, ...p, guest, payment: pay }, patch: { ...p, guest, payment: pay, paidAt: serverTimestamp() } };
+        // Guest name / remark: kept only on guest bills.
+        const guestName = guest ? (b.guestName === undefined ? cur.guestName ?? '' : text(b.guestName, 60)) : '';
+        return { next: { ...cur, ...p, guest, payment: pay, guestName }, patch: { ...p, guest, payment: pay, guestName, paidAt: serverTimestamp() } };
       });
     }
     if (x[2] === 'printed' && method === 'POST') {

@@ -172,12 +172,10 @@ test('Tables: admin adds a table to the AC hall; ordering at it marks it busy', 
   await demoAdmin(page);
   await page.goto('/new?hall=ac');
   await page.getByTestId('edit-layout').click();
+  await page.getByTestId('tool-table-6').click(); // palette: tap empty blocks to place 6-seat tables
   await page.getByTestId('empty-cell').first().click();
-  await page.getByTestId('add-table-here').click();
-  await page.getByTestId('seats-6').click();
-  await page.getByTestId('table-save').click();
   await page.getByTestId('save-layout').click();
-  const table = page.locator('[data-testid^="table-A"]').first();
+  const table = page.locator('[data-testid^="table-T"]').first();
   await table.click();
   await page.getByTestId('menu-thali-full').getByRole('button', { name: '+' }).click();
   await page.getByRole('button', { name: /Review order/ }).click();

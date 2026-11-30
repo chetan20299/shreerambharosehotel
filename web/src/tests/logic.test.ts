@@ -7,6 +7,7 @@ import { receiptLines, ascii, columns } from '../printing/receipt';
 import { buildReceipt, EscPos } from '../printing/escpos';
 import { toCsv, toJson, reportFileName } from '../exports';
 import { cartTotal, validExtra } from '../pages/OrderEntry';
+import { nextTableLabel } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
 import { priceFor, type Order, type Settings } from '../types';
 
@@ -67,6 +68,14 @@ describe('receipt', () => {
     const g = text({ ...order, subtotal: 285, total: 0, guest: true }, 'desk');
     expect(g).toContain('*** GUEST BILL ***'); expect(g).toMatch(/TOTAL\s+Rs\.0/); expect(g).toContain('DESK COPY');
     expect(text({ ...order, printCount: 2 }, 'desk')).toContain('Print #3');
+  });
+  it('guest name is printed on a guest bill', () => {
+    const txt = receiptLines({ ...order, guest: true, guestName: 'Sharma ji', total: 0, subtotal: 285 }, settings).map((l) => l.text).join('\n');
+    expect(txt).toContain('Guest: Sharma ji');
+  });
+  it('table numbers are T1, T2, … unique across halls', () => {
+    expect(nextTableLabel([])).toBe('T1');
+    expect(nextTableLabel(['T1', 't2', 'T4'])).toBe('T3');
   });
   it('marks provisional bills', () => {
     expect(receiptLines({ ...order, billNo: 'PROVISIONAL' }, settings).map((l) => l.text).join()).toContain('PROVISIONAL - NOT SAVED');

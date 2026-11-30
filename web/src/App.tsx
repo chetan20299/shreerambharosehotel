@@ -58,7 +58,7 @@ export default function App() {
             <Route path="tables" element={<Navigate to="/new" replace />} />
             <Route path="orders" element={<OrdersPage />} />
             <Route path="orders/:id" element={<BillPage />} />
-            <Route path="reports" element={<ReportsPage />} />
+            <Route path="reports" element={<Guard admin><ReportsPage /></Guard>} />
             <Route path="shift" element={<ShiftPage />} />
             <Route path="expenses" element={<ExpensesPage />} />
             <Route path="settings" element={<SettingsPage />} />

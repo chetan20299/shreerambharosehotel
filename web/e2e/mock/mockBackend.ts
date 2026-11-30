@@ -29,13 +29,14 @@ function seed(): DB {
     { id: 'suresh', username: 'suresh', displayName: 'Sureshbhai Patel (long name)', role: 'waiter', active: true, language: 'en', createdAt: '2026-11-03T00:00:00Z', lastLoginAt: null },
   ];
   const cat = (cid: string, name: string, sort: number, active = true) => ({ id: cid, name, active, sort });
-  const it = (iid: string, name: string, price: number, categoryId: string, isThali = false, type: 'fixed' | 'custom' = 'fixed', description = '') =>
-    ({ id: iid, name, price, acPrice: null, type, isThali, active: true, categoryId, description, sort: 10 });
+  const it = (iid: string, name: string, price: number, categoryId: string, isThali = false, type: 'fixed' | 'custom' = 'fixed', description = '', acPrice: number | null = null, hideNonac = false) =>
+    ({ id: iid, name, price, acPrice, type, isThali, active: true, categoryId, description, sort: 10, hideNonac });
   const menu = {
     categories: [cat('gujarati', 'Gujarati', 10), cat('punjabi', 'Punjabi', 20), cat('dalbati', 'Dal Bati', 30), cat('chinese', 'Chinese', 40, false), cat('beverages', 'Beverages', 50), cat('extras', 'Extras', 90)],
     items: [
-      it('thali-full', 'Gujarati Thali – Full', 130, 'gujarati', true, 'fixed', 'Unlimited rotli, dal, bhaat, 2 shaak, farsan, sweet'),
-      it('thali-small', 'Gujarati Thali – Small', 50, 'gujarati', true, 'fixed', 'Rotli, dal, bhaat, 1 shaak'),
+      it('thali-full', 'Gujarati Thali – Full', 130, 'gujarati', true, 'fixed', 'Unlimited rotli, dal, bhaat, 2 shaak, farsan, sweet', 150),
+      it('thali-small', 'Gujarati Thali – Small', 50, 'gujarati', true, 'fixed', 'Rotli, dal, bhaat, 1 shaak', 60),
+      it('ac-royal', 'Royal AC Thali', 250, 'gujarati', true, 'fixed', 'Served only in the AC hall', 250, true),
       it('punjabi-thali', 'Punjabi Thali Special with Paneer Butter Masala', 160, 'punjabi', true, 'fixed', 'Paneer sabzi, dal makhani, 3 roti, rice, salad'),
       it('dal-bati', 'Dal Bati Churma', 120, 'dalbati'),
       it('water-bottle', 'Water Bottle (1L)', 20, 'beverages'),
@@ -43,12 +44,12 @@ function seed(): DB {
       it('extra', 'Extra', 0, 'extras', false, 'custom', 'Custom amount (buttermilk, papad, sweet…)'),
     ],
   };
-  const tables = (pre: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${pre}${i + 1}`, label: `${pre}${i + 1}`, seats: [2, 4, 6, 8][i % 4]!, x: (i % 3) * 2 + 1, y: Math.floor(i / 3) * 2 + 1 }));
+  const tables = (pre: string, n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: `t${pre}${i + 1}`, label: `T${from + i}`, seats: [2, 4, 6, 8][i % 4]!, x: (i % 3) * 2 + 1, y: Math.floor(i / 3) * 2 + 1 }));
   const db: DB = {
     users, me: null, seq: {}, orders: [], menu, status: {}, cash: [{ date: today, shift: 1, amount: 2000, byName: 'Ramesh Kumar' }],
     layout: { halls: {
-      ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }] },
-      nonac: { cols: 7, rows: 7, tables: tables('', 6), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }] },
+      ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }, { id: 'f8', type: 'custom', label: 'Sweets counter', x: 3, y: 0 }] },
+      nonac: { cols: 7, rows: 7, tables: tables('', 6, 10), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }] },
     } },
     expenses: [
       { id: 'e1', description: 'Vegetables', amount: 1250, date: today, time: '08:30', addedBy: 'ramesh', addedByName: 'Ramesh Kumar' },
@@ -83,7 +84,7 @@ const load = (): DB => { try { const s = localStorage.getItem('mock.db'); if (s)
 const save = (d: DB) => localStorage.setItem('mock.db', JSON.stringify(d));
 
 export async function handle(method: string, path: string, q: Record<string, string>, b: Json = {}): Promise<unknown> {
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, Number(localStorage.getItem('mock.delay') ?? 30))); // 'mock.delay' = slow network for loader screenshots
   const db = load();
   try { return route(db, method, path, q, b); } finally { save(db); }
 }
@@ -155,7 +156,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     let next: Order = o;
     if (x[2] === 'items') { const { items } = mergeItems(o.items, buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined })), mm(), o.priceCategory).items); next = { ...o, items, ...priceOrder(items, o.discount ?? 0, !!o.guest), status: 'confirmed' }; }
     if (!x[2] && method === 'PUT') { const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice) })), mm(), o.priceCategory, { override: true, allowInactive: true }); next = { ...o, items, ...priceOrder(items, Number(b.discount ?? 0), !!o.guest) }; }
-    if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, o.discount ?? 0, guest), guest, payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
+    if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, o.discount ?? 0, guest), guest, guestName: guest ? String(b.guestName ?? o.guestName ?? '') : '', payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
     if (x[2] === 'printed') { next = { ...o, status: 'billed', printCount: (o.printCount ?? 0) + 1 }; if (db.status[o.tableId]?.orderId === o.id) delete db.status[o.tableId]; }
     if (x[2] === 'cancel') next = { ...o, status: 'cancelled', cancelReason: String(b.reason) };
     applyToDay(undefined, o, next);

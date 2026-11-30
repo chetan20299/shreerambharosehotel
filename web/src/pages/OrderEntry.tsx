@@ -12,7 +12,7 @@ import { FloorPlan } from '../components/FloorPlan';
 import { OpeningCashCard } from '../components/OpeningCash';
 import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
-import type { LayoutTable, MenuData, MenuItem, Order, PriceCategory, TablesData } from '../types';
+import { inHall, priceFor, type LayoutTable, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
 
@@ -114,7 +114,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
         {busy && info && <div className="grid gap-2" data-testid="busy-table">
           <p className="text-muted">{t('tables.busyInfo', { n: info.orderNo, name: info.waiterName })}</p>
           {canOpen && <button className="btn-primary" onClick={() => nav(`/orders/${info.orderId}`)} data-testid="busy-open-bill">🧾 {t('tables.viewBill')}</button>}
-          {canOpen && <button className="btn-ghost bg-white" onClick={() => nav(`/new?add=${info.orderId}&bill=${info.orderNo}`)}>＋ {t('bill.addItem')}</button>}
+          {canOpen && <button className="btn-ghost bg-white" onClick={() => nav(`/new?add=${info.orderId}&bill=${info.orderNo}&hall=${hall}`)}>＋ {t('bill.addItem')}</button>}
           <button className="btn-ghost bg-white" onClick={free} data-testid="busy-free">✅ {t('tables.free')}</button>
         </div>}
       </Modal>
@@ -125,6 +125,8 @@ function TableStep({ hall }: { hall: PriceCategory }) {
 function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: string }) {
   const [sp] = useSearchParams();
   const addTo = sp.get('add');
+  // Each hall has its own menu (items + prices). Adding to a bill uses that bill's hall (passed in the URL).
+  const priceHall: PriceCategory = hall ?? (sp.get('hall') === 'ac' ? 'ac' : 'nonac');
   const { user } = useAuth();
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
@@ -155,8 +157,8 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
   const cats = useMemo(() => (menu.data?.categories ?? []).filter((c) => c.active), [menu.data]);
   const allActive = useMemo(() => {
     const enabled = new Set(cats.map((c) => c.id));
-    return (menu.data?.items ?? []).filter((m) => m.active && enabled.has(m.categoryId));
-  }, [menu.data, cats]);
+    return (menu.data?.items ?? []).filter((m) => m.active && enabled.has(m.categoryId) && inHall(m, priceHall));
+  }, [menu.data, cats, priceHall]);
   // Search matches item name, description or category name (all stored in English), ignoring case/spaces/dashes.
   const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
   const catName = (id: string) => cats.find((c) => c.id === id)?.name ?? '';
@@ -169,7 +171,7 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
   const setQty = (m: MenuItem, qty: number) => setLines((ls) => {
     const n = Math.max(0, Math.min(500, qty));
     const i = ls.findIndex((l) => l.menuItemId === m.id && l.type === 'fixed');
-    if (i < 0) return n > 0 ? [...ls, { key: m.id, menuItemId: m.id, name: m.name, type: 'fixed', isThali: m.isThali, quantity: n, unitPrice: m.price }] : ls;
+    if (i < 0) return n > 0 ? [...ls, { key: m.id, menuItemId: m.id, name: m.name, type: 'fixed', isThali: m.isThali, quantity: n, unitPrice: priceFor(m, priceHall) }] : ls;
     return n <= 0 ? ls.filter((_, k) => k !== i) : ls.map((l, k) => (k === i ? { ...l, quantity: n } : l));
   });
   const addExtra = () => {
@@ -215,9 +217,9 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
   if (menu.loading && !menu.data) return <Loader label={t('loader.menu')} />;
   if (menu.error && !menu.data) return <div className="card p-6 text-center"><p className="mb-3">{errorText(menu.error)}</p><button className="btn-primary" onClick={() => menu.reload()}>{t('common.retry')}</button></div>;
 
-  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}` : t('tables.noTable')].join(' · ') : '';
+  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}` : t('tables.noTable')].join(' · ') : addTo ? t(`hall.${priceHall}`) : '';
   return (
-    <div className="pb-28 md:pb-36">
+    <div className="pb-24 md:pb-28">
       <div className="flex items-center gap-2 mb-4">
         <button className="btn-ghost !px-3" onClick={leave} aria-label={t('common.back')}>←</button>
         <div className="min-w-0">
@@ -244,7 +246,7 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
           <div key={m.id} className="card p-4 flex items-center gap-3 sm:flex-col sm:items-stretch sm:justify-between" data-testid={`menu-${m.id}`}>
             <div className="flex-1 min-w-0">
               <div className="font-bold text-lg">{m.name}</div>
-              <div className="text-primary font-bold text-lg tabular-nums">{inr(m.price)}</div>
+              <div className="text-primary font-bold text-lg tabular-nums">{inr(priceFor(m, priceHall))}</div>
               {m.description && <div className="text-sm text-muted">{m.description}</div>}
             </div>
             <div className="flex items-center gap-1.5 sm:self-end">
@@ -276,7 +278,8 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
         </div>
       )}
 
-      <div className="fixed inset-x-3 md:inset-x-0 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] md:bottom-0 md:left-[var(--sidebar-w)] z-20 rounded-2xl md:rounded-none border border-line md:border-x-0 md:border-b-0 bg-card/95 backdrop-blur p-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(43,29,20,.08)]">
+      {/* Cart bar: docked right above the bottom bar (phones) / at the bottom edge (tablets, laptops) */}
+      <div className="fixed inset-x-0 bottom-[var(--bottom-bar)] md:bottom-0 md:left-[var(--sidebar-w)] z-20 border-t border-line bg-card/95 backdrop-blur p-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(43,29,20,.08)]">
         <div className="mx-auto max-w-6xl flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <div className="text-sm text-muted">{lines.length ? t('order.itemsCount', { n: lines.reduce((s, l) => s + l.quantity, 0) }) : t('order.empty')}</div>

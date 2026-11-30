@@ -31,7 +31,7 @@ export default function UsersPage() {
   return (
     <div>
       <PageHeader title={t('users.title')} actions={<button className="btn-primary" onClick={() => setForm({ username: '', displayName: '', password: '', role: 'waiter' })} data-testid="add-user">+ {t('users.add')}</button>} />
-      {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} /> : (
+      {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : (
         <div className="grid gap-2">
           {data?.map((u) => (
             <div key={u.id} className={`card p-3 flex flex-wrap items-center gap-2 ${u.active ? '' : 'opacity-60'}`}>

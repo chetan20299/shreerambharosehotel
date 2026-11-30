@@ -52,7 +52,7 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
     ...(s.gstin ? [{ text: ascii(`GSTIN: ${s.gstin}`), align: 'center' as const }] : []),
     hr,
     ...(o.billNo === PROVISIONAL ? [{ text: '** PROVISIONAL - NOT SAVED **', bold: true, align: 'center' as const }] : []),
-    ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }] : []),
+    ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }, ...(o.guestName ? wrap(ascii(`Guest: ${o.guestName}`), w).map((text) => ({ text, bold: true, align: 'center' as const })) : [])] : []),
     ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : '', w, { bold: true, tall: true }),
     ...pair(`${ddmmyyyy(o.date)} ${o.time.slice(0, 5)}`, o.priceCategory ? HALL[o.priceCategory] : '', w),
     hr,

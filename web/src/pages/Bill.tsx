@@ -6,7 +6,7 @@ import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Loader } from '../components/Brand';
 import { BillView } from '../components/BillView';
-import { Modal, Spinner, useUi } from '../components/ui';
+import { Field, Modal, Spinner, useUi } from '../components/ui';
 import { parseQty } from './OrderEntry';
 import { inr } from '../utils/format';
 import type { Order, Payment } from '../types';
@@ -46,7 +46,7 @@ export function BillPage() {
       {/* Very small phones: icon above the label so the three actions stay one row */}
       <div className="grid grid-cols-3 gap-2 mb-4 max-[380px]:[&>button]:flex-col max-[380px]:[&>button]:!gap-0 max-[380px]:[&>button]:!px-1 max-[380px]:[&>button]:text-sm max-[380px]:[&>button]:leading-tight">
         <button className="btn-ghost bg-white" disabled={cancelled} data-testid="bill-add-item"
-          onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
+          onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}&hall=${order.priceCategory ?? 'nonac'}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
         <button className="btn-ghost bg-white" disabled={!canEdit} onClick={() => setEditing(true)} data-testid="bill-edit"
           title={canEdit ? undefined : t('bill.editLocked')}><span aria-hidden>✏️</span> {t('bill.edit')}</button>
         <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print"><span aria-hidden>✕</span> {t('bill.cancelPrint')}</button>
@@ -65,20 +65,23 @@ function SettlePanel({ order, onChange, canDiscount, onDiscount }: { order: Orde
   const { toast, confirm, errorText } = useUi();
   const [busy, setBusy] = useState('');
   const sub = subtotalOf(order);
-  const settle = async (body: { payment?: Payment | null; guest?: boolean }, k: string) => {
+  const [guestForm, setGuestForm] = useState<string | null>(null); // guest name / remark dialog
+  const settle = async (body: { payment?: Payment | null; guest?: boolean; guestName?: string }, k: string) => {
     setBusy(k);
     try {
       const r = await api<Order & { queued?: boolean }>(`/orders/${order.id}/settle`, { method: 'POST', body });
       if (r.queued) { // offline: show the choice now, it syncs later
         const guest = body.guest ?? !!order.guest;
-        onChange({ ...order, guest, payment: guest ? null : body.payment === undefined ? order.payment : body.payment, total: guest ? 0 : (paise(sub) - paise(order.discount ?? 0)) / 100 });
+        onChange({ ...order, guest, guestName: guest ? body.guestName ?? order.guestName : '', payment: guest ? null : body.payment === undefined ? order.payment : body.payment, total: guest ? 0 : (paise(sub) - paise(order.discount ?? 0)) / 100 });
       } else onChange({ ...order, ...r });
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(''); }
   };
+  // Guest ON → dialog with an optional guest name / remark; guest OFF → confirm.
   const toggleGuest = async () => {
-    if (!order.guest && !(await confirm({ title: t('bill.guestConfirm'), message: t('bill.guestHelp'), confirmText: `🎁 ${t('bill.guest')}` }))) return;
-    void settle({ guest: !order.guest }, 'guest');
+    if (!order.guest) { setGuestForm(order.guestName ?? ''); return; }
+    if (await confirm({ title: t('bill.guestOffConfirm'), confirmText: t('common.confirm') })) void settle({ guest: false }, 'guest');
   };
+  const saveGuest = () => { const name = (guestForm ?? '').trim().slice(0, 60); setGuestForm(null); void settle({ guest: true, guestName: name }, 'guest'); };
   return (
     <section className="card p-3 mb-4 space-y-3" data-testid="settle-panel">
       <div>
@@ -100,6 +103,21 @@ function SettlePanel({ order, onChange, canDiscount, onDiscount }: { order: Orde
         <button type="button" onClick={onDiscount} disabled={!canDiscount || !!order.guest} data-testid="discount-button"
           className="btn border !min-h-12 bg-white border-line text-ink">🏷️ {order.discount ? `${t('bill.discount')} ${inr(order.discount)}` : t('bill.addDiscount')}</button>
       </div>
+      {order.guest && (
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-accent-soft px-3 py-2 text-sm" data-testid="guest-name">
+          <span className="min-w-0"><b>🎁 {t('bill.guestName')}:</b> {order.guestName || <span className="text-muted">{t('bill.guestNoName')}</span>}</span>
+          <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white shrink-0" onClick={() => setGuestForm(order.guestName ?? '')}>✏️ {t('common.edit')}</button>
+        </div>
+      )}
+      <Modal open={guestForm !== null} onClose={() => setGuestForm(null)} title={`🎁 ${t('bill.guestConfirm')}`}
+        footer={<><button className="btn-ghost" onClick={() => setGuestForm(null)}>{t('common.cancel')}</button>
+          <button className="btn-primary" onClick={saveGuest} data-testid="guest-save">🎁 {order.guest ? t('common.save') : t('bill.guest')}</button></>}>
+        <p className="text-sm text-muted mb-3">{t('bill.guestHelp')}</p>
+        <Field label={`${t('bill.guestName')} (${t('common.optional')})`}>
+          <input className="input text-lg" maxLength={60} autoFocus value={guestForm ?? ''} placeholder={t('bill.guestNamePh')}
+            onChange={(e) => setGuestForm(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveGuest(); }} data-testid="guest-name-input" />
+        </Field>
+      </Modal>
       <dl className="text-sm grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 border-t border-line pt-2 tabular-nums">
         {(order.discount ?? 0) > 0 || order.guest ? <><dt className="text-muted">{t('bill.subtotal')}</dt><dd className="text-right">{inr(sub)}</dd></> : null}
         {(order.discount ?? 0) > 0 && !order.guest && <><dt className="text-muted">{t('bill.discount')}</dt><dd className="text-right text-error">− {inr(order.discount ?? 0)}</dd></>}

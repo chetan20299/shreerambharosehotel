@@ -235,7 +235,7 @@ export default function ExpensesPage() {
         </section>
       )}
 
-      {loading && !data ? <SkeletonList rows={4} /> : error ? <Empty text={errorText(error)} /> : !data?.expenses.length ? <Empty text={t('exp.none')} /> : (
+      {loading && !data ? <SkeletonList rows={4} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : !data?.expenses.length ? <Empty text={t('exp.none')} /> : (
         <section className="card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <h2 className="font-bold">{t('exp.title')} · {data.expenses.length}</h2>

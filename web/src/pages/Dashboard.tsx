@@ -16,7 +16,7 @@ export default function DashboardPage() {
   const { t } = useI18n();
   const { errorText } = useUi();
   const [f, setF] = useState(initialFilters('today'));
-  const { data, loading, error } = useApi<Dash>('/dashboard', filterQuery(f), { poll: 120_000 });
+  const { data, loading, error, reload } = useApi<Dash>('/dashboard', filterQuery(f), { poll: 120_000 });
   const s = data?.summary;
   const avg = s && s.orderCount ? Math.round(s.totalAmount / s.orderCount) : 0;
   const spent = data?.expensesTotal ?? 0;
@@ -27,7 +27,7 @@ export default function DashboardPage() {
     <div className="space-y-4">
       <PageHeader title={t('dash.title')} actions={<Link to="/shift" className="btn-ghost bg-white">🧾 {t('shift.title')}</Link>} />
       <Filters value={f} onChange={setF} times={false} />
-      {loading && !data ? <SkeletonGrid count={4} /> : error && !data ? <Empty text={errorText(error)} /> : s && data && (
+      {loading && !data ? <SkeletonGrid count={4} /> : error && !data ? <Empty text={errorText(error)} onRetry={() => reload()} /> : s && data && (
         <>
           <p className="text-sm text-muted -mt-1" data-testid="dash-period">📅 {t('dash.showing', { range: data.from === data.to ? data.from : `${data.from} → ${data.to}` })}</p>
           {data.wholeMonths && <p className="text-sm text-warning font-semibold -mt-2">ℹ️ {t('reports.wholeMonths')}</p>}

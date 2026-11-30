@@ -15,37 +15,24 @@ export const C = {
 const FONTS = `<style>@import url('https://fonts.googleapis.com/css2?family=Rozha+One&amp;family=Hind+Vadodara:wght@500;700&amp;display=swap');</style>`;
 
 /**
- * Hotel mark: saffron badge with a golden ring, Shree Ram's bow (dhanush) arching over a steaming
- * brass handi with folded hands (namaste). 512 box. Class names drive the web loader animation (Brand.tsx).
+ * Hotel logo: round badge with the name written in a circle — "SHREE RAM BHAROSE" along the top, "HINDU HOTEL"
+ * along the bottom, gold ornament in the centre (no drawing). 512 box. Same as LogoMark in web/src/components/Brand.tsx.
  */
 export const mark = (mono = false) => {
-  const c = mono
-    ? { badge: '#fff', gold: '#000', cream: '#fff', steam: '#000', tilak: '#000' }
-    : { badge: C.primary, gold: C.accent, cream: C.bg, steam: C.bg, tilak: C.primary };
-  const line = mono ? 'stroke="#000" stroke-width="8"' : '';
+  const c = mono ? { badge: '#fff', gold: '#000', cream: '#fff', ink: '#000' } : { badge: C.primary, gold: C.accent, cream: C.bg, ink: C.primary };
   return `
-  <circle cx="256" cy="256" r="240" fill="${c.badge}" ${mono ? 'stroke="#000" stroke-width="14"' : ''}/>
-  <circle cx="256" cy="256" r="222" fill="none" stroke="${c.gold}" stroke-width="6"/>
-  <circle class="logo-ring" cx="256" cy="256" r="206" fill="none" stroke="${c.gold}" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 18" opacity="${mono ? 1 : 0.75}"/>
-  <g transform="translate(0 -22)">
-    <path class="logo-bow" pathLength="100" d="M108 286 Q256 40 404 286" fill="none" stroke="${c.gold}" stroke-width="18" stroke-linecap="round"/>
-    <path d="M108 286 q-8 14 -30 18 M404 286 q8 14 30 18" fill="none" stroke="${c.gold}" stroke-width="14" stroke-linecap="round"/>
-    <g class="logo-steam" fill="none" stroke="${c.steam}" stroke-width="10" stroke-linecap="round">
-      <path d="M206 262 c-16 -18 16 -34 0 -56"/><path d="M256 252 c-16 -20 16 -38 0 -64"/><path d="M306 262 c-16 -18 16 -34 0 -56"/>
-    </g>
-    <path d="M138 286 H374 A118 118 0 0 1 138 286 Z" fill="${c.cream}" ${line}/>
-    <rect x="126" y="276" width="260" height="22" rx="11" fill="${c.gold}"/>
-    <g fill="${c.tilak}">
-      <path d="M253 300 C244 300 237 314 235 330 C233 346 230 356 222 366 C218 372 223 379 231 376 C241 372 250 366 253 360 Z"/>
-      <path d="M 259 300 C 268 300 275 314 277 330 C 279 346 282 356 290 366 C 294 372 289 379 281 376 C 271 372 262 366 259 360 Z"/>
-    </g>
-    <path d="M241 344 q-7 6 -5 16 M271 344 q7 6 5 16" fill="none" stroke="${c.cream}" stroke-width="3" stroke-linecap="round"/>
-    <rect x="222" y="382" width="68" height="8" rx="4" fill="${c.gold}"/>
-    <rect x="212" y="398" width="88" height="16" rx="8" fill="${c.gold}"/>
-  </g>`;
+  <defs><path id="lt" d="M80 256 A176 176 0 0 1 432 256"/><path id="lb" d="M44 256 A212 212 0 0 0 468 256"/></defs>
+  <circle cx="256" cy="256" r="250" fill="${c.badge}" ${mono ? 'stroke="#000" stroke-width="10"' : ''}/>
+  <circle cx="256" cy="256" r="236" fill="none" stroke="${c.gold}" stroke-width="6"/>
+  <circle cx="256" cy="256" r="148" fill="none" stroke="${c.gold}" stroke-width="5"/>
+  <text font-family="Rozha One, Georgia, serif" font-size="47" fill="${mono ? '#000' : c.cream}" letter-spacing="3"><textPath href="#lt" startOffset="50%" text-anchor="middle">SHREE RAM BHAROSE</textPath></text>
+  <text font-family="Rozha One, Georgia, serif" font-size="44" fill="${c.gold}" letter-spacing="5"><textPath href="#lb" startOffset="50%" text-anchor="middle">★ HINDU HOTEL ★</textPath></text>
+  <circle cx="256" cy="256" r="132" fill="${c.cream}" ${mono ? 'stroke="#000" stroke-width="4"' : ''}/>
+  <path d="M256 160 L272 240 L352 256 L272 272 L256 352 L240 272 L160 256 L240 240 Z" fill="${c.gold}"/>
+  <circle cx="256" cy="256" r="22" fill="${c.ink}"/><circle cx="256" cy="256" r="10" fill="${c.cream}"/>`;
 };
 
-const svg = (w, h, body, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${extra}${body}</svg>`;
+const svg = (w, h, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${FONTS}${body}</svg>`;
 const icon = (x, y, size, mono) => `<g transform="translate(${x} ${y}) scale(${size / 512})">${mark(mono)}</g>`;
 
 const files = {
@@ -55,14 +42,8 @@ const files = {
   'logo-launcher.svg': svg(512, 512, `<rect width="512" height="512" fill="${C.primary}"/>${icon(76, 76, 360)}`),
   // Rounded app icon (favicon, splash)
   'logo-app.svg': svg(512, 512, `<rect width="512" height="512" rx="112" fill="${C.primary}"/>${icon(56, 56, 400)}`),
-  // Circular badge with text on a ring
-  'logo-circular.svg': svg(600, 600, `
-    <defs><path id="top" d="M76 300 A224 224 0 0 1 524 300"/><path id="bottom" d="M44 300 A256 256 0 0 0 556 300"/></defs>
-    <circle cx="300" cy="300" r="296" fill="${C.primary}"/><circle cx="300" cy="300" r="282" fill="none" stroke="${C.accent}" stroke-width="4"/>
-    <circle cx="300" cy="300" r="178" fill="none" stroke="${C.accent}" stroke-width="3"/>
-    <text font-family="Rozha One, Georgia, serif" font-size="42" fill="#fff" letter-spacing="3"><textPath href="#top" startOffset="50%" text-anchor="middle">SHREE RAM BHAROSE</textPath></text>
-    <text font-family="Rozha One, Georgia, serif" font-size="34" fill="${C.accent}" letter-spacing="6"><textPath href="#bottom" startOffset="50%" text-anchor="middle">★ HINDU HOTEL ★</textPath></text>
-    ${icon(95, 95, 410)}`, FONTS),
+  // Circular badge (the logo itself is the name written in a circle)
+  'logo-circular.svg': svg(600, 600, icon(0, 0, 600)),
   // Primary stacked logo
   'logo-primary.svg': svg(640, 720, `
     ${icon(160, 20, 320)}
@@ -95,7 +76,7 @@ console.log('SVGs written:', Object.keys(files).join(', '));
 // ---- PNG rasterization ----
 const { createRequire } = await import('node:module');
 const { chromium } = createRequire(resolve(root, 'web/package.json'))('@playwright/test');
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH }); // CHROME_PATH: optional, any local Chrome
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'msedge' }); // installed Edge or CHROME_PATH
 const page = await browser.newPage();
 const png = async (src, size, file, w = size, h = size) => {
   await page.setViewportSize({ width: w, height: h });

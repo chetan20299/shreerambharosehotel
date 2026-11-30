@@ -10,15 +10,20 @@ export interface MenuCategory { id: string; name: string; active: boolean; sort:
 export interface MenuItem {
   id: string; name: string; price: number; acPrice: number | null; type: 'fixed' | 'custom'; isThali: boolean;
   active: boolean; description: string; sort: number; categoryId: string;
+  /** Hidden in that hall (each hall has its own menu and prices). */
+  hideAc?: boolean; hideNonac?: boolean;
 }
+export const inHall = (m: Pick<MenuItem, 'hideAc' | 'hideNonac'>, hall: PriceCategory) => !(hall === 'ac' ? m.hideAc : m.hideNonac);
 export interface MenuData { categories: MenuCategory[]; items: MenuItem[] }
 /** Price for a hall: AC price if set, otherwise the Non-AC price. */
 export const priceFor = (m: Pick<MenuItem, 'price' | 'acPrice'>, cat: PriceCategory) => (cat === 'ac' ? m.acPrice ?? m.price : m.price);
 
 export type Payment = 'cash' | 'online';
-export type FixtureType = 'entry' | 'exit' | 'desk' | 'washbasin' | 'kitchen' | 'door';
+export type FixtureType = 'entry' | 'exit' | 'desk' | 'washbasin' | 'kitchen' | 'door' | 'toilet' | 'stairs' | 'water' | 'tv' | 'plant' | 'window' | 'pillar' | 'custom';
+export const FIXTURE_TYPES: FixtureType[] = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door', 'toilet', 'stairs', 'water', 'tv', 'plant', 'window', 'pillar', 'custom'];
 export interface LayoutTable { id: string; label: string; seats: 2 | 4 | 6 | 8; x: number; y: number }
-export interface Fixture { id: string; type: FixtureType; x: number; y: number }
+/** `label`: own name written on the block (required for 'custom', optional to rename any other element). */
+export interface Fixture { id: string; type: FixtureType; x: number; y: number; label?: string }
 export interface HallLayout { cols: number; rows: number; tables: LayoutTable[]; fixtures: Fixture[] }
 export interface Layout { halls: Record<PriceCategory, HallLayout> }
 export interface TableBusy { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string | null }
@@ -36,6 +41,8 @@ export interface Order {
   status: 'confirmed' | 'billed' | 'cancelled'; createdAt: string; printCount?: number; cancelReason?: string;
   offline?: boolean; conflict?: boolean; priceCategory?: PriceCategory;
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
+  /** Guest bill: guest's name / remark (optional). */
+  guestName?: string;
 }
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number }
 export interface Summary {

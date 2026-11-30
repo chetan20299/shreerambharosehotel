@@ -34,9 +34,17 @@ const FIX: Record<FixtureType, { bg: string; fg: string; path: string }> = {
   kitchen: { bg: '#FBEFD3', fg: '#8A3214', path: 'M14 30h36v18a6 6 0 0 1-6 6H20a6 6 0 0 1-6-6zM10 30h44M24 22c0-4 4-4 4-8M34 22c0-4 4-4 4-8' },
   desk: { bg: '#E3ECF7', fg: '#1D4E89', path: 'M8 26h48v8H8zM12 34v20M52 34v20M22 18h20v8H22zM28 14h8' },
   washbasin: { bg: '#E0F2F1', fg: '#00695C', path: 'M10 30h44a22 22 0 0 1-44 0zM32 30V16h8M40 16v4M26 52h12' },
+  toilet: { bg: '#EDE7F6', fg: '#4527A0', path: 'M20 14a5 5 0 1 0 0.1 0M44 14a5 5 0 1 0 0.1 0M14 26h12v12h-3v16h-6V38h-3zM38 26h12l4 16h-5v12h-10V42h-5z' },
+  stairs: { bg: '#ECEFF1', fg: '#37474F', path: 'M10 54h12V42h10V30h10V18h12M10 54h44' },
+  water: { bg: '#E3F2FD', fg: '#1565C0', path: 'M32 8c-8 12-16 20-16 30a16 16 0 0 0 32 0c0-10-8-18-16-30zM24 40a8 8 0 0 0 8 8' },
+  tv: { bg: '#E8EAF6', fg: '#283593', path: 'M8 16h48v30H8zM24 54h16M32 46v8' },
+  plant: { bg: '#E8F5E9', fg: '#2E7D32', path: 'M22 40h20l-3 16H25zM32 40V22M32 30c-8 0-12-6-12-12 8 0 12 6 12 12zM32 26c0-8 6-12 12-12 0 8-6 12-12 12z' },
+  window: { bg: '#E1F5FE', fg: '#0277BD', path: 'M12 10h40v44H12zM32 10v44M12 32h40' },
+  pillar: { bg: '#EFEBE9', fg: '#5D4037', path: 'M18 10h28v6H18zM22 16v32M42 16v32M32 16v32M16 48h32v6H16z' },
+  custom: { bg: '#FFF8E1', fg: '#B4441B', path: 'M32 8l7 15 16 2-12 11 3 16-14-8-14 8 3-16L9 25l16-2z' },
 };
 
-/** Entry / Exit / Desk (cash counter) / Wash basin / Kitchen / Door marker for the floor plan. */
+/** Floor-plan element icon (entry, exit, desk, wash basin, kitchen, door, toilet, stairs, water, TV, plant, window, pillar, custom). */
 export function FixtureIcon({ type }: { type: FixtureType }) {
   const f = FIX[type];
   return (
