@@ -5,6 +5,13 @@ import './index.css';
 import { Root } from './App';
 import './components/InstallApp'; // capture the install prompt before any screen mounts
 
-registerSW({ immediate: true });
+// New version → show the Update banner (UpdateBanner in AppLayout) instead of reloading by itself.
+// Option 2: the page never reloads on its own (a reload drops the Bluetooth printer). Checks hourly so a phone or
+// tablet left open all day still learns about a new version.
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh: () => { (window as { srbhUpdate?: () => void }).srbhUpdate = () => void updateSW(true); dispatchEvent(new Event('srbh:update')); },
+  onRegisteredSW: (_url, reg) => { if (reg) setInterval(() => { if (navigator.onLine) void reg.update().catch(() => undefined); }, 60 * 60_000); },
+});
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);
 document.getElementById('splash')?.remove();

@@ -11,7 +11,8 @@ export function Modal({ open, onClose, title, children, footer }: {
   closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    history.pushState({ modal: true }, '');
+    const id = Math.random().toString(36).slice(2);
+    history.pushState({ modal: id }, '');
     const onPop = () => closeRef.current();
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
     addEventListener('popstate', onPop);
@@ -19,7 +20,9 @@ export function Modal({ open, onClose, title, children, footer }: {
     return () => {
       removeEventListener('popstate', onPop);
       removeEventListener('keydown', onKey);
-      if (history.state?.modal) history.back();
+      // Remove only OUR history entry, and only if it is still on top: a dialog that re-mounts at once (or another
+      // dialog opened over it) must not be closed by this late "Back".
+      setTimeout(() => { if (history.state?.modal === id) history.back(); }, 0);
     };
   }, [open]);
   if (!open) return null;
@@ -28,7 +31,7 @@ export function Modal({ open, onClose, title, children, footer }: {
       <div role="dialog" aria-modal="true" className="card w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto rounded-b-none sm:rounded-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 bg-card border-b border-line px-4 py-3 flex items-start justify-between gap-3">
           <h2 className="text-lg font-bold">{title}</h2>
-          <button className="text-2xl leading-none text-muted px-2" onClick={onClose} aria-label="Close">×</button>
+          <button className="-my-1 -mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-2xl leading-none text-muted hover:bg-bg" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="p-4">{children}</div>
         {/* Phones: footer buttons share the width equally; larger screens: right-aligned natural width. */}

@@ -1,4 +1,4 @@
-import type { Order, Settings } from '../types';
+import type { Order, Settings, ShiftReport } from '../types';
 
 /** Thermal printers use a basic code page: replace characters they cannot print. Bills are always English. */
 export const ascii = (s: string) =>
@@ -7,7 +7,8 @@ export const ascii = (s: string) =>
 
 export const PROVISIONAL = 'PROVISIONAL';
 export const HALL = { ac: 'AC Hall', nonac: 'Non-AC Hall' } as const;
-export const columns =(paperWidth: 58 | 80) => (paperWidth === 80 ? 48 : 32);
+export const columns = (paperWidth: 58 | 80) => (paperWidth === 80 ? 48 : 32);
+export type Copy = 'desk' | 'customer';
 
 const wrap = (s: string, w: number) => {
   const out: string[] = [];
@@ -20,39 +21,106 @@ const wrap = (s: string, w: number) => {
   return out.length ? out : [''];
 };
 export const lr = (l: string, r: string, w: number) => l + ' '.repeat(Math.max(1, w - l.length - r.length)) + r;
-/** "left ... right" on one line when it fits, otherwise two lines (never wider than the paper). */
-const pair = (l: string, r: string, w: number): Line[] =>
-  l.length + r.length + 1 <= w ? [{ text: lr(l, r, w) }] : [...wrap(l, w), ...wrap(r, w)].map((text) => ({ text }));
-export const center =(s: string, w: number) => ' '.repeat(Math.max(0, Math.floor((w - s.length) / 2))) + s;
-const rs = (n: number) => n.toFixed(2);
+export const center = (s: string, w: number) => ' '.repeat(Math.max(0, Math.floor((w - s.length) / 2))) + s;
+/** Amounts: no ".00" for whole rupees (shorter lines, same meaning). */
+export const rs = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
-export type Line = { text: string; bold?: boolean; big?: boolean; align?: 'left' | 'center' };
+/**
+ * One printed line. `tall` = double height (same width: still `columns` characters) — readable but compact.
+ * `big` = double width + height (half the characters per line).
+ */
+export type Line = { text: string; bold?: boolean; big?: boolean; tall?: boolean; align?: 'left' | 'center' };
 
-/** Receipt as plain text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. */
-export function receiptLines(o: Order, s: Settings): Line[] {
+/** "left ... right" on one line when it fits, otherwise the left part wraps and the right part goes on the last line. */
+const pair = (l: string, r: string, w: number, extra: Omit<Line, 'text'> = {}): Line[] => {
+  if (l.length + r.length + 1 <= w) return [{ text: lr(l, r, w), ...extra }];
+  const ls = wrap(l, w);
+  const last = ls.at(-1)!;
+  const tail = last.length + r.length + 1 <= w ? [lr(last, r, w)] : [last, lr('', r, w)];
+  return [...ls.slice(0, -1), ...tail].map((text) => ({ text, ...extra }));
+};
+const ddmmyyyy = (date: string) => date.split('-').reverse().join('-');
+
+/** Bill as text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. `printNo`: which print this is (1 = first). */
+export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.printCount ?? 0) + 1): Line[] {
   const w = columns(s.paperWidth);
   const hr = { text: '-'.repeat(w) };
+  const sub = o.subtotal ?? o.items.reduce((t, i) => t + Math.round(i.amount * 100), 0) / 100;
+  const disc = o.guest ? 0 : o.discount ?? 0;
   const lines: Line[] = [
-    ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, align: 'center' as const })),
-    ...(s.address ? wrap(ascii(s.address), w).map((t) => ({ text: t, align: 'center' as const })) : []),
+    ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
     ...(s.gstin ? [{ text: ascii(`GSTIN: ${s.gstin}`), align: 'center' as const }] : []),
     hr,
     ...(o.billNo === PROVISIONAL ? [{ text: '** PROVISIONAL - NOT SAVED **', bold: true, align: 'center' as const }] : []),
-    ...(o.tableId ? pair(`Bill No: ${o.billNo}`, `Table: ${ascii(o.tableLabel)}`, w) : [{ text: `Bill No: ${o.billNo}` }]),
-    ...pair(`Date: ${o.date.split('-').reverse().join('-')}`, `Time: ${o.time.slice(0, 5)}`, w),
-    ...wrap(ascii(`Waiter: ${o.waiterName}`), w).map((text) => ({ text })),
-    hr,
-    { text: lr('Item', 'Amount', w), bold: true },
-    { text: lr('  Qty x Rate', '', w).trimEnd() },
+    ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }] : []),
+    ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : '', w, { bold: true, tall: true }),
+    ...pair(`${ddmmyyyy(o.date)} ${o.time.slice(0, 5)}`, o.priceCategory ? HALL[o.priceCategory] : '', w),
     hr,
   ];
   for (const it of o.items) {
     const name = it.description ? `${it.name} (${it.description})` : it.name;
-    wrap(ascii(name), w).forEach((t) => lines.push({ text: t }));
-    lines.push({ text: lr(`  ${it.quantity} x ${rs(it.unitPrice)}`, rs(it.amount), w) });
+    lines.push(...pair(ascii(`${it.quantity} x ${name}`), rs(it.amount), w, { tall: true }));
   }
-  lines.push(hr, { text: lr('GRAND TOTAL', `Rs.${rs(o.total)}`, w), bold: true }, hr);
+  lines.push(hr);
+  if (disc > 0) lines.push({ text: lr('Subtotal', `Rs.${rs(sub)}`, w) }, { text: lr('Discount', `-Rs.${rs(disc)}`, w) });
+  if (o.guest) lines.push({ text: lr('Bill amount', `Rs.${rs(sub)}`, w) }, { text: 'GUEST - NO CHARGE', bold: true, align: 'center' });
+  lines.push({ text: lr('TOTAL', `Rs.${rs(o.total)}`, w), bold: true, tall: true });
+  if (o.payment) lines.push({ text: `Paid: ${o.payment === 'cash' ? 'CASH' : 'ONLINE'}`, bold: true, align: 'center' });
   if (o.status === 'cancelled') lines.push({ text: '*** CANCELLED ***', bold: true, align: 'center' });
+  const tag = [copy === 'customer' ? 'CUSTOMER COPY' : copy === 'desk' ? 'DESK COPY' : '', printNo > 1 ? `Print #${printNo}` : ''].filter(Boolean).join(' - ');
+  if (tag) lines.push({ text: tag, align: 'center' });
   if (s.footer) wrap(ascii(s.footer), w).forEach((t) => lines.push({ text: t, align: 'center' }));
   return lines;
 }
+
+/** True when there is something worth printing (never send a blank slip to the printer). */
+export const printable = (o: Pick<Order, 'items'>) => o.items.length > 0 && o.items.every((i) => i.quantity > 0);
+
+/** Shift closing slip: thalis, halls, cash/online, guest, discount, cash in counter, item-wise quantities. */
+export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line[] {
+  const w = columns(s.paperWidth);
+  const hr = { text: '-'.repeat(w) };
+  const m = r.summary;
+  const row = (l: string, v: string | number, extra: Omit<Line, 'text'> = {}) => pair(l, String(v), w, extra);
+  const money = (n: number) => (n < 0 ? `-Rs.${rs(-n)}` : `Rs.${rs(n)}`);
+  const hall = (k: 'ac' | 'nonac') => m.byCategory?.find((b) => b.key === k);
+  const cashCounter = Math.round((r.openingCash + (m.cashAmount ?? 0) - (r.expensesTotal ?? 0)) * 100) / 100;
+  const lines: Line[] = [
+    ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
+    { text: `SHIFT ${r.shift} REPORT`, bold: true, tall: true, align: 'center' },
+    { text: `${ddmmyyyy(r.date)}  ${r.shift === 1 ? '10:00 AM - 4:00 PM' : '6:00 PM - 12:00 AM'}`, align: 'center' },
+    hr,
+    ...row('Bills', m.orderCount, { tall: true }),
+    ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
+    hr,
+  ];
+  for (const k of ['ac', 'nonac'] as const) {
+    const b = hall(k);
+    lines.push(...row(`${HALL[k]} (${b?.orders ?? 0} bills)`, `Rs.${rs(b?.amount ?? 0)}`), ...row('  Thalis', b?.thalis ?? 0));
+  }
+  lines.push(
+    hr,
+    ...row('Cash', `Rs.${rs(m.cashAmount ?? 0)}`, { tall: true }),
+    ...row('Online', `Rs.${rs(m.onlineAmount ?? 0)}`, { tall: true }),
+    ...((m.unpaidAmount ?? 0) > 0 ? row('Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`) : []),
+    ...row(`Guest bills (${m.guestCount ?? 0})`, `Rs.${rs(m.guestAmount ?? 0)}`),
+    ...row(`Discount (${m.discountOrders ?? 0} bills)`, `-Rs.${rs(m.discountAmount ?? 0)}`),
+    hr,
+    ...row('TOTAL SALES', `Rs.${rs(m.totalAmount)}`, { bold: true, tall: true }),
+    hr,
+    ...row('Opening cash', `Rs.${rs(r.openingCash)}`),
+    ...row('+ Cash sales', `Rs.${rs(m.cashAmount ?? 0)}`),
+    ...(r.expensesTotal != null ? row('- Expenses', `Rs.${rs(r.expensesTotal)}`) : []),
+    ...row('CASH IN COUNTER', money(cashCounter), { bold: true, tall: true }),
+  );
+  if (m.byItem.length) {
+    lines.push(hr, { text: 'ITEMS', bold: true });
+    for (const i of m.byItem) lines.push(...pair(ascii(i.name), `${i.quantity}`, w));
+  }
+  if (m.cancelledCount) lines.push(hr, ...row('Cancelled bills (not counted)', m.cancelledCount));
+  lines.push(hr, { text: `Printed ${printedAt}`, align: 'center' });
+  return lines;
+}
+
+/** Same slip as plain text (WhatsApp, copy). */
+export const linesText = (lines: Line[]) => lines.map((l) => l.text.trimEnd()).join('\n');

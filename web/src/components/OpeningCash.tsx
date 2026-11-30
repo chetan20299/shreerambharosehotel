@@ -1,0 +1,50 @@
+import { useState } from 'react';
+import { useI18n } from '../i18n';
+import { useApi } from '../hooks';
+import { api } from '../services/api';
+import { Modal, Spinner, useUi } from './ui';
+import { inr, istToday } from '../utils/format';
+import { currentShift } from '../utils/shift';
+
+type Cash = { entries: { date: string; shift: number; amount: number; byName: string }[]; total: number };
+export const validMoney = (v: string, min = 0) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= min && Number(v) <= 1_000_000;
+
+/** Morning / shift start: cash kept at the counter for giving change. Counted in "Cash in counter", never as income. */
+export function OpeningCashCard() {
+  const { t } = useI18n();
+  const { toast, errorText } = useUi();
+  const today = istToday(), shift = currentShift();
+  const { data, reload } = useApi<Cash>('/opening-cash', { from: today, to: today }, { cache: true });
+  const cur = data?.entries.find((e) => e.shift === shift);
+  const [edit, setEdit] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api('/opening-cash', { method: 'PUT', body: { date: today, shift, amount: Number(edit) } });
+      toast(t('cash.saved'), 'success'); setEdit(null); void reload(true);
+    } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+  };
+  return (
+    <div className={`card p-3 flex items-center gap-3 ${cur ? '' : 'border-warning bg-accent-soft/40'}`} data-testid="opening-cash">
+      <span aria-hidden className="text-2xl">💵</span>
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-semibold text-muted">{t('cash.title', { shift })}</div>
+        <div className="text-xl font-bold tabular-nums">{cur ? inr(cur.amount) : t('cash.notSet')}</div>
+        {cur && <div className="text-xs text-muted">{t('cash.by', { name: cur.byName })}</div>}
+      </div>
+      <button className={cur ? 'btn-ghost bg-white !min-h-10' : 'btn-primary !min-h-10'} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid="opening-cash-edit">
+        {cur ? `✏️ ${t('common.edit')}` : `＋ ${t('cash.add')}`}</button>
+      <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={t('cash.title', { shift })}
+        footer={<><button className="btn-ghost" disabled={saving} onClick={() => setEdit(null)}>{t('common.cancel')}</button>
+          <button className="btn-primary" disabled={saving || edit === null || !validMoney(edit)} onClick={save} data-testid="opening-cash-save">{saving ? <Spinner /> : '✓'} {t('common.save')}</button></>}>
+        <p className="text-sm text-muted mb-3">{t('cash.help')}</p>
+        <div className="relative">
+          <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted text-xl">₹</span>
+          <input className="input pl-8 text-2xl font-bold tabular-nums" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoFocus placeholder="0"
+            value={edit ?? ''} onChange={(e) => setEdit(e.target.value.replace(/[^\d.]/g, ''))} data-testid="opening-cash-amount" />
+        </div>
+      </Modal>
+    </div>
+  );
+}

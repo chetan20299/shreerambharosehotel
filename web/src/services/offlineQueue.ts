@@ -46,9 +46,10 @@ export interface PendingOp { key: string; userId: string; method: string; path: 
 const OPS_KEY = 'srbh.pendingOps';
 const QUEUEABLE: [string, RegExp][] = [
   ['POST', /^\/expenses$/], ['DELETE', /^\/expenses\/[\w-]+$/],
-  ['POST', /^\/orders\/[\w-]+\/(printed|cancel)$/],
+  ['POST', /^\/orders\/[\w-]+\/(printed|cancel|settle)$/],
   ['PATCH', /^\/menu\/(categories\/)?[\w-]+$/], ['DELETE', /^\/menu\/(categories\/)?[\w-]+$/],
-  ['PUT', /^\/(settings|expense-items)$/], ['PATCH', /^\/users\/[\w-]+$/],
+  // auth/preferences: a language changed offline must still reach the user's profile (it follows them to every phone)
+  ['PUT', /^\/(settings|expense-items|opening-cash|auth\/preferences)$/], ['PATCH', /^\/users\/[\w-]+$/],
 ];
 export function getPendingOps(): PendingOp[] {
   try { return JSON.parse(localStorage.getItem(OPS_KEY) ?? '[]'); } catch { return []; }

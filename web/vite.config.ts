@@ -8,7 +8,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 'prompt': a new version waits until staff tap Update (an automatic reload would drop the Bluetooth printer).
+      registerType: 'prompt',
       filename: 'sw.js',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'brand/*.svg', 'brand/*.png'],
       manifest: {

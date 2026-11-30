@@ -8,8 +8,11 @@ import { addPending, toOrderBody } from '../services/offlineQueue';
 import { Loader } from '../components/Brand';
 import { Field, Modal, Spinner, useUi } from '../components/ui';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
+import { FloorPlan } from '../components/FloorPlan';
+import { OpeningCashCard } from '../components/OpeningCash';
+import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
-import type { MenuData, MenuItem, Order } from '../types';
+import type { LayoutTable, MenuData, MenuItem, Order, PriceCategory, TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
 
@@ -20,9 +23,106 @@ export function validExtra(v: string) {
   const n = Number(v);
   return /^\d+(\.\d{1,2})?$/.test(v.trim()) && n >= 1 && n <= 100000 ? n : null;
 }
+/** Typed quantity → whole number 0…500 (digits only). */
+export const parseQty = (v: string) => Math.min(500, Number(v.replace(/\D/g, '').slice(0, 3)) || 0);
 
+const NO_TABLE = 'none';
+const CARRY = 'srbh.draft.carry';
+
+/**
+ * New order in 3 steps (all in the URL, so Back works):
+ *   /new                       → choose AC Hall / Non-AC Hall (+ opening cash for this shift)
+ *   /new?hall=ac               → table layout of that hall (free / busy)
+ *   /new?hall=ac&table=<id>    → menu  (table=none: parcel / without table)
+ *   /new?add=<orderId>         → add items to an existing bill
+ */
 export function OrderEntryPage() {
-  // ?add=<orderId>&bill=<billNo>: add items to that existing order instead of creating a new one.
+  const [sp] = useSearchParams();
+  const hall = sp.get('hall') === 'ac' ? 'ac' : sp.get('hall') === 'nonac' ? 'nonac' : null;
+  const table = sp.get('table');
+  if (sp.get('add')) return <MenuStep />;
+  if (!hall) return <HallStep />;
+  if (table === null) return <TableStep hall={hall} />;
+  return <MenuStep hall={hall} tableId={table === NO_TABLE ? '' : table} />;
+}
+
+const useTables = () => useApi<TablesData>('/tables', undefined, { poll: POLL.tables, cache: true });
+
+function HallStep() {
+  const { t } = useI18n();
+  const nav = useNavigate();
+  const { data } = useTables();
+  const freeIn = (h: PriceCategory) => {
+    const ts = data?.layout.halls[h].tables ?? [];
+    return { free: ts.filter((x) => !data?.status[x.id]).length, total: ts.length };
+  };
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1>
+      <OpeningCashCard />
+      <p className="text-muted">{t('neworder.choose')}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {(['ac', 'nonac'] as const).map((h) => {
+          const c = freeIn(h);
+          return (
+            <button key={h} onClick={() => nav(`/new?hall=${h}`)} data-testid={`hall-${h}`}
+              className={`card p-5 text-left flex items-center gap-4 border-2 active:scale-[.98] transition ${h === 'ac' ? 'border-secondary/40 hover:border-secondary' : 'border-primary/40 hover:border-primary'}`}>
+              <span aria-hidden className={`grid place-items-center h-16 w-16 shrink-0 rounded-2xl text-4xl ${h === 'ac' ? 'bg-secondary-soft' : 'bg-primary-soft'}`}>{h === 'ac' ? '❄️' : '🌀'}</span>
+              <span className="min-w-0">
+                <span className="block text-2xl font-bold">{t(`hall.${h}`)}</span>
+                {data && <span className="block text-sm font-semibold text-muted">{c.total ? t('tables.freeCount', c) : t('tables.noTablesYet')}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function TableStep({ hall }: { hall: PriceCategory }) {
+  const { user } = useAuth();
+  const { t } = useI18n();
+  const { toast, confirm, errorText } = useUi();
+  const nav = useNavigate();
+  const { data, loading, error, reload, staleAt } = useTables();
+  const [busy, setBusy] = useState<LayoutTable | null>(null);
+  const isAdmin = user?.role === 'admin';
+  const info = busy ? data?.status[busy.id] : undefined;
+  const canOpen = !!info && (isAdmin || info.waiterId === user?.id);
+
+  const pick = (tb: LayoutTable) => { if (data?.status[tb.id]) setBusy(tb); else nav(`/new?hall=${hall}&table=${tb.id}`); };
+  const free = async () => {
+    if (!busy || !(await confirm({ title: t('tables.free'), message: t('tables.freeConfirm', { table: busy.label }) }))) return;
+    try { await api(`/tables/${busy.id}/free`, { method: 'POST' }); setBusy(null); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
+  };
+
+  if (loading && !data) return <Loader label={t('loader.loading')} />;
+  if (error && !data) return <div className="card p-6 text-center"><p className="mb-3">{errorText(error)}</p><button className="btn-primary" onClick={() => reload()}>{t('common.retry')}</button></div>;
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <button className="btn-ghost !px-3" onClick={() => nav('/new')} aria-label={t('common.back')}>←</button>
+        <h1 className="text-2xl font-bold flex-1 min-w-0">{hall === 'ac' ? '❄️' : '🌀'} {t(`hall.${hall}`)}</h1>
+        <button className="btn-ghost bg-white !min-h-11" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('tables.noTable')}</button>
+      </div>
+      {staleAt && <div className="mb-3 rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">{t('net.stale', { time: new Date(staleAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) })}</div>}
+      <p className="text-sm text-muted mb-2">{t('tables.pickHint')}</p>
+      {data && <FloorPlan hall={hall} data={data} isAdmin={isAdmin} userId={user?.id ?? ''} onTable={pick} onSaved={() => void reload(true)} />}
+
+      <Modal open={!!busy} onClose={() => setBusy(null)} title={busy ? `${t('common.table')} ${busy.label} · ${t('tables.occupied')}` : ''}>
+        {busy && info && <div className="grid gap-2" data-testid="busy-table">
+          <p className="text-muted">{t('tables.busyInfo', { n: info.orderNo, name: info.waiterName })}</p>
+          {canOpen && <button className="btn-primary" onClick={() => nav(`/orders/${info.orderId}`)} data-testid="busy-open-bill">🧾 {t('tables.viewBill')}</button>}
+          {canOpen && <button className="btn-ghost bg-white" onClick={() => nav(`/new?add=${info.orderId}&bill=${info.orderNo}`)}>＋ {t('bill.addItem')}</button>}
+          <button className="btn-ghost bg-white" onClick={free} data-testid="busy-free">✅ {t('tables.free')}</button>
+        </div>}
+      </Modal>
+    </div>
+  );
+}
+
+function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: string }) {
   const [sp] = useSearchParams();
   const addTo = sp.get('add');
   const { user } = useAuth();
@@ -30,19 +130,26 @@ export function OrderEntryPage() {
   const { toast, confirm, errorText } = useUi();
   const nav = useNavigate();
   const menu = useApi<MenuData>('/menu', undefined, { cache: true });
+  const tables = useApi<TablesData>(tableId ? '/tables' : null, undefined, { cache: true });
+  const tableLabel = (hall && tables.data?.layout.halls[hall].tables.find((x) => x.id === tableId)?.label) ?? '';
   const [catId, setCatId] = useState('');
   const [q, setQ] = useState('');
-  const draftKey = addTo ? `srbh.draft.add.${addTo}` : 'srbh.draft';
-  const [lines, setLines] = useState<Line[]>(() => { try { return JSON.parse(sessionStorage.getItem(draftKey) ?? '[]'); } catch { return []; } });
+  const draftKey = addTo ? `srbh.draft.add.${addTo}` : `srbh.draft.${hall}.${tableId || NO_TABLE}`;
+  // Items carried over when the chosen table was taken by someone else meanwhile.
+  const [lines, setLines] = useState<Line[]>(() => {
+    try {
+      const carry = !addTo && sessionStorage.getItem(CARRY);
+      if (carry) { sessionStorage.removeItem(CARRY); return JSON.parse(carry); }
+      return JSON.parse(sessionStorage.getItem(draftKey) ?? '[]');
+    } catch { return []; }
+  });
   const [extra, setExtra] = useState<{ itemId: string; amount: string; note: string } | null>(null);
   const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [doneMsg, setDoneMsg] = useState('');
   const idem = useRef(sessionStorage.getItem(`${draftKey}.key`) ?? uuid());
 
-
   useEffect(() => { sessionStorage.setItem(draftKey, JSON.stringify(lines)); sessionStorage.setItem(`${draftKey}.key`, idem.current); }, [lines, draftKey]);
-
 
   // Only enabled categories and active items (server already filters this for waiters).
   const cats = useMemo(() => (menu.data?.categories ?? []).filter((c) => c.active), [menu.data]);
@@ -58,11 +165,12 @@ export function OrderEntryPage() {
   const total = cartTotal(lines);
   const qtyOf = (id: string) => lines.find((l) => l.menuItemId === id && l.type === 'fixed')?.quantity ?? 0;
 
-  const change = (m: MenuItem, delta: number) => setLines((ls) => {
+  /** Sets an item's quantity (typed or via −/+). 0 removes it. */
+  const setQty = (m: MenuItem, qty: number) => setLines((ls) => {
+    const n = Math.max(0, Math.min(500, qty));
     const i = ls.findIndex((l) => l.menuItemId === m.id && l.type === 'fixed');
-    if (i < 0) return delta > 0 ? [...ls, { key: m.id, menuItemId: m.id, name: m.name, type: 'fixed', isThali: m.isThali, quantity: 1, unitPrice: m.price }] : ls;
-    const q = Math.min(500, ls[i]!.quantity + delta);
-    return q <= 0 ? ls.filter((_, k) => k !== i) : ls.map((l, k) => (k === i ? { ...l, quantity: q } : l));
+    if (i < 0) return n > 0 ? [...ls, { key: m.id, menuItemId: m.id, name: m.name, type: 'fixed', isThali: m.isThali, quantity: n, unitPrice: m.price }] : ls;
+    return n <= 0 ? ls.filter((_, k) => k !== i) : ls.map((l, k) => (k === i ? { ...l, quantity: n } : l));
   });
   const addExtra = () => {
     const amt = validExtra(extra!.amount);
@@ -72,10 +180,8 @@ export function OrderEntryPage() {
     setExtra(null);
   };
 
-  const finish = (path: string) => {
-    sessionStorage.removeItem(draftKey); sessionStorage.removeItem(`${draftKey}.key`);
-    nav(path, { replace: true });
-  };
+  const clearDraft = () => { sessionStorage.removeItem(draftKey); sessionStorage.removeItem(`${draftKey}.key`); };
+  const finish = (path: string) => { clearDraft(); nav(path, { replace: true }); };
   const submit = async () => {
     setSaving(true);
     try {
@@ -85,31 +191,39 @@ export function OrderEntryPage() {
         finish(`/orders/${addTo}`);
         return;
       }
-      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines }) });
+      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId }) });
       setDoneMsg(t('anim.orderDone', { bill: r.order.billNo })); await pause(900);
       finish(`/orders/${r.order.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 0 && !addTo) {
-        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, tableId: '', tableLabel: '', createdAt: new Date().toISOString(), items: lines, total });
+        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total });
         toast(t('order.savedOffline'), 'info');
         finish(`/orders?print=${idem.current}`);
+      } else if (e instanceof ApiError && e.status === 409 && !addTo) { // table taken meanwhile → choose again, keep the items
+        toast(errorText(e), 'error'); setReview(false);
+        sessionStorage.setItem(CARRY, JSON.stringify(lines)); clearDraft();
+        nav(`/new?hall=${hall}`, { replace: true });
       } else { toast(errorText(e), 'error'); setReview(false); }
     } finally { setSaving(false); }
   };
   const leave = async () => {
     if (lines.length && !(await confirm({ title: t('order.leaveConfirm'), danger: true, confirmText: t('common.back') }))) return;
-    sessionStorage.removeItem(draftKey); sessionStorage.removeItem(`${draftKey}.key`);
-    nav(addTo ? `/orders/${addTo}` : '/orders');
+    clearDraft();
+    nav(addTo ? `/orders/${addTo}` : `/new?hall=${hall}`);
   };
 
   if (menu.loading && !menu.data) return <Loader label={t('loader.menu')} />;
   if (menu.error && !menu.data) return <div className="card p-6 text-center"><p className="mb-3">{errorText(menu.error)}</p><button className="btn-primary" onClick={() => menu.reload()}>{t('common.retry')}</button></div>;
 
+  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}` : t('tables.noTable')].join(' · ') : '';
   return (
     <div className="pb-28 md:pb-36">
       <div className="flex items-center gap-2 mb-4">
         <button className="btn-ghost !px-3" onClick={leave} aria-label={t('common.back')}>←</button>
-        <h1 className="text-2xl font-bold">{addTo ? `${t('bill.addItem')} · #${sp.get('bill') ?? ''}` : t('tables.newOrder')}</h1>
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold">{addTo ? `${t('bill.addItem')} · ${t('bill.billNo')} ${sp.get('bill') ?? ''}` : t('tables.newOrder')}</h1>
+          {where && <div className="text-sm font-semibold text-primary" data-testid="order-where">{where}</div>}
+        </div>
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-2 mb-3 -mx-1 px-1" role="tablist">
@@ -127,16 +241,19 @@ export function OrderEntryPage() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {active.map((m) => m.type === 'fixed' ? (
-          <div key={m.id} className="card p-4 flex items-center gap-3" data-testid={`menu-${m.id}`}>
+          <div key={m.id} className="card p-4 flex items-center gap-3 sm:flex-col sm:items-stretch sm:justify-between" data-testid={`menu-${m.id}`}>
             <div className="flex-1 min-w-0">
               <div className="font-bold text-lg">{m.name}</div>
               <div className="text-primary font-bold text-lg tabular-nums">{inr(m.price)}</div>
               {m.description && <div className="text-sm text-muted">{m.description}</div>}
             </div>
-            <div className="flex items-center gap-2">
-              <button className="h-12 w-12 rounded-xl border border-line text-2xl font-bold disabled:opacity-30" disabled={!qtyOf(m.id)} onClick={() => change(m, -1)} aria-label="−">−</button>
-              <span className="w-8 text-center text-xl font-bold tabular-nums" data-testid={`qty-${m.id}`}>{qtyOf(m.id)}</span>
-              <button className="h-12 w-12 rounded-xl bg-primary text-white text-2xl font-bold" onClick={() => change(m, 1)} aria-label="+">+</button>
+            <div className="flex items-center gap-1.5 sm:self-end">
+              <button className="h-12 w-12 rounded-xl border border-line text-2xl font-bold disabled:opacity-30" disabled={!qtyOf(m.id)} onClick={() => setQty(m, qtyOf(m.id) - 1)} aria-label="−">−</button>
+              {/* Quantity can be typed: number keypad only */}
+              <input className="h-12 w-14 rounded-xl border border-line bg-white text-center text-xl font-bold tabular-nums focus:border-primary focus:outline-none"
+                inputMode="numeric" pattern="[0-9]*" enterKeyHint="done" maxLength={3} placeholder="0" aria-label={`${m.name} ${t('common.qty')}`}
+                value={qtyOf(m.id) || ''} onFocus={(e) => e.target.select()} onChange={(e) => setQty(m, parseQty(e.target.value))} data-testid={`qty-${m.id}`} />
+              <button className="h-12 w-12 rounded-xl bg-primary text-white text-2xl font-bold" onClick={() => setQty(m, qtyOf(m.id) + 1)} aria-label="+">+</button>
             </div>
           </div>
         ) : (
@@ -174,7 +291,7 @@ export function OrderEntryPage() {
           <button className="btn-primary" disabled={!extra || validExtra(extra.amount) == null} onClick={addExtra}>{t('common.add')}</button></>}>
         {extra && <>
           <Field label={t('order.extraAmount')} hint={extra.amount && validExtra(extra.amount) == null ? t('order.invalidAmount') : undefined}>
-            <input className="input text-2xl font-bold" inputMode="decimal" autoFocus value={extra.amount} data-testid="extra-amount"
+            <input className="input text-2xl font-bold" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoFocus value={extra.amount} data-testid="extra-amount"
               onChange={(e) => setExtra({ ...extra, amount: e.target.value.replace(/[^\d.]/g, '') })} />
           </Field>
           <Field label={`${t('order.extraNote')} (${t('common.optional')})`}>
@@ -183,7 +300,7 @@ export function OrderEntryPage() {
         </>}
       </Modal>
 
-      <Modal open={review} onClose={() => !saving && setReview(false)} title={t('order.review')}
+      <Modal open={review} onClose={() => !saving && setReview(false)} title={where ? `${t('order.review')} · ${where}` : t('order.review')}
         footer={<><button className="btn-ghost" disabled={saving} onClick={() => setReview(false)}>{t('common.back')}</button>
           <button className="btn-primary" disabled={saving} onClick={submit} data-testid="confirm-order">{saving ? <><Spinner /> {t('order.saving')}</> : `✓ ${t('order.confirm')}`}</button></>}>
         <table className="w-full text-sm">

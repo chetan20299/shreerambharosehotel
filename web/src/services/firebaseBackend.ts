@@ -21,8 +21,8 @@ import {
   type DocumentData, type DocumentSnapshot, type QueryConstraint,
 } from 'firebase/firestore';
 import {
-  HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME,
-  type MenuItem, type Order, type PriceCategory,
+  HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
+  applyToDay, daySummary, shiftOf, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istParts, istToday, istRange, istToUtc, addDays } from '../../../functions/src/time';
 import type { Expense } from '../types';
@@ -51,7 +51,6 @@ const usernameOf = (email: string | null) => (email ?? '').split('@')[0]!.split(
 type Json = Record<string, unknown>;
 type Role = 'admin' | 'waiter';
 interface Me { id: string; username: string; displayName: string; role: Role; active: boolean; language?: string; uid: string; lastSeenAt?: Timestamp }
-type Summary = ReturnType<typeof summarize>;
 
 const USERNAME = /^[a-z0-9._-]{3,32}$/;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -70,6 +69,7 @@ const users = (id: string) => doc(db, 'users', id);
 const orderRef = (id: string) => doc(db, 'orders', id);
 const dayRef = (date: string) => doc(db, 'dailyStats', date);
 const MENU = () => doc(db, 'config/menu');
+const TABLES = () => doc(db, 'tableStatus/main');
 
 // ---------------- session ----------------
 let meCache: { at: number; u: Me } | null = null;
@@ -198,20 +198,85 @@ const sumOf = (xs: { amount: number }[]) => xs.reduce((s, e) => s + Math.round(e
 /** Admin only (reads all of that day's orders). */
 async function recomputeDay(date: string) {
   const snap = await getDocs(query(col('orders'), where('date', '==', date)));
-  await setDoc(dayRef(date), { ...summarize(snap.docs.map(toOrder)), date, updatedAt: serverTimestamp() }, { merge: true });
+  await setDoc(dayRef(date), { ...daySummary(snap.docs.map(toOrder)), date, updatedAt: serverTimestamp() }, { merge: true });
 }
-const negRow = <T extends { amount: number }>(r: T) => ({ ...r, amount: -r.amount, ...('orders' in r ? { orders: -(r as unknown as { orders: number }).orders } : {}), ...('quantity' in r ? { quantity: -(r as unknown as { quantity: number }).quantity } : {}) });
-const negate = (s: Summary): Summary => ({
-  orderCount: -s.orderCount, cancelledCount: -s.cancelledCount, totalAmount: -s.totalAmount, thaliCount: -s.thaliCount, extraAmount: -s.extraAmount,
-  byItem: s.byItem.map(negRow), byDay: s.byDay.map(negRow), byWaiter: s.byWaiter.map(negRow), byTable: s.byTable.map(negRow), byCategory: s.byCategory.map(negRow), byHour: s.byHour.map(negRow),
-});
-const prune = (s: Summary): Summary => {
-  const keep = (r: { amount: number; orders?: number; quantity?: number }) => r.amount !== 0 || (r.orders ?? r.quantity ?? 0) !== 0;
-  return { ...s, byItem: s.byItem.filter(keep), byDay: s.byDay.filter(keep), byWaiter: s.byWaiter.filter(keep), byTable: s.byTable.filter(keep), byCategory: s.byCategory.filter(keep), byHour: s.byHour.filter(keep) };
-};
 
-async function markPrinted(orderId: string) {
+/** Frees a table (only if it still belongs to `orderId`, when given). */
+async function freeTable(tableId: string, orderId?: string) {
+  if (!tableId) return;
+  await runTransaction(db, async (tx) => {
+    const cur = (await tx.get(TABLES())).data()?.t?.[tableId];
+    if (cur && (!orderId || cur.orderId === orderId)) tx.update(TABLES(), { [`t.${tableId}`]: deleteField() });
+  });
+}
+
+/** Bill printed → count it and free its table. */
+async function markPrinted(orderId: string, tableId = '') {
   await updateDoc(orderRef(orderId), { status: 'billed', printCount: increment(1), lastPrintedAt: serverTimestamp() });
+  await freeTable(tableId, orderId).catch(() => undefined);
+}
+
+// ---------------- table layout (admin) + live table status (all staff) ----------------
+const FIXTURE_TYPES = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door'];
+const SEATS = [2, 4, 6, 8];
+type HallLayout = { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] };
+type Layout = { halls: Record<PriceCategory, HallLayout> };
+const emptyHall = (): HallLayout => ({ cols: 6, rows: 8, tables: [], fixtures: [] });
+const asLayout = (d: DocumentData | undefined): Layout => ({ halls: { ac: { ...emptyHall(), ...(d?.halls?.ac ?? {}) }, nonac: { ...emptyHall(), ...(d?.halls?.nonac ?? {}) } } });
+function readLayout(b: Json): Layout {
+  const int = (v: unknown, lo: number, hi: number) => { const n = Number(v); need(Number.isInteger(n) && n >= lo && n <= hi, 'Invalid layout'); return n; };
+  const hall = (h: Json | undefined): HallLayout => {
+    const cols = int(h?.cols ?? 6, 3, 40), rows = int(h?.rows ?? 8, 3, 60);
+    const used = new Set<string>(), labels = new Set<string>();
+    const place = (x: number, y: number) => { const k = `${x}:${y}`; need(!used.has(k), 'Two items are on the same block'); used.add(k); };
+    const tables = (Array.isArray(h?.tables) ? h!.tables as Json[] : []).slice(0, 300).map((t) => {
+      const id = String(t.id ?? ''), label = text(t.label, 12), seats = Number(t.seats);
+      need(ID.test(id), 'Invalid table'); need(label, 'Every table needs a number');
+      need(!labels.has(label.toLowerCase()), `Table number ${label} is used twice`); labels.add(label.toLowerCase());
+      need(SEATS.includes(seats), 'Seats must be 2, 4, 6 or 8');
+      const x = int(t.x, 0, cols - 1), y = int(t.y, 0, rows - 1); place(x, y);
+      return { id, label, seats, x, y };
+    });
+    const fixtures = (Array.isArray(h?.fixtures) ? h!.fixtures as Json[] : []).slice(0, 300).map((f) => {
+      const id = String(f.id ?? ''), type = String(f.type ?? '');
+      need(ID.test(id) && FIXTURE_TYPES.includes(type), 'Invalid layout item');
+      const x = int(f.x, 0, cols - 1), y = int(f.y, 0, rows - 1); place(x, y);
+      return { id, type, x, y };
+    });
+    return { cols, rows, tables, fixtures };
+  };
+  const halls = (b.halls ?? {}) as Record<string, Json>;
+  const out = { halls: { ac: hall(halls.ac), nonac: hall(halls.nonac) } };
+  const ids = [...out.halls.ac.tables, ...out.halls.nonac.tables].map((t) => t.id);
+  need(new Set(ids).size === ids.length, 'Invalid layout');
+  return out;
+}
+const tableStatusView = (d: DocumentData | undefined) => Object.fromEntries(Object.entries((d?.t ?? {}) as Record<string, DocumentData>)
+  .map(([id, v]) => [id, { orderId: v.orderId, orderNo: v.orderNo, waiterId: v.waiterId, waiterName: v.waiterName, since: iso(v.since) }]));
+
+// ---------------- opening cash (counter float, per day + shift) ----------------
+const cashRef = (date: string, shift: number) => doc(db, 'openingCash', `${date}_${shift}`);
+async function openingCash(from: string, to: string) {
+  const docs = (await getDocs(query(col('openingCash'), where('date', '>=', from), where('date', '<=', to)))).docs.map((d) => d.data());
+  return { entries: docs.map((d) => ({ date: d.date as string, shift: d.shift as number, amount: d.amount as number, byName: d.byName as string, at: iso(d.at) })), total: sumOf(docs as { amount: number }[]) };
+}
+
+// ---------------- range totals (current month: per day; earlier months: monthly roll-ups) ----------------
+const monthEnd = (m: string) => addDays(`${addMonths(m, 1)}-01`, -1);
+async function rangeSummary(from: string, to: string): Promise<{ summary: Summary; wholeMonths: boolean }> {
+  const lastPast = addMonths(istToday().slice(0, 7), -1);
+  const [days, months] = await Promise.all([
+    getDocs(query(col('dailyStats'), where('date', '>=', from), where('date', '<=', to))),
+    from.slice(0, 7) <= lastPast
+      ? getDocs(query(col('monthlySummaries'), where('month', '>=', from.slice(0, 7)), where('month', '<=', to.slice(0, 7) < lastPast ? to.slice(0, 7) : lastPast)))
+      : Promise.resolve(null),
+  ]);
+  const rolled = (months?.docs ?? []).map((d) => d.data() as Summary & { month: string });
+  const seen = new Set(rolled.map((m) => m.month));
+  let s = summarize([]);
+  for (const m of rolled) s = mergeSummaries(s, m);
+  for (const d of days.docs) { const x = d.data() as Summary & { date: string }; if (!seen.has(x.date.slice(0, 7))) s = mergeSummaries(s, x); }
+  return { summary: s, wholeMonths: rolled.some((m) => `${m.month}-01` < from || monthEnd(m.month) > to) };
 }
 
 // ---------------- backups (gzip in Firestore; Spark has no Cloud Storage) ----------------
@@ -524,26 +589,37 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const lines = readLines(b.items);
     const offline = !!b.offline;
     const ref = orderRef(idem);
+    const priceCategory: PriceCategory = b.hall === 'ac' ? 'ac' : 'nonac';
+    // Table: must exist in that hall's layout (an offline order whose table was removed meanwhile keeps no table).
+    let tableId = '', tableLabel = '';
+    if (b.tableId) {
+      const tb = asLayout(await liveDoc('config/layout')).halls[priceCategory].tables.find((t) => t.id === String(b.tableId));
+      if (tb) { tableId = tb.id; tableLabel = tb.label; } else if (!offline) fail(400, 'Table not found. Refresh the table layout.');
+    }
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
       const md = asMenu((await tx.get(MENU())).data());
-      const priceCategory: PriceCategory = b.hall === 'ac' ? 'ac' : 'nonac';
-      const { items, total } = buildItems(lines, menuMap(md), priceCategory);
+      const { items } = buildItems(lines, menuMap(md), priceCategory);
       const nowMs = Date.now();
       const client = offline && b.clientCreatedAt ? Date.parse(String(b.clientCreatedAt)) : NaN;
       // Offline sale time is trusted only within [-72h, +5min] (phone clocks drift).
       const at = new Date(client > nowMs - 72 * 3600_000 && client < nowMs + 5 * 60_000 ? Math.min(client, nowMs) : nowMs);
       const { date, time } = istParts(at);
-      const day = (await tx.get(dayRef(date))).data() as (Summary & { seq?: number }) | undefined;
+      const day = (await tx.get(dayRef(date))).data() as (DaySummary & { seq?: number }) | undefined;
+      const busy = tableId ? (await tx.get(TABLES())).data()?.t?.[tableId] : undefined;
+      // Online: a busy table is refused. Offline (sent later): accepted but flagged so the admin can check.
+      if (busy && !offline) fail(409, `Table ${tableLabel} is occupied (Order No ${busy.orderNo}). Choose another table.`);
       const seq = (day?.seq ?? 0) + 1;
       const order = {
-        billNo: billNumber(seq, date, time), date, time, waiterId: u.id, waiterName: u.displayName, tableId: '', tableLabel: '',
-        items, total, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at), offline, conflict: false, priceCategory,
+        billNo: billNumber(seq), orderNo: seq, date, time, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
+        items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
+        offline, conflict: !!busy, priceCategory,
       };
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
-      tx.set(dayRef(date), { ...mergeSummaries(day?.orderCount !== undefined ? day : undefined, summarize([asOrder])), date, seq, updatedAt: serverTimestamp() });
+      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, seq, updatedAt: serverTimestamp() });
+      if (tableId && !busy) tx.set(TABLES(), { t: { [tableId]: { orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at) } } }, { merge: true });
       return { order: asOrder, duplicate: false };
     });
   }
@@ -579,9 +655,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       await batch.commit();
     }
     for (const d of new Set(dates)) await recomputeDay(d);
+    for (const o of orders) if (o.tableId) await freeTable(o.tableId, o.id).catch(() => undefined);
     return { count: docs.length, backupPath, more: docs.length === 5000 };
   }
-  if ((x = m(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel))?$/))) {
+  if ((x = m(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle))?$/))) {
     const u = await me();
     const id = x[1]!;
     const load = async () => {
@@ -591,27 +668,56 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       if (u.role === 'waiter' && o.waiterId !== u.id) fail(404, 'Order not found');
       return o;
     };
+    /** Saves a changed order and adjusts the day totals by the difference, in one transaction. */
+    const change = (fn: (cur: Order, menu: Map<string, MenuItem>) => { next: Order; patch: Json }) => runTransaction(db, async (tx) => {
+      const cur = toOrder(await tx.get(orderRef(id)));
+      if (cur.status === 'cancelled') fail(409, 'Order is cancelled');
+      const md = asMenu((await tx.get(MENU())).data());
+      const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
+      const { next, patch } = fn(cur, menuMap(md));
+      tx.update(orderRef(id), patch);
+      tx.set(dayRef(cur.date), { ...applyToDay(day, cur, next), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
+      return next;
+    });
     if (!x[2] && method === 'GET') return load();
     if (x[2] === 'items' && method === 'POST') {
       await load();
       const lines = readLines(b.items);
-      // Day totals are adjusted by the difference (waiters cannot read other waiters' orders to recompute).
-      return runTransaction(db, async (tx) => {
-        const cur = toOrder(await tx.get(orderRef(id)));
-        if (cur.status === 'cancelled') fail(409, 'Order is cancelled');
-        const md = asMenu((await tx.get(MENU())).data());
-        const day = (await tx.get(dayRef(cur.date))).data() as Summary | undefined;
-        const { items, total } = mergeItems(cur.items, buildItems(lines, menuMap(md), cur.priceCategory ?? 'nonac').items);
-        const next = { ...cur, items, total, status: 'confirmed' as const };
-        tx.update(orderRef(id), { items: compactItems(items), total, status: 'confirmed' });
-        tx.set(dayRef(cur.date), { ...prune(mergeSummaries(mergeSummaries(day, negate(summarize([cur]))), summarize([next]))), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
-        return next;
+      return change((cur, menu) => {
+        const { items } = mergeItems(cur.items, buildItems(lines, menu, cur.priceCategory ?? 'nonac').items);
+        const p = priceOrder(items, cur.discount ?? 0, !!cur.guest);
+        return { next: { ...cur, items, ...p, status: 'confirmed' }, patch: { items: compactItems(items), ...p, status: 'confirmed' } };
+      });
+    }
+    // Edit bill: quantities, rates, removed lines, discount. Waiters: only before the first print; admin: any time.
+    if (!x[2] && method === 'PUT') {
+      const o = await load();
+      if (u.role !== 'admin' && (o.printCount ?? 0) > 0) fail(409, 'This bill is already printed. Ask the admin to change it.');
+      const lines = readLines(b.items);
+      const discount = b.discount === undefined ? undefined : Number(b.discount);
+      return change((cur, menu) => {
+        // Lines already on the bill stay editable even if the item was removed from the menu since.
+        for (const i of cur.items) if (!menu.has(i.menuItemId)) menu.set(i.menuItemId, { id: i.menuItemId, name: i.name, price: i.unitPrice, type: i.type, isThali: i.isThali, active: true });
+        const { items } = buildItems(lines, menu, cur.priceCategory ?? 'nonac', { override: true, allowInactive: true });
+        const p = priceOrder(items, discount ?? cur.discount ?? 0, !!cur.guest);
+        return { next: { ...cur, items, ...p }, patch: { items: compactItems(items), ...p } };
+      });
+    }
+    // Payment (cash / online / not yet) and guest bill: before or after printing.
+    if (x[2] === 'settle' && method === 'POST') {
+      await load();
+      const payment = b.payment === undefined ? undefined : b.payment === 'cash' || b.payment === 'online' ? b.payment : null;
+      return change((cur) => {
+        const guest = b.guest === undefined ? !!cur.guest : !!b.guest;
+        const p = priceOrder(cur.items, cur.discount ?? 0, guest);
+        const pay = guest ? null : payment === undefined ? cur.payment ?? null : payment;
+        return { next: { ...cur, ...p, guest, payment: pay }, patch: { ...p, guest, payment: pay, paidAt: serverTimestamp() } };
       });
     }
     if (x[2] === 'printed' && method === 'POST') {
       const o = await load();
       if (o.status === 'cancelled') fail(409, 'Order is cancelled');
-      await markPrinted(o.id);
+      await markPrinted(o.id, o.tableId);
       return { ok: true };
     }
     if (x[2] === 'cancel' && method === 'POST') {
@@ -622,8 +728,57 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       if (o.status === 'cancelled') fail(409, 'Already cancelled');
       await updateDoc(orderRef(o.id), { status: 'cancelled', cancelReason: reason, cancelledBy: a.id, cancelledAt: serverTimestamp() });
       await recomputeDay(o.date);
+      await freeTable(o.tableId, o.id).catch(() => undefined);
       return { ok: true };
     }
+  }
+
+  // ===== tables: layout (admin edits) + live status =====
+  if (key === 'GET /tables') {
+    await me();
+    const [lay, st] = await Promise.all([liveDoc('config/layout'), liveDoc('tableStatus/main')]);
+    return { layout: asLayout(lay), status: tableStatusView(st) };
+  }
+  if (key === 'PUT /layout') {
+    await adminOnly();
+    const lay = readLayout(b);
+    await setDoc(doc(db, 'config/layout'), { ...lay, updatedAt: serverTimestamp() });
+    return lay;
+  }
+  if ((x = m(/^\/tables\/([\w-]+)\/free$/)) && method === 'POST') { await me(); await freeTable(x[1]!); return { ok: true }; }
+
+  // ===== opening cash at the counter =====
+  if (key === 'GET /opening-cash') {
+    await me();
+    const from = q.from ?? istToday(), to = q.to ?? from;
+    need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
+    return openingCash(from, to);
+  }
+  if (key === 'PUT /opening-cash') {
+    const u = await me();
+    const date = String(b.date ?? istToday()), shift = Number(b.shift ?? shiftOf(istParts(new Date()).time)), amount = Number(b.amount);
+    need(DATE.test(date) && date <= istToday(), 'Choose a valid date (not in the future)');
+    need(shift === 1 || shift === 2, 'Invalid shift');
+    need(Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000 && Math.round(amount * 100) === amount * 100, 'Enter an amount between ₹0 and ₹10,00,000');
+    await setDoc(cashRef(date, shift), { date, shift, amount, by: u.id, byName: u.displayName, at: serverTimestamp() });
+    return { date, shift, amount, byName: u.displayName };
+  }
+
+  // ===== shift report (one shift's totals; waiters read the day totals, admin reads the bills) =====
+  if (key === 'GET /shift-report') {
+    const u = await me();
+    const date = q.date ?? istToday();
+    need(DATE.test(date), 'Date must be YYYY-MM-DD');
+    const shift = q.shift === '2' ? 2 : q.shift === '1' ? 1 : shiftOf(istParts(new Date()).time);
+    const admin = u.role === 'admin';
+    const [summary, cash, expenses] = await Promise.all([
+      admin
+        ? queryOrders(u, { from: date, to: date }).then((r) => summarize(r.orders.filter((o) => shiftOf(o.time) === shift)))
+        : getDoc(dayRef(date)).then((d) => (d.data() as DaySummary | undefined)?.shifts?.[String(shift) as '1' | '2'] ?? summarize([])),
+      getDoc(cashRef(date, shift)),
+      admin ? queryExpenses(u, date, date).then((xs) => xs.filter((e) => shiftOf(e.time) === shift)) : Promise.resolve(null),
+    ]);
+    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: (cash.data()?.amount as number | undefined) ?? 0, expensesTotal: expenses ? sumOf(expenses) : null };
   }
 
   // ===== shared Bluetooth printer: one print station + a queue =====
@@ -655,14 +810,15 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const o = toOrder(od);
     if (u.role === 'waiter' && o.waiterId !== u.id) fail(404, 'Order not found');
     if (o.status === 'cancelled') fail(409, 'Order is cancelled');
-    if ((o.printCount ?? 0) > 0 && !b.reprint) fail(409, 'This bill was already printed. Use Reprint for another copy.');
-    const ref = doc(db, 'printJobs', `${o.id}-p${o.printCount ?? 0}`);
+    need(o.items.length > 0, 'This bill has no items');
+    const copy = b.copy === 'customer' ? 'customer' : 'desk';
+    const ref = doc(db, 'printJobs', `${o.id}-p${o.printCount ?? 0}-${copy}`);
     await runTransaction(db, async (tx) => {
       const j = (await tx.get(ref)).data();
       if (j && j.status !== 'failed') return; // already queued / printing / done
       // The job carries a copy of the bill, so the station can print any waiter's order.
       tx.set(ref, {
-        orderId: o.id, billNo: o.billNo, tableLabel: o.tableLabel, order: clean(o), requestedBy: u.id, requestedByName: u.displayName,
+        orderId: o.id, billNo: o.billNo, tableLabel: o.tableLabel, order: clean(o), copy, requestedBy: u.id, requestedByName: u.displayName,
         status: 'queued', attempts: 0, error: null, leaseUntil: null, createdAt: Timestamp.now(), expiresAt: Timestamp.fromMillis(Date.now() + 7 * 86_400_000),
       });
     });
@@ -690,7 +846,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       });
       if (!claimed) continue;
       const fresh = await getDoc(c.ref);
-      return { job: jobView(fresh), order: fresh.data()!.order, settings: await loadSettings() };
+      return { job: jobView(fresh), order: fresh.data()!.order, copy: fresh.data()!.copy ?? 'desk', settings: await loadSettings() };
     }
     return { job: null };
   }
@@ -701,12 +857,12 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const out = await runTransaction(db, async (tx) => {
       const j = (await tx.get(ref)).data() ?? fail(404, 'Print job not found');
       if (j.status !== 'printing' || j.claimedBy !== b.deviceId) fail(409, 'This print job is no longer assigned to this device');
-      if (b.ok) { tx.update(ref, { status: 'done', printedAt: Timestamp.now(), error: null, leaseUntil: null }); return { status: 'done', orderId: j.orderId as string }; }
+      if (b.ok) { tx.update(ref, { status: 'done', printedAt: Timestamp.now(), error: null, leaseUntil: null }); return { status: 'done', orderId: j.orderId as string, tableId: (j.order?.tableId as string) ?? '' }; }
       const failed = j.attempts >= MAX_ATTEMPTS;
       tx.update(ref, { status: failed ? 'failed' : 'queued', error: text(b.error, 200) || 'Print failed', leaseUntil: null });
-      return { status: failed ? 'failed' : 'retry', orderId: j.orderId as string };
+      return { status: failed ? 'failed' : 'retry', orderId: j.orderId as string, tableId: '' };
     });
-    if (out.status === 'done') await markPrinted(out.orderId).catch(() => undefined);
+    if (out.status === 'done') await markPrinted(out.orderId, out.tableId).catch(() => undefined);
     return { status: out.status };
   }
   if ((x = m(/^\/print-jobs\/([\w-]+)$/)) && method === 'GET') {
@@ -723,27 +879,23 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
     need(from <= to, 'Start date is after end date');
     const filtered = !!(q.waiterId || q.tableId || q.menuItemId || q.fromTime || q.toTime || q.status);
-    const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-    const prevFrom = addDays(from, -days), prevTo = addDays(from, -1);
-    const stats = async (f: string, t: string) => (await getDocs(query(col('dailyStats'), where('date', '>=', f), where('date', '<=', t)))).docs
-      .reduce<Summary | undefined>((acc, d) => mergeSummaries(acc, d.data() as Summary), undefined) ?? summarize([]);
     const { start, end } = istRange(from, to);
-    const [summary, previous, recent, staff, expenses] = await Promise.all([
-      filtered ? queryOrders(a, q).then((r) => summarize(r.orders)) : stats(from, to),
-      filtered ? Promise.resolve(null) : stats(prevFrom, prevTo),
+    const [range, recent, expenses, cash] = await Promise.all([
+      filtered ? queryOrders(a, q).then((r) => ({ summary: summarize(r.orders), wholeMonths: false })) : rangeSummary(from, to),
       getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), orderBy('createdAt', 'desc'), limit(10))),
-      getDocs(col('users')),
       queryExpenses(a, from, to),
+      openingCash(from, to),
     ]);
-    return {
-      from, to, summary, recent: recent.docs.map(toOrder), expensesTotal: sumOf(expenses),
-      previous: previous && { from: prevFrom, to: prevTo, orderCount: previous.orderCount, totalAmount: previous.totalAmount, thaliCount: previous.thaliCount, extraAmount: previous.extraAmount },
-      tableStatus: {},
-      activeWaiters: staff.docs.filter((d) => {
-        const u = d.data();
-        return u.role === 'waiter' && u.active && (u.lastSeenAt?.toMillis?.() ?? 0) > Date.now() - 12 * 3600_000;
-      }).map((d) => ({ id: d.id, displayName: d.data().displayName })),
-    };
+    return { from, to, summary: range.summary, wholeMonths: range.wholeMonths, recent: recent.docs.map(toOrder), expensesTotal: sumOf(expenses), openingCash: cash.total };
+  }
+  // Admin report totals for any period (earlier months come from the monthly roll-ups).
+  if (key === 'GET /report') {
+    await adminOnly();
+    const from = q.from ?? istToday(), to = q.to ?? from;
+    need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
+    need(from <= to, 'Start date is after end date');
+    const [range, cash] = await Promise.all([rangeSummary(from, to), openingCash(from, to)]);
+    return { from, to, ...range, openingCash: cash.total };
   }
   if (key === 'GET /monthly') {
     await adminOnly();

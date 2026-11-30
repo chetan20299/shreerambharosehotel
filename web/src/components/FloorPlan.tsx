@@ -1,0 +1,280 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useI18n } from '../i18n';
+import { setFocusMode } from '../hooks';
+import { api } from '../services/api';
+import { Field, Modal, useUi } from './ui';
+import { FixtureIcon, TableIcon, type TableLook } from './FloorIcons';
+import type { Fixture, FixtureType, HallLayout, LayoutTable, PriceCategory, TablesData } from '../types';
+
+const FIXTURES: FixtureType[] = ['entry', 'exit', 'desk', 'washbasin', 'kitchen', 'door'];
+const SEATS = [2, 4, 6, 8] as const;
+const ZOOMS = [2.5, 3.25, 4, 5, 6.25]; // block size in rem
+const ZOOM_KEY = 'srbh.layoutZoom';
+type Sel = { kind: 'table' | 'fixture'; id: string };
+const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Grid size actually needed: the stored size, grown to fit every placed item. */
+function gridSize(h: HallLayout) {
+  let cols = h.cols, rows = h.rows;
+  for (const p of [...h.tables, ...h.fixtures]) { cols = Math.max(cols, p.x + 1); rows = Math.max(rows, p.y + 1); }
+  return { cols, rows };
+}
+
+/**
+ * Floor plan of one hall. Waiters tap a table (free → new order; busy → its bill / free it).
+ * Admin: "Edit layout" — tap an empty block to add a table (2/4/6/8 seats) or entry / exit / desk / wash basin /
+ * kitchen / door; tap an item to move, edit or remove it; rows/columns grow as needed. Saved with one request.
+ */
+export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
+  hall: PriceCategory; data: TablesData; isAdmin: boolean; userId: string;
+  onTable: (t: LayoutTable) => void; onSaved: () => void;
+}) {
+  const { t } = useI18n();
+  const { toast, confirm, errorText } = useUi();
+  const [edit, setEdit] = useState(false);
+  const [draft, setDraft] = useState<HallLayout | null>(null);
+  const [sel, setSel] = useState<Sel | null>(null);
+  const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
+  const [tableForm, setTableForm] = useState<Partial<LayoutTable> | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [userZoom, setUserZoom] = useState<number | null>(() => {
+    try { const z = Number(localStorage.getItem(ZOOM_KEY)); if (ZOOMS.includes(z)) return z; } catch { /* ignore */ }
+    return null;
+  });
+  const planRef = useRef<HTMLDivElement>(null);
+  const [planWidth, setPlanWidth] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => setPlanWidth(planRef.current?.clientWidth ?? 0);
+    measure();
+    addEventListener('resize', measure);
+    return () => removeEventListener('resize', measure);
+  }, [edit]);
+  useEffect(() => { setFocusMode(edit); return () => setFocusMode(false); }, [edit]);
+  useEffect(() => { setEdit(false); setDraft(null); setSel(null); }, [hall]);
+
+  const saved = data.layout.halls[hall];
+  const view = edit && draft ? draft : saved;
+  const { cols, rows } = gridSize(view);
+  const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  // Fit: blocks exactly fill the plan width (36–96 px each; a wider hall pans sideways). +/− switch to fixed sizes.
+  const fitPx = Math.max(36, Math.min(96, Math.floor((planWidth - 16 - (cols - 1) * 4) / cols)));
+  const cellPx = userZoom ? userZoom * remPx : fitPx;
+  const zoom = userZoom ?? ZOOMS.reduce((a, z) => (Math.abs(z * remPx - fitPx) < Math.abs(a * remPx - fitPx) ? z : a), ZOOMS[0]!);
+  const roomy = cellPx >= 56; // room for the status line under each table
+  const setZoomLevel = (dir: 1 | -1) => {
+    const n = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(zoom) + dir))]!;
+    try { localStorage.setItem(ZOOM_KEY, String(n)); } catch { /* ignore */ }
+    setUserZoom(n);
+  };
+  const fitToScreen = () => { try { localStorage.removeItem(ZOOM_KEY); } catch { /* ignore */ } setUserZoom(null); };
+  const dirty = edit && !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
+  const cellMap = useMemo(() => {
+    const m = new Map<string, { kind: 'table'; item: LayoutTable } | { kind: 'fixture'; item: Fixture }>();
+    view.tables.forEach((x) => m.set(`${x.x}:${x.y}`, { kind: 'table', item: x }));
+    view.fixtures.forEach((x) => m.set(`${x.x}:${x.y}`, { kind: 'fixture', item: x }));
+    return m;
+  }, [view]);
+  const lookOf = (tb: LayoutTable): TableLook => { const b = data.status[tb.id]; return !b ? 'free' : b.waiterId === userId ? 'mine' : 'busy'; };
+  const busyCount = saved.tables.filter((x) => data.status[x.id]).length;
+
+  // ---------- admin editing (draft of this hall, saved with one PUT of the whole layout) ----------
+  const update = (fn: (d: HallLayout) => void) => setDraft((d) => { if (!d) return d; const c = structuredClone(d); fn(c); return c; });
+  const startEdit = () => { setDraft(structuredClone(saved)); setEdit(true); setSel(null); };
+  const finishEdit = async () => {
+    if (dirty && !(await confirm({ title: t('tables.unsaved'), confirmText: t('tables.done'), danger: true }))) return;
+    setEdit(false); setDraft(null); setSel(null);
+  };
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const size = gridSize(draft);
+      await api('/layout', { method: 'PUT', body: { halls: { ...data.layout.halls, [hall]: { ...draft, ...size } } } });
+      toast(t('tables.layoutSaved'), 'success'); setEdit(false); setDraft(null); setSel(null); onSaved();
+    } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+  };
+  const resize = (dc: number, dr: number) => {
+    const nc = Math.max(3, cols + dc), nr = Math.max(3, rows + dr);
+    if ([...view.tables, ...view.fixtures].some((p) => p.x >= nc || p.y >= nr)) { toast(t('layout.notEmpty'), 'error'); return; }
+    update((d) => { d.cols = Math.min(40, nc); d.rows = Math.min(60, nr); });
+  };
+  const tapCell = (x: number, y: number) => {
+    const hit = cellMap.get(`${x}:${y}`);
+    if (hit) { setSel(sel?.id === hit.item.id ? null : { kind: hit.kind, id: hit.item.id }); return; }
+    if (sel) { // move the selected item here; the grid grows when the last row/column is used
+      update((d) => {
+        const it = (sel.kind === 'table' ? d.tables : d.fixtures).find((i) => i.id === sel.id);
+        if (it) { it.x = x; it.y = y; }
+        d.cols = Math.min(40, Math.max(cols, x + 2)); d.rows = Math.min(60, Math.max(rows, y + 2));
+      });
+      setSel(null);
+      return;
+    }
+    setAddAt({ x, y });
+  };
+  const nextLabel = () => {
+    const all = [...data.layout.halls.ac.tables, ...data.layout.halls.nonac.tables, ...(draft?.tables ?? [])].map((x) => x.label);
+    let n = 1;
+    while (all.includes(`${hall === 'ac' ? 'A' : ''}${n}`)) n++;
+    return `${hall === 'ac' ? 'A' : ''}${n}`;
+  };
+  const addFixture = (type: FixtureType) => {
+    const at = addAt!;
+    update((d) => { d.fixtures.push({ id: newId('f'), type, x: at.x, y: at.y }); });
+    setAddAt(null);
+  };
+  const labelTaken = (label: string, id?: string) => [...data.layout.halls[hall === 'ac' ? 'nonac' : 'ac'].tables, ...(draft?.tables ?? [])]
+    .some((x) => x.id !== id && x.label.toLowerCase() === label.trim().toLowerCase());
+  const saveTable = () => {
+    const f = tableForm!;
+    const label = (f.label ?? '').trim().slice(0, 12);
+    if (!label || labelTaken(label, f.id)) return;
+    update((d) => {
+      if (f.id) { const x = d.tables.find((i) => i.id === f.id)!; x.label = label; x.seats = f.seats ?? 4; }
+      else d.tables.push({ id: newId('t'), label, seats: f.seats ?? 4, x: f.x ?? 0, y: f.y ?? 0 });
+    });
+    setTableForm(null); setAddAt(null); setSel(null);
+  };
+  const removeSelected = async () => {
+    if (!sel || !draft) return;
+    if (sel.kind === 'table') {
+      const tb = draft.tables.find((x) => x.id === sel.id)!;
+      if (data.status[tb.id]) { toast(t('tables.busyNoDelete', { table: tb.label }), 'error'); return; }
+      if (!(await confirm({ title: t('tables.deleteConfirm', { table: tb.label }), danger: true, confirmText: t('common.delete') }))) return;
+      update((d) => { d.tables = d.tables.filter((x) => x.id !== sel.id); });
+    } else update((d) => { d.fixtures = d.fixtures.filter((x) => x.id !== sel.id); });
+    setSel(null);
+  };
+  const selName = sel && (sel.kind === 'table' ? draft?.tables.find((x) => x.id === sel.id)?.label : t(`fixture.${draft?.fixtures.find((x) => x.id === sel.id)?.type ?? 'door'}`));
+
+  // ---------- cells ----------
+  const cellRem = `${cellPx}px`;
+  const cells: ReactNode[] = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const hit = cellMap.get(`${x}:${y}`);
+    const style = { gridColumn: x + 1, gridRow: y + 1 };
+    if (hit?.kind === 'table') {
+      const tb = hit.item, look = lookOf(tb), busy = data.status[tb.id];
+      cells.push(
+        <button key={`t${tb.id}`} style={style} data-testid={`table-${tb.label}`} onClick={() => (edit ? tapCell(x, y) : onTable(tb))}
+          aria-label={`${t('common.table')} ${tb.label} · ${t('tables.seats', { n: tb.seats })} · ${busy ? `${t('tables.occupied')} · ${busy.waiterName}` : t('tables.available')}`}
+          className={`relative rounded-xl p-0.5 ${roomy ? 'pb-2.5' : ''} transition active:scale-95 ${sel?.id === tb.id ? 'ring-4 ring-primary bg-primary-soft' : 'hover:bg-white/80'}`}>
+          <TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} />
+          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[max(0.58rem,10px)] leading-none font-semibold text-muted truncate px-0.5">
+            {edit ? t('tables.seats', { n: tb.seats }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : t('tables.available')}</span>}
+        </button>,
+      );
+    } else if (hit?.kind === 'fixture') {
+      const f = hit.item;
+      cells.push(
+        <button key={`f${f.id}`} style={style} disabled={!edit} onClick={() => tapCell(x, y)} aria-label={t(`fixture.${f.type}`)} data-testid={`fixture-${f.type}`}
+          className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl p-1 disabled:opacity-100 disabled:cursor-default ${sel?.id === f.id ? 'ring-4 ring-primary' : ''}`}>
+          <span className={`block aspect-square ${roomy ? 'h-[68%]' : 'h-[88%]'}`}><FixtureIcon type={f.type} /></span>
+          {roomy && <span className="text-[max(0.58rem,10px)] leading-tight font-semibold text-muted text-center line-clamp-1 w-full">{t(`fixture.${f.type}`)}</span>}
+        </button>,
+      );
+    } else if (edit) {
+      cells.push(
+        <button key={`e${x}-${y}`} style={style} onClick={() => tapCell(x, y)} data-testid="empty-cell" aria-label={`${t('layout.addHere')} (${x + 1}, ${y + 1})`}
+          className={`rounded-lg border-2 border-dashed text-lg font-bold transition ${sel ? 'border-primary/60 bg-primary-soft/40 text-primary/60' : 'border-line text-line hover:border-primary/40 hover:bg-white'}`}>+</button>,
+      );
+    }
+  }
+
+  return (
+    <div className={edit ? 'pb-20 md:pb-0' : ''}>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <span className="text-sm font-semibold text-muted" data-testid="tables-free-count">
+          {edit ? t('layout.size', { cols, rows }) : t('tables.freeCount', { free: saved.tables.length - busyCount, total: saved.tables.length })}</span>
+        <div className="flex gap-1">
+          {isAdmin && !edit && <button className="btn-ghost !min-h-10 bg-white" onClick={startEdit} disabled={!navigator.onLine} data-testid="edit-layout">✏️ {t('tables.editLayout')}</button>}
+          <button className={`btn-ghost !min-h-10 !px-3 text-xs ${userZoom === null ? 'bg-primary-soft border-primary text-primary' : 'bg-white'}`} onClick={fitToScreen} aria-pressed={userZoom === null}>⤢ {t('layout.fit')}</button>
+          <button className="btn-ghost !min-h-10 !min-w-10 !px-0 bg-white" onClick={() => setZoomLevel(-1)} aria-label={t('layout.zoomOut')} disabled={zoom === ZOOMS[0]}>－</button>
+          <button className="btn-ghost !min-h-10 !min-w-10 !px-0 bg-white" onClick={() => setZoomLevel(1)} aria-label={t('layout.zoomIn')} disabled={zoom === ZOOMS.at(-1)}>＋</button>
+        </div>
+      </div>
+
+      {edit && (
+        <div className="card p-2.5 mb-2 border-accent bg-accent-soft/40 space-y-2" data-testid="layout-toolbar">
+          <p className="text-xs sm:text-sm text-muted">✋ {sel ? t('layout.moveHint', { name: selName ?? '' }) : t('layout.tapEmpty')}</p>
+          {sel ? (
+            <div className="flex flex-wrap gap-2 [&>button]:!min-h-10 [&>button]:!py-1 [&>button]:text-sm">
+              {sel.kind === 'table' && <button className="btn-ghost bg-white" onClick={() => setTableForm(draft!.tables.find((x) => x.id === sel.id)!)}>✏️ {t('common.edit')}</button>}
+              <button className="btn-ghost bg-white text-error" onClick={removeSelected}>🗑️ {t('layout.remove')}</button>
+              <button className="btn-ghost bg-white" onClick={() => setSel(null)}>{t('common.cancel')}</button>
+            </div>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto md:flex-wrap -mx-1 px-1 pb-1 [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button]:!min-h-10 [&>button]:!py-1 [&>button]:text-sm">
+              <button className="btn-ghost bg-white" onClick={() => resize(0, 1)} data-testid="add-row">＋ {t('layout.addRow')}</button>
+              <button className="btn-ghost bg-white" onClick={() => resize(1, 0)} data-testid="add-col">＋ {t('layout.addCol')}</button>
+              <button className="btn-ghost bg-white" onClick={() => resize(0, -1)}>－ {t('layout.removeRow')}</button>
+              <button className="btn-ghost bg-white" onClick={() => resize(-1, 0)}>－ {t('layout.removeCol')}</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Floor plan: block grid that pans in both directions when larger than the screen */}
+      <div ref={planRef} className={`card overflow-auto overscroll-contain ${edit ? 'ring-2 ring-accent max-h-[calc(100dvh-17rem)]' : 'max-h-[68dvh]'}`} data-testid="floor-plan">
+        <div className="grid gap-1 p-2 w-max min-w-full"
+          style={{
+            gridTemplateColumns: `repeat(${cols}, ${cellRem})`, gridTemplateRows: `repeat(${rows}, ${cellRem})`,
+            backgroundImage: edit ? undefined : 'radial-gradient(#E3D6BF 1.3px, transparent 1.3px)',
+            backgroundSize: `calc(${cellRem} + 0.25rem) calc(${cellRem} + 0.25rem)`, backgroundPosition: '0.4rem 0.4rem',
+          }}>
+          {cells}
+        </div>
+        {!view.tables.length && !edit && <div className="p-6 text-center text-muted">{isAdmin ? t('tables.noneAdmin') : t('tables.none')}</div>}
+      </div>
+
+      {/* Legend */}
+      {!edit && (
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs sm:text-sm">
+          {(['free', 'mine', 'busy'] as const).map((s) => <span key={s} className="flex items-center gap-1.5"><span className="h-6 w-6"><TableIcon look={s} label="" seats={4} /></span>{t(`tables.look.${s}`)}</span>)}
+        </div>
+      )}
+
+      {/* Edit mode: Done / Save always reachable — floating above the bottom of the screen on phones */}
+      {edit && (
+        <div className="fixed inset-x-0 bottom-0 z-30 bg-card/95 backdrop-blur border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:static md:mt-4 md:border-0 md:bg-transparent md:p-0">
+          <div className="flex gap-2 max-w-md mx-auto md:mx-0">
+            <button className="btn-ghost flex-1 md:flex-none" onClick={finishEdit}>{t('tables.done')}</button>
+            <button className="btn-primary flex-[2] md:flex-none" disabled={!dirty || saving} onClick={save} data-testid="save-layout">💾 {t('tables.saveLayout')}</button>
+          </div>
+        </div>
+      )}
+
+      <Modal open={!!addAt} onClose={() => setAddAt(null)} title={t('layout.addHere')}>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn-secondary col-span-2 !min-h-14" onClick={() => { setTableForm({ seats: 4, label: nextLabel(), x: addAt!.x, y: addAt!.y }); setAddAt(null); }} data-testid="add-table-here">
+            <span className="h-8 w-8"><TableIcon look="free" label="" seats={4} /></span> {t('layout.table')}
+          </button>
+          {FIXTURES.map((f) => (
+            <button key={f} className="btn-ghost bg-white !min-h-14 !justify-start" onClick={() => addFixture(f)} data-testid={`add-${f}`}>
+              <span className="h-8 w-8 shrink-0"><FixtureIcon type={f} /></span> {t(`fixture.${f}`)}
+            </button>
+          ))}
+        </div>
+      </Modal>
+
+      <Modal open={!!tableForm} onClose={() => setTableForm(null)} title={tableForm?.id ? t('tables.editTable') : t('tables.addTable')}
+        footer={<><button className="btn-ghost" onClick={() => setTableForm(null)}>{t('common.cancel')}</button>
+          <button className="btn-primary" disabled={!tableForm?.label?.trim() || labelTaken(tableForm.label, tableForm.id)} onClick={saveTable} data-testid="table-save">{t('common.save')}</button></>}>
+        {tableForm && <>
+          <Field label={t('tables.number')} hint={tableForm.label && labelTaken(tableForm.label, tableForm.id) ? t('tables.numberTaken') : undefined}>
+            <input className="input text-xl font-bold" maxLength={12} value={tableForm.label ?? ''} onChange={(e) => setTableForm({ ...tableForm, label: e.target.value })} data-testid="table-label" />
+          </Field>
+          <span className="label">{t('tables.seatsLabel')}</span>
+          <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label={t('tables.seatsLabel')}>
+            {SEATS.map((n) => (
+              <button key={n} type="button" role="radio" aria-checked={tableForm.seats === n} onClick={() => setTableForm({ ...tableForm, seats: n })} data-testid={`seats-${n}`}
+                className={`rounded-xl border p-1 flex flex-col items-center gap-1 font-bold ${tableForm.seats === n ? 'border-primary bg-primary-soft text-primary' : 'border-line bg-white'}`}>
+                <span className="h-10 w-10"><TableIcon look="free" label="" seats={n} /></span>{n}
+              </button>
+            ))}
+          </div>
+        </>}
+      </Modal>
+    </div>
+  );
+}

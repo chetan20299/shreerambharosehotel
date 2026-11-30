@@ -1,0 +1,166 @@
+/**
+ * TEST-ONLY backend for the screen audit (never shipped: only vite.mock.config.ts swaps it in for firebaseBackend.ts).
+ * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
+ * so every screen can be opened with realistic data without Firebase or the emulators.
+ */
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, applyToDay, shiftOf, type MenuItem, type Order } from '../../../functions/src/orders';
+import { istParts, istToday, addDays } from '../../../functions/src/time';
+
+type Json = Record<string, unknown>;
+type User = { id: string; username: string; displayName: string; role: 'admin' | 'waiter'; active: boolean; language: string; createdAt: string; lastLoginAt: string | null };
+interface DB {
+  users: User[]; me: string | null; seq: Record<string, number>; orders: Order[];
+  menu: { categories: { id: string; name: string; active: boolean; sort: number }[]; items: (MenuItem & { categoryId: string; description: string; sort: number })[] };
+  layout: { halls: Record<'ac' | 'nonac', { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] }> };
+  status: Record<string, { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string }>;
+  cash: { date: string; shift: number; amount: number; byName: string }[];
+  expenses: { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string }[];
+  settings: Json;
+}
+const fail = (s: number, m: string): never => { throw new HttpError(s, m); };
+const id = (p: string) => `${p}${Math.random().toString(36).slice(2, 10)}`;
+const now = () => istParts(new Date());
+
+function seed(): DB {
+  const today = istToday();
+  const users: User[] = [
+    { id: 'owner', username: 'owner', displayName: 'Hotel Owner', role: 'admin', active: true, language: 'en', createdAt: '2026-11-01T00:00:00Z', lastLoginAt: new Date().toISOString() },
+    { id: 'ramesh', username: 'ramesh', displayName: 'Ramesh Kumar', role: 'waiter', active: true, language: 'en', createdAt: '2026-11-02T00:00:00Z', lastLoginAt: new Date().toISOString() },
+    { id: 'suresh', username: 'suresh', displayName: 'Sureshbhai Patel (long name)', role: 'waiter', active: true, language: 'en', createdAt: '2026-11-03T00:00:00Z', lastLoginAt: null },
+  ];
+  const cat = (cid: string, name: string, sort: number, active = true) => ({ id: cid, name, active, sort });
+  const it = (iid: string, name: string, price: number, categoryId: string, isThali = false, type: 'fixed' | 'custom' = 'fixed', description = '') =>
+    ({ id: iid, name, price, acPrice: null, type, isThali, active: true, categoryId, description, sort: 10 });
+  const menu = {
+    categories: [cat('gujarati', 'Gujarati', 10), cat('punjabi', 'Punjabi', 20), cat('dalbati', 'Dal Bati', 30), cat('chinese', 'Chinese', 40, false), cat('beverages', 'Beverages', 50), cat('extras', 'Extras', 90)],
+    items: [
+      it('thali-full', 'Gujarati Thali – Full', 130, 'gujarati', true, 'fixed', 'Unlimited rotli, dal, bhaat, 2 shaak, farsan, sweet'),
+      it('thali-small', 'Gujarati Thali – Small', 50, 'gujarati', true, 'fixed', 'Rotli, dal, bhaat, 1 shaak'),
+      it('punjabi-thali', 'Punjabi Thali Special with Paneer Butter Masala', 160, 'punjabi', true, 'fixed', 'Paneer sabzi, dal makhani, 3 roti, rice, salad'),
+      it('dal-bati', 'Dal Bati Churma', 120, 'dalbati'),
+      it('water-bottle', 'Water Bottle (1L)', 20, 'beverages'),
+      it('cold-drink', 'Cold Drink', 40, 'beverages'),
+      it('extra', 'Extra', 0, 'extras', false, 'custom', 'Custom amount (buttermilk, papad, sweet…)'),
+    ],
+  };
+  const tables = (pre: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${pre}${i + 1}`, label: `${pre}${i + 1}`, seats: [2, 4, 6, 8][i % 4]!, x: (i % 3) * 2 + 1, y: Math.floor(i / 3) * 2 + 1 }));
+  const db: DB = {
+    users, me: null, seq: {}, orders: [], menu, status: {}, cash: [{ date: today, shift: 1, amount: 2000, byName: 'Ramesh Kumar' }],
+    layout: { halls: {
+      ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }] },
+      nonac: { cols: 7, rows: 7, tables: tables('', 6), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }] },
+    } },
+    expenses: [
+      { id: 'e1', description: 'Vegetables', amount: 1250, date: today, time: '08:30', addedBy: 'ramesh', addedByName: 'Ramesh Kumar' },
+      { id: 'e2', description: 'Gas cylinder', amount: 1100, date: today, time: '09:10', addedBy: 'owner', addedByName: 'Hotel Owner' },
+    ],
+    settings: { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 },
+  };
+  // Sample bills: both halls, both shifts, cash/online/unpaid, guest and discount.
+  const sample: [string, string, string, 'ac' | 'nonac', [string, number][], Partial<Order>][] = [
+    ['11:05:00', 'ramesh', 'tA1', 'ac', [['thali-full', 2], ['water-bottle', 1]], { payment: 'cash' }],
+    ['12:40:00', 'suresh', 't2', 'nonac', [['thali-small', 3]], { payment: 'online' }],
+    ['13:15:00', 'ramesh', 't3', 'nonac', [['punjabi-thali', 1], ['cold-drink', 2]], { guest: true }],
+    ['19:20:00', 'ramesh', 'tA2', 'ac', [['thali-full', 4], ['dal-bati', 1]], { discount: 50, payment: 'cash' }],
+    ['20:05:00', 'suresh', 'tA5', 'ac', [['thali-full', 1]], {}],
+  ];
+  const mm = new Map(menu.items.map((m) => [m.id, m as MenuItem]));
+  for (const [time, w, t, hall, lines, extra] of sample) {
+    const { items } = buildItems(lines.map(([m, q]) => ({ menuItemId: m, quantity: q })), mm, hall);
+    const seq = (db.seq[today] = (db.seq[today] ?? 0) + 1);
+    const tb = db.layout.halls[hall].tables.find((x) => x.id === t)!;
+    const u = users.find((x) => x.id === w)!;
+    const o: Order = { id: crypto.randomUUID(), billNo: String(seq), date: today, time, waiterId: w, waiterName: u.displayName, tableId: t, tableLabel: tb.label,
+      items, ...priceOrder(items, extra.discount ?? 0, !!extra.guest), guest: !!extra.guest, payment: extra.payment ?? null,
+      status: extra.payment || extra.guest ? 'billed' : 'confirmed', printCount: extra.payment || extra.guest ? 1 : 0, createdAt: new Date().toISOString(), priceCategory: hall };
+    db.orders.unshift(o);
+    if (o.status === 'confirmed') db.status[t] = { orderId: o.id, orderNo: seq, waiterId: w, waiterName: u.displayName, since: new Date().toISOString() };
+  }
+  db.seq[addDays(today, -1)] = 0;
+  return db;
+}
+const load = (): DB => { try { const s = localStorage.getItem('mock.db'); if (s) return JSON.parse(s); } catch { /* fresh */ } const d = seed(); save(d); return d; };
+const save = (d: DB) => localStorage.setItem('mock.db', JSON.stringify(d));
+
+export async function handle(method: string, path: string, q: Record<string, string>, b: Json = {}): Promise<unknown> {
+  await new Promise((r) => setTimeout(r, 30));
+  const db = load();
+  try { return route(db, method, path, q, b); } finally { save(db); }
+}
+
+function route(db: DB, method: string, path: string, q: Record<string, string>, b: Json): unknown {
+  const key = `${method} ${path}`;
+  const me = () => db.users.find((u) => u.id === db.me) ?? fail(401, 'Please log in');
+  const admin = () => { const u = me(); if (u.role !== 'admin') fail(403, 'No permission'); return u; };
+  const mm = () => new Map(db.menu.items.map((m) => [m.id, m as MenuItem]));
+  const mine = (u: User) => db.orders.filter((o) => u.role === 'admin' || o.waiterId === u.id);
+  const inRange = (o: { date: string }, f: string, t: string) => o.date >= f && o.date <= t;
+  let x: RegExpMatchArray | null;
+
+  if (key === 'GET /setup/status') return { needed: false };
+  if (key === 'POST /auth/login') {
+    const u = db.users.find((v) => v.username === String(b.username).toLowerCase()) ?? fail(401, 'Invalid username or password');
+    db.me = u.id; return { user: u, csrfToken: '' };
+  }
+  if (key === 'GET /auth/me') return { user: me(), csrfToken: '' };
+  if (key === 'POST /auth/logout') { db.me = null; return { ok: true }; }
+  if (key === 'PUT /auth/preferences') { me().language = String(b.language); return { ok: true }; }
+  if (key === 'GET /users') { admin(); return db.users; }
+  if (key === 'GET /menu') { const u = me(); return u.role === 'admin' ? db.menu : { categories: db.menu.categories.filter((c) => c.active), items: db.menu.items.filter((i) => db.menu.categories.find((c) => c.id === i.categoryId)?.active) }; }
+  if (key === 'GET /settings') return db.settings;
+  if (key === 'PUT /settings') { admin(); db.settings = b; return b; }
+  if (key === 'GET /tables') { me(); return { layout: db.layout, status: db.status }; }
+  if (key === 'PUT /layout') { admin(); db.layout = b as DB['layout']; return b; }
+  if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { delete db.status[x[1]!]; return { ok: true }; }
+  if (key === 'GET /opening-cash') { const f = q.from ?? istToday(), t = q.to ?? f; const e = db.cash.filter((c) => inRange(c, f, t)); return { entries: e, total: e.reduce((s, c) => s + c.amount, 0) }; }
+  if (key === 'PUT /opening-cash') { const u = me(); const d = String(b.date ?? istToday()), sh = Number(b.shift ?? 1); db.cash = db.cash.filter((c) => !(c.date === d && c.shift === sh)); db.cash.push({ date: d, shift: sh, amount: Number(b.amount), byName: u.displayName }); return { ok: true }; }
+  if (key === 'GET /expense-items') return { items: ['Vegetables', 'Milk', 'Gas cylinder', 'Groceries (Kirana)', 'Oil / Ghee', 'Staff salary / Wages', 'Other'], defaults: [] };
+  if (key === 'GET /expenses') { const u = me(); const f = q.from ?? istToday(), t = q.to ?? f; const e = db.expenses.filter((v) => inRange(v, f, t) && (u.role === 'admin' || v.addedBy === u.id)); return { from: f, to: t, expenses: e, total: e.reduce((s, v) => s + v.amount, 0) }; }
+  if (key === 'POST /expenses') { const u = me(); const e = { id: id('e'), description: String(b.description), amount: Number(b.amount), date: String(b.date), time: String(b.time), addedBy: u.id, addedByName: u.displayName }; db.expenses.push(e); return e; }
+  if (key === 'GET /orders') {
+    const u = me(); const f = q.from ?? istToday(), t = q.to ?? f;
+    const orders = mine(u).filter((o) => inRange(o, f, t) && (!q.waiterId || o.waiterId === q.waiterId));
+    return { from: f, to: t, orders, summary: summarize(orders) };
+  }
+  const all = (f: string, t: string) => summarize(db.orders.filter((o) => inRange(o, f, t)));
+  if (key === 'GET /dashboard') {
+    admin(); const f = q.from ?? istToday(), t = q.to ?? f;
+    return { from: f, to: t, summary: all(f, t), wholeMonths: f < `${istToday().slice(0, 7)}-01`, recent: db.orders.slice(0, 10), expensesTotal: db.expenses.filter((e) => inRange(e, f, t)).reduce((s, e) => s + e.amount, 0), openingCash: db.cash.filter((c) => inRange(c, f, t)).reduce((s, c) => s + c.amount, 0) };
+  }
+  if (key === 'GET /report') { admin(); const f = q.from ?? istToday(), t = q.to ?? f; return { from: f, to: t, summary: all(f, t), wholeMonths: f < `${istToday().slice(0, 7)}-01`, openingCash: db.cash.filter((c) => inRange(c, f, t)).reduce((s, c) => s + c.amount, 0) }; }
+  if (key === 'GET /shift-report') {
+    const u = me(); const d = q.date ?? istToday(), sh = q.shift === '2' ? 2 : 1;
+    const os = db.orders.filter((o) => o.date === d && shiftOf(o.time) === sh);
+    return { date: d, shift: sh, summary: summarize(os), openingCash: db.cash.find((c) => c.date === d && c.shift === sh)?.amount ?? 0, expensesTotal: u.role === 'admin' ? db.expenses.filter((e) => e.date === d && shiftOf(e.time) === sh).reduce((s, e) => s + e.amount, 0) : null };
+  }
+  if (key === 'GET /monthly') { admin(); return [{ month: '2026-10', updatedAt: null, ...summarize(db.orders) }]; }
+  if (key === 'GET /backups') { admin(); return [{ name: 'monthly_2026-10_backup.json', size: 20480, created: new Date().toISOString() }]; }
+  if (key === 'GET /print-station') return { station: null, pending: 0 };
+  if (key === 'POST /orders') {
+    const u = me(); const hall = b.hall === 'ac' ? 'ac' : 'nonac'; const d = istToday(), { time } = now();
+    const tb = db.layout.halls[hall].tables.find((t) => t.id === b.tableId);
+    if (tb && db.status[tb.id]) fail(409, `Table ${tb.label} is occupied. Choose another table.`);
+    const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined, description: l.description as string | undefined })), mm(), hall);
+    const seq = (db.seq[d] = (db.seq[d] ?? 0) + 1);
+    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb?.label ?? '',
+      items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
+    db.orders.unshift(o);
+    if (tb) db.status[tb.id] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString() };
+    return { order: o };
+  }
+  if ((x = path.match(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle))?$/))) {
+    const u = me(); const o = mine(u).find((v) => v.id === x![1]) ?? fail(404, 'Order not found');
+    const i = db.orders.indexOf(o);
+    if (!x[2] && method === 'GET') return o;
+    let next: Order = o;
+    if (x[2] === 'items') { const { items } = mergeItems(o.items, buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined })), mm(), o.priceCategory).items); next = { ...o, items, ...priceOrder(items, o.discount ?? 0, !!o.guest), status: 'confirmed' }; }
+    if (!x[2] && method === 'PUT') { const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice) })), mm(), o.priceCategory, { override: true, allowInactive: true }); next = { ...o, items, ...priceOrder(items, Number(b.discount ?? 0), !!o.guest) }; }
+    if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, o.discount ?? 0, guest), guest, payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
+    if (x[2] === 'printed') { next = { ...o, status: 'billed', printCount: (o.printCount ?? 0) + 1 }; if (db.status[o.tableId]?.orderId === o.id) delete db.status[o.tableId]; }
+    if (x[2] === 'cancel') next = { ...o, status: 'cancelled', cancelReason: String(b.reason) };
+    applyToDay(undefined, o, next);
+    db.orders[i] = next;
+    return x[2] === 'printed' || x[2] === 'cancel' ? { ok: true } : next;
+  }
+  return fail(404, `Mock: no route ${key}`);
+}

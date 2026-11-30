@@ -187,7 +187,7 @@ export default function ExpensesPage() {
                 <span className="flex-1 min-w-0 truncate font-semibold text-sm sm:text-base">{p}</span>
                 <span className="relative w-32 sm:w-40 shrink-0">
                   <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">₹</span>
-                  <input className={`input pl-7 text-right tabular-nums ${amounts[p] && !validAmount(amounts[p]!) ? '!border-error' : ''}`} inputMode="decimal" placeholder="0"
+                  <input className={`input pl-7 text-right tabular-nums ${amounts[p] && !validAmount(amounts[p]!) ? '!border-error' : ''}`} inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" placeholder="0"
                     value={amounts[p] ?? ''} aria-label={`${p} ${t('exp.amount')}`} data-testid={`amount-${p}`}
                     onChange={(e) => setAmounts({ ...amounts, [p]: e.target.value.replace(/[^\d.]/g, '') })} />
                 </span>

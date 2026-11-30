@@ -12,6 +12,11 @@ import { PROVISIONAL } from '../printing/receipt';
 import { inr } from '../utils/format';
 import type { Order, Summary } from '../types';
 
+type PayFilter = 'all' | 'unpaid' | 'cash' | 'online' | 'guest';
+const PAY_FILTERS: PayFilter[] = ['all', 'unpaid', 'cash', 'online', 'guest'];
+const payMatch = (o: Order, k: PayFilter) => k === 'all' || (o.status !== 'cancelled' && (
+  k === 'guest' ? !!o.guest : k === 'unpaid' ? !o.guest && !o.payment && o.total > 0 : !o.guest && o.payment === k));
+
 const STATUS_CHIP: Record<Order['status'], string> = {
   confirmed: 'bg-primary-soft text-primary', billed: 'bg-secondary-soft text-secondary', cancelled: 'bg-error/10 text-error',
 };
@@ -22,7 +27,7 @@ export const pendingAsOrder = (p: PendingOrder): Order => {
   const ist = new Date(d.getTime() + 5.5 * 3600_000).toISOString();
   return {
     id: p.idempotencyKey, billNo: PROVISIONAL, date: ist.slice(0, 10), time: ist.slice(11, 19), waiterId: p.waiterId, waiterName: p.waiterName,
-    tableId: p.tableId, tableLabel: p.tableLabel, total: p.total, status: 'confirmed', createdAt: p.createdAt,
+    tableId: p.tableId, tableLabel: p.tableLabel, total: p.total, status: 'confirmed', createdAt: p.createdAt, priceCategory: p.hall,
     items: p.items.map((i) => ({ ...i, description: i.description ?? '', amount: Math.round(i.unitPrice * 100) * i.quantity / 100 })),
   };
 };
@@ -45,9 +50,10 @@ export function OrdersPage() {
   }, [printKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [q, setQ] = useState('');
+  const [pay, setPay] = useState<PayFilter>('all');
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const shown = (data?.orders ?? []).filter((o) => !q.trim() ||
-    norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q)));
+  const shown = (data?.orders ?? []).filter((o) => payMatch(o, pay) && (!q.trim() ||
+    norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
 
   const discard = async (p: PendingOrder) => {
     if (await confirm({ title: t('net.discard'), message: t('net.discardConfirm', { table: p.tableLabel }), danger: true, confirmText: t('net.discard') })) removePending(p.idempotencyKey);
@@ -105,6 +111,14 @@ export function OrdersPage() {
           aria-label={t('search.orders')} lang="en" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-testid="orders-search" />
       </div>
 
+      <div className="flex gap-2 overflow-x-auto pb-2 mb-2 -mx-1 px-1" role="tablist" aria-label={t('pay.title')}>
+        {PAY_FILTERS.map((k) => (
+          <button key={k} role="tab" aria-selected={pay === k} onClick={() => setPay(k)} data-testid={`pay-filter-${k}`}
+            className={`chip whitespace-nowrap border !min-h-10 ${pay === k ? 'bg-ink text-white border-ink' : 'bg-white border-line'}`}>
+            {t(`pay.filter.${k}`)}{data ? ` (${data.orders.filter((o) => payMatch(o, k)).length})` : ''}</button>
+        ))}
+      </div>
+
       {loading && !data ? <SkeletonList rows={5} /> : error ? <Empty text={errorText(error)} /> : !data?.orders.length ? <Empty text={t('orders.none')} /> : !shown.length ? <Empty text={t('search.none', { q })} /> : (
         <>
           {isAdmin && (
@@ -120,15 +134,21 @@ export function OrdersPage() {
             {shown.map((o) => (
               <div key={o.id} className="card p-3 flex items-center gap-3">
                 {isAdmin && <input type="checkbox" className="h-5 w-5 accent-primary" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={o.billNo} />}
-                <Link to={`/orders/${o.id}`} className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2">
+                <Link to={`/orders/${o.id}`} className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
                   <div className="min-w-0">
-                    <div className="font-bold">#{o.billNo}</div>
+                    <div className="font-bold flex flex-wrap items-center gap-1.5">{t('bill.billNo')} {o.billNo}
+                      {o.tableLabel && <span className="chip bg-bg border border-line text-xs !py-0">{t('common.table')} {o.tableLabel}</span>}
+                      {o.priceCategory && <span className="text-xs text-muted font-semibold">{o.priceCategory === 'ac' ? '❄️' : '🌀'} {t(`hall.${o.priceCategory}`)}</span>}</div>
                     <div className="text-sm text-muted">{o.date} {o.time.slice(0, 5)} · {o.waiterName} · {o.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}</div>
                     {o.conflict && <div className="text-xs font-semibold text-warning">⚠️ {t('orders.conflict')}</div>}
                   </div>
                   <div className="text-right">
-                    <div className="font-bold text-lg tabular-nums">{inr(o.total)}</div>
-                    <span className={`chip text-xs ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? t('tables.billed') : o.status === 'cancelled' ? t('bill.cancelled') : t('tables.occupied')}</span>
+                    <div className="font-bold text-lg tabular-nums">{inr(o.total)}{o.discount && !o.guest ? <span className="block text-xs text-error font-semibold">−{inr(o.discount)}</span> : null}</div>
+                    <div className="mt-1 flex flex-col items-end gap-1">
+                      <span className={`chip text-xs whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? t('bill.printed', { n: o.printCount ?? 1 }) : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
+                      {o.status !== 'cancelled' && <span className={`chip text-xs whitespace-nowrap ${o.guest ? 'bg-accent-soft text-primary-dark' : o.payment === 'cash' ? 'bg-success/15 text-success' : o.payment === 'online' ? 'bg-secondary-soft text-secondary' : 'bg-error/10 text-error'}`}>
+                        {o.guest ? `🎁 ${t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
+                    </div>
                   </div>
                 </Link>
               </div>

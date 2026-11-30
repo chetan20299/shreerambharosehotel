@@ -10,6 +10,7 @@ export interface MenuItem {
   acPrice?: number | null;
 }
 export type PriceCategory = 'ac' | 'nonac';
+export type Payment = 'cash' | 'online';
 export const CATEGORY_LABEL: Record<PriceCategory, string> = { ac: 'AC Hall', nonac: 'Non-AC Hall' };
 export interface LineInput { menuItemId: string; quantity: number; unitPrice?: number; description?: string }
 export interface OrderItem {
@@ -19,18 +20,28 @@ export interface OrderItem {
 export interface Order {
   id: string; billNo: string; date: string; time: string;
   waiterId: string; waiterName: string; tableId: string; tableLabel: string;
-  items: OrderItem[]; total: number; status: 'confirmed' | 'billed' | 'cancelled';
+  /** Payable amount: items − discount (0 for a guest bill). */
+  total: number;
+  items: OrderItem[]; status: 'confirmed' | 'billed' | 'cancelled';
   createdAt: string; printCount?: number; cancelReason?: string; offline?: boolean; conflict?: boolean;
   priceCategory?: PriceCategory;
+  /** Sum of the items before discount (older orders: missing → same as total). */
+  subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
 }
 
 const MAX_PRICE = 100_000;
 const isTwoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
 
-/** Server-authoritative pricing. Money math in integer paise. Snapshots name/price at order time. */
-/** Bill number: SEQ-DDMMYYYY-HHMM, e.g. 001-15112026-1430 (seq restarts every day). */
-export const billNumber = (seq: number, date: string, time: string) =>
-  `${String(seq).padStart(3, '0')}-${date.slice(8, 10)}${date.slice(5, 7)}${date.slice(0, 4)}-${time.slice(0, 2)}${time.slice(3, 5)}`;
+/** Order number printed on the bill: 1, 2, 3 … restarting every day. */
+export const billNumber = (seq: number, _date?: string, _time?: string) => String(seq);
+
+// ---- shifts: Shift 1 10 AM – 4 PM, Shift 2 6 PM – midnight. Anything before 5 PM belongs to Shift 1. ----
+export type Shift = 1 | 2;
+export const SHIFTS: Record<Shift, { label: string; hours: string }> = {
+  1: { label: 'Shift 1', hours: '10:00 AM - 4:00 PM' },
+  2: { label: 'Shift 2', hours: '6:00 PM - 12:00 AM' },
+};
+export const shiftOf = (time: string): Shift => (time < '17:00' ? 1 : 2);
 
 /** Adds new lines into existing ones (same item + price + note → quantities add up). */
 export function mergeItems(a: OrderItem[], b: OrderItem[]) {
@@ -43,14 +54,19 @@ export function mergeItems(a: OrderItem[], b: OrderItem[]) {
   return { items: out, total: out.reduce((s, i) => s + Math.round(i.amount * 100), 0) / 100 };
 }
 
-export function buildItems(lines: LineInput[], menu: Map<string, MenuItem>, category: PriceCategory = 'nonac') {
+/**
+ * Server-authoritative pricing. Money math in integer paise. Snapshots name/price at order time.
+ * `override`: an edited bill may change the rate of any line (fixed items normally use the menu price).
+ */
+export function buildItems(lines: LineInput[], menu: Map<string, MenuItem>, category: PriceCategory = 'nonac', opts: { override?: boolean; allowInactive?: boolean } = {}) {
   if (!lines.length) throw new HttpError(400, 'Order has no items');
   let totalP = 0;
   const items: OrderItem[] = lines.map((l) => {
     const m = menu.get(l.menuItemId);
-    if (!m || !m.active) throw new HttpError(400, 'A menu item is no longer available. Refresh the menu.');
+    if (!m || (!m.active && !opts.allowInactive)) throw new HttpError(400, 'A menu item is no longer available. Refresh the menu.');
     if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 500) throw new HttpError(400, 'Invalid quantity');
-    const unit = m.type === 'custom' ? l.unitPrice : category === 'ac' ? (m.acPrice ?? m.price) : m.price;
+    const menuPrice = category === 'ac' ? (m.acPrice ?? m.price) : m.price;
+    const unit = m.type === 'custom' || (opts.override && l.unitPrice != null) ? l.unitPrice : menuPrice;
     if (unit == null || !(unit > 0) || unit > MAX_PRICE || !isTwoDecimals(unit)) {
       throw new HttpError(400, `Invalid amount for ${m.name}`);
     }
@@ -66,26 +82,53 @@ export function buildItems(lines: LineInput[], menu: Map<string, MenuItem>, cate
   return { items, total: totalP / 100 };
 }
 
-type Bucket = { key: string; label: string; orders: number; amount: number };
+/** subtotal (items), discount (never more than the items) and the payable total (0 for a guest bill). */
+export function priceOrder(items: Pick<OrderItem, 'amount'>[], discount = 0, guest = false) {
+  const subP = items.reduce((s, i) => s + Math.round(i.amount * 100), 0);
+  if (!Number.isFinite(discount) || discount < 0 || !isTwoDecimals(discount)) throw new HttpError(400, 'Invalid discount');
+  const discP = Math.round(discount * 100);
+  if (discP > subP) throw new HttpError(400, 'Discount cannot be more than the bill');
+  return { subtotal: subP / 100, discount: discP / 100, total: guest ? 0 : (subP - discP) / 100 };
+}
 
-/** Aggregates for dashboard + reports. Cancelled orders are counted separately and excluded from totals. */
+type Bucket = { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number };
+const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quantity : 0), 0);
+
+/**
+ * Aggregates for dashboard + reports. Cancelled orders are counted separately and excluded from totals.
+ *   grossAmount    = items of every bill (guest bills included)
+ *   discountAmount = discounts on paid bills
+ *   guestAmount    = items of guest bills (no money taken)
+ *   totalAmount    = grossAmount − discountAmount − guestAmount  (money actually billed)
+ *   cash + online + unpaid = totalAmount
+ */
 export function summarize(orders: Order[]) {
   const live = orders.filter((o) => o.status !== 'cancelled');
   const byItem = new Map<string, { menuItemId: string; name: string; isThali: boolean; type: string; quantity: number; amount: number }>();
-  const add = (m: Map<string, Bucket>, key: string, label: string, amt: number) => {
-    const b = m.get(key) ?? { key, label, orders: 0, amount: 0 };
-    b.orders += 1; b.amount += amt; m.set(key, b);
+  const add = (m: Map<string, Bucket>, key: string, label: string, amt: number, thalis = 0, disc = 0) => {
+    const b = m.get(key) ?? { key, label, orders: 0, amount: 0, thalis: 0, discount: 0 };
+    b.orders += 1; b.amount += amt; b.thalis = (b.thalis ?? 0) + thalis; b.discount = (b.discount ?? 0) + disc; m.set(key, b);
   };
-  const byDay = new Map<string, Bucket>(), byWaiter = new Map<string, Bucket>(), byTable = new Map<string, Bucket>(), byCategory = new Map<string, Bucket>(), byHour = new Map<string, Bucket>();
-  let totalP = 0, extraP = 0, thalis = 0;
+  const byDay = new Map<string, Bucket>(), byWaiter = new Map<string, Bucket>(), byTable = new Map<string, Bucket>(), byCategory = new Map<string, Bucket>(), byHour = new Map<string, Bucket>(), byShift = new Map<string, Bucket>();
+  let totalP = 0, extraP = 0, thalis = 0, grossP = 0, discP = 0, discOrders = 0, discThalis = 0, guestCount = 0, guestP = 0, guestThalis = 0, cashP = 0, onlineP = 0, unpaidP = 0;
   for (const o of live) {
-    const oP = Math.round(o.total * 100);
-    totalP += oP;
-    add(byDay, o.date, o.date, oP); add(byWaiter, o.waiterId, o.waiterName, oP); add(byTable, o.tableId, o.tableLabel, oP);
+    const guest = !!o.guest;
+    const subP = Math.round((o.subtotal ?? o.total) * 100);
+    const dP = guest ? 0 : Math.round((o.discount ?? 0) * 100);
+    const oP = guest ? 0 : Math.round(o.total * 100);
+    const th = thalisIn(o);
+    totalP += oP; grossP += subP;
+    if (guest) { guestCount++; guestP += subP; guestThalis += th; }
+    if (dP > 0) { discP += dP; discOrders++; discThalis += th; }
+    if (oP > 0) { if (o.payment === 'cash') cashP += oP; else if (o.payment === 'online') onlineP += oP; else unpaidP += oP; }
+    add(byDay, o.date, o.date, oP, th, dP); add(byWaiter, o.waiterId, o.waiterName, oP, th, dP);
+    if (o.tableId) add(byTable, o.tableId, o.tableLabel, oP, th, dP);
     const cat = o.priceCategory ?? 'nonac';
-    add(byCategory, cat, CATEGORY_LABEL[cat], oP);
+    add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP);
+    const sh = shiftOf(o.time ?? '00:00');
+    add(byShift, String(sh), SHIFTS[sh].label, oP, th, dP);
     const h = (o.time ?? '00').slice(0, 2);
-    add(byHour, h, `${h}:00`, oP);
+    add(byHour, h, `${h}:00`, oP, th, dP);
     for (const it of o.items) {
       const aP = Math.round(it.amount * 100);
       const b = byItem.get(it.menuItemId) ?? { menuItemId: it.menuItemId, name: it.name, isThali: it.isThali, type: it.type, quantity: 0, amount: 0 };
@@ -94,19 +137,30 @@ export function summarize(orders: Order[]) {
       if (it.type === 'custom') extraP += aP;
     }
   }
-  const rupees = <T extends { amount: number }>(x: T) => ({ ...x, amount: x.amount / 100 });
+  const rupees = <T extends { amount: number; discount?: number }>(x: T) => ({ ...x, amount: x.amount / 100, ...(x.discount !== undefined ? { discount: x.discount / 100 } : {}) });
   return {
     orderCount: live.length,
     cancelledCount: orders.length - live.length,
     totalAmount: totalP / 100,
     thaliCount: thalis,
     extraAmount: extraP / 100,
+    grossAmount: grossP / 100,
+    discountAmount: discP / 100,
+    discountOrders: discOrders,
+    discountThalis: discThalis,
+    guestCount,
+    guestAmount: guestP / 100,
+    guestThalis,
+    cashAmount: cashP / 100,
+    onlineAmount: onlineP / 100,
+    unpaidAmount: unpaidP / 100,
     byItem: [...byItem.values()].map(rupees).sort((a, b) => b.amount - a.amount),
     byDay: [...byDay.values()].map(rupees).sort((a, b) => a.key.localeCompare(b.key)),
     byWaiter: [...byWaiter.values()].map(rupees).sort((a, b) => b.amount - a.amount),
     byTable: [...byTable.values()].map(rupees).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })),
     byCategory: [...byCategory.values()].map(rupees).sort((a, b) => a.key.localeCompare(b.key)),
     byHour: [...byHour.values()].map(rupees).sort((a, b) => a.key.localeCompare(b.key)),
+    byShift: [...byShift.values()].map(rupees).sort((a, b) => a.key.localeCompare(b.key)),
   };
 }
 
@@ -121,12 +175,13 @@ export const toExportJson = (orders: Order[], fromDate: string, toDate: string) 
     orderId: o.id, billNo: o.billNo, date: o.date, time: o.time, waiterId: o.waiterId, waiterName: o.waiterName,
     tableNumber: o.tableLabel, hall: CATEGORY_LABEL[o.priceCategory ?? 'nonac'], status: o.status, createdAt: o.createdAt,
     items: o.items.map((i) => ({ menuItemId: i.menuItemId, name: i.name, quantity: i.quantity, price: i.unitPrice, amount: i.amount, description: i.description })),
+    subtotal: o.subtotal ?? o.total, discount: o.discount ?? 0, guest: !!o.guest, payment: o.payment ?? null,
     totalAmount: o.total,
   })),
 });
 
 // ---- summary merging (dashboard per-day totals, monthly roll-up) ----
-type Summary = ReturnType<typeof summarize>;
+export type Summary = ReturnType<typeof summarize>;
 type Row = { amount: number } & Record<string, unknown>;
 export function addMonths(month: string, n: number) {
   const [y, m] = month.split('-').map(Number) as [number, number];
@@ -134,32 +189,74 @@ export function addMonths(month: string, n: number) {
   return d.toISOString().slice(0, 7);
 }
 
-function mergeRows<T extends Row>(a: T[], b: T[], key: keyof T, counters: (keyof T)[]): T[] {
-  const m = new Map<unknown, T>(a.map((r) => [r[key], { ...r }]));
-  for (const r of b) {
+const r2 = (x: number) => Math.round(x * 100) / 100;
+function mergeRows<T extends Row>(a: T[] | undefined, b: T[] | undefined, key: keyof T, counters: (keyof T)[]): T[] {
+  const m = new Map<unknown, T>((a ?? []).map((r) => [r[key], { ...r }]));
+  for (const r of b ?? []) {
     const cur = m.get(r[key]);
     if (!cur) { m.set(r[key], { ...r }); continue; }
-    for (const c of counters) (cur[c] as number) = Math.round(((cur[c] as number) + (r[c] as number)) * 100) / 100;
+    for (const c of counters) (cur[c] as number) = r2(((cur[c] as number) ?? 0) + ((r[c] as number) ?? 0));
   }
   return [...m.values()];
 }
+const SCALARS = ['orderCount', 'cancelledCount', 'totalAmount', 'thaliCount', 'extraAmount', 'grossAmount', 'discountAmount', 'discountOrders',
+  'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount'] as const;
+const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount'] as const;
 
-/** Adds summary `b` into `a` (both shaped like summarize()). Exported for tests. */
+/** Adds summary `b` into `a` (both shaped like summarize(); older stored docs may miss newer fields). */
 export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
   if (!a) return b;
-  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const out = Object.fromEntries(SCALARS.map((k) => [k, r2((a[k] ?? 0) + (b[k] ?? 0))])) as Pick<Summary, typeof SCALARS[number]>;
+  const buckets = (x: Bucket[] | undefined, y: Bucket[] | undefined) => mergeRows<Bucket>(x, y, 'key', [...BUCKET_COUNTERS]);
   return {
-    orderCount: a.orderCount + b.orderCount,
-    cancelledCount: a.cancelledCount + b.cancelledCount,
-    totalAmount: r2(a.totalAmount + b.totalAmount),
-    thaliCount: a.thaliCount + b.thaliCount,
-    extraAmount: r2(a.extraAmount + b.extraAmount),
+    ...out,
     byItem: mergeRows(a.byItem, b.byItem, 'menuItemId', ['quantity', 'amount']).sort((x, y) => y.amount - x.amount),
-    byDay: mergeRows(a.byDay, b.byDay, 'key', ['orders', 'amount']).sort((x, y) => x.key.localeCompare(y.key)),
-    byWaiter: mergeRows(a.byWaiter, b.byWaiter, 'key', ['orders', 'amount']).sort((x, y) => y.amount - x.amount),
-    byTable: mergeRows(a.byTable, b.byTable, 'key', ['orders', 'amount']).sort((x, y) => x.label.localeCompare(y.label, undefined, { numeric: true })),
-    byCategory: mergeRows(a.byCategory ?? [], b.byCategory, 'key', ['orders', 'amount']).sort((x, y) => x.key.localeCompare(y.key)),
-    byHour: mergeRows(a.byHour ?? [], b.byHour ?? [], 'key', ['orders', 'amount']).sort((x, y) => x.key.localeCompare(y.key)),
-  };
+    byDay: buckets(a.byDay, b.byDay).sort((x, y) => x.key.localeCompare(y.key)),
+    byWaiter: buckets(a.byWaiter, b.byWaiter).sort((x, y) => y.amount - x.amount),
+    byTable: buckets(a.byTable, b.byTable).sort((x, y) => x.label.localeCompare(y.label, undefined, { numeric: true })),
+    byCategory: buckets(a.byCategory, b.byCategory).sort((x, y) => x.key.localeCompare(y.key)),
+    byHour: buckets(a.byHour, b.byHour).sort((x, y) => x.key.localeCompare(y.key)),
+    byShift: buckets(a.byShift, b.byShift).sort((x, y) => x.key.localeCompare(y.key)),
+  } as Summary;
 }
 
+const negRow = <T extends object>(r: T): T => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'number' ? -v : v])) as T;
+const negate = (s: Summary): Summary => ({
+  ...(Object.fromEntries(SCALARS.map((k) => [k, -(s[k] ?? 0)])) as Pick<Summary, typeof SCALARS[number]>),
+  byItem: s.byItem.map(negRow), byDay: s.byDay.map(negRow), byWaiter: s.byWaiter.map(negRow), byTable: s.byTable.map(negRow),
+  byCategory: s.byCategory.map(negRow), byHour: s.byHour.map(negRow), byShift: s.byShift.map(negRow),
+});
+/** Drops rows whose counters all went back to zero (after an order moved or was edited). */
+const prune = (s: Summary): Summary => {
+  const keep = (r: object) => Object.values(r).some((v) => typeof v === 'number' && v !== 0);
+  return { ...s, byItem: s.byItem.filter(keep), byDay: s.byDay.filter(keep), byWaiter: s.byWaiter.filter(keep), byTable: s.byTable.filter(keep), byCategory: s.byCategory.filter(keep), byHour: s.byHour.filter(keep), byShift: s.byShift.filter(keep) };
+};
+
+/** dailyStats document: the whole day + one summary per shift (shift report for waiters, who cannot read other waiters' bills). */
+export type DaySummary = Summary & { shifts: Partial<Record<'1' | '2', Summary>> };
+
+export function daySummary(orders: Order[]): DaySummary {
+  const shifts: DaySummary['shifts'] = {};
+  for (const s of ['1', '2'] as const) { const os = orders.filter((o) => String(shiftOf(o.time)) === s); if (os.length) shifts[s] = summarize(os); }
+  return { ...summarize(orders), shifts };
+}
+
+/**
+ * Day totals after one order changed: subtracts the old version, adds the new one (either can be null).
+ * Waiters cannot read other waiters' orders, so totals are adjusted by difference instead of recomputed.
+ */
+export function applyToDay(day: Partial<DaySummary> | undefined, before: Order | null, after: Order | null): DaySummary {
+  const step = (cur: Summary | undefined, b: Order | null, a: Order | null) => {
+    let s = cur && cur.orderCount !== undefined ? cur : undefined;
+    if (b) s = mergeSummaries(s, negate(summarize([b])));
+    if (a) s = mergeSummaries(s, summarize([a]));
+    return prune(s ?? summarize([]));
+  };
+  const shifts: DaySummary['shifts'] = { ...(day?.shifts ?? {}) };
+  for (const k of ['1', '2'] as const) {
+    const b = before && String(shiftOf(before.time)) === k ? before : null;
+    const a = after && String(shiftOf(after.time)) === k ? after : null;
+    if (b || a) shifts[k] = step(shifts[k], b, a);
+  }
+  return { ...step(day as Summary | undefined, before, after), shifts };
+}

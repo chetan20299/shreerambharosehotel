@@ -67,7 +67,7 @@ export function LoginPage() {
             </div></label>
           {error && <div role="alert" className="rounded-xl bg-error/10 text-error px-3 py-2 font-semibold">{error}</div>}
           <button className="btn-primary w-full" disabled={busy || !username || !password || (setup && (!name.trim() || password.length < 8))}>{setup ? t('setup.submit') : t('login.submit')}</button>
-          <button type="button" className="w-full text-sm font-semibold text-primary py-2" onClick={() => setForgot(true)}>{t('login.forgot')}</button>
+          <button type="button" className="w-full min-h-11 text-sm font-semibold text-primary" onClick={() => setForgot(true)}>{t('login.forgot')}</button>
         </form>
 
         <div className="mt-4"><LanguagePicker /></div>

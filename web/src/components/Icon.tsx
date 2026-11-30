@@ -10,6 +10,7 @@ const PATHS = {
   history: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h3M8 17h6',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM9 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   plus: 'M12 5v14M5 12h14',
+  shift: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M12 14v4M10 16h4',
   more: 'M5 6h14M5 12h14M5 18h14',
   logout: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4',
   close: 'M6 6l12 12M18 6L6 18',

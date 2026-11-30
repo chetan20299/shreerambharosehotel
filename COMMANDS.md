@@ -86,3 +86,41 @@ git diff                                      # what changed since the last comm
 ```
 
 More detail: [docs/DEPLOY.md](docs/DEPLOY.md) (first-time setup, owner password recovery, free-tier limits).
+
+## 7. Tables, payments, shifts update — deploy app AND rules together
+
+This version adds table layout + live table status, Cash/Online, guest bills, discounts, opening cash and shift
+reports. It needs the new Firestore rules (`tableStatus`, `openingCash`, new bill fields). Deploy both:
+
+```bash
+npm run deploy            # app + rules + indexes
+```
+
+If only the app is deployed, waiters cannot save payment, discount, opening cash or table status.
+
+After deploying, the admin sets up the halls once: **New order → AC Hall / Non-AC Hall → ✏️ Edit layout**.
+
+## 8. Printer stays connected after a refresh (one-time per phone)
+
+A page refresh always closes the Bluetooth link (browser rule). Chrome can reconnect by itself only with this setting:
+
+1. On the phone, open Chrome and go to `chrome://flags/#enable-web-bluetooth-new-permissions-backend`
+2. Set **Web Bluetooth new permissions backend** to **Enabled**, tap **Relaunch**
+3. Connect the printer once more in the app. From then on it reconnects within a few seconds after a refresh or app restart.
+
+Also: use the installed app (home-screen icon) — it has no reload button. The app no longer reloads itself for
+updates; staff tap **Update now** on the banner when convenient. To change printer: Settings → Printer → Change printer.
+
+## 9. Check every screen on every device size (no Firebase needed)
+
+Opens every screen, dialog and mode at 9 sizes (320 px phone → 1920 px desktop) plus Gujarati/Hindi, using a
+test-only in-browser backend (`web/e2e/mock/mockBackend.ts`, never deployed). Reports anything that sticks out,
+is cut off, is hidden under a bar, is too small to tap or too small to read, plus script errors.
+
+```bash
+cd web
+npx vite --config vite.mock.config.ts --port 5179     # terminal 1
+node e2e/screen-audit.mjs                             # terminal 2 (uses installed Microsoft Edge)
+```
+
+Screenshots and `report.json`: `docs/screens/audit-v2/`.

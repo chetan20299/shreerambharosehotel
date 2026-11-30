@@ -2,6 +2,8 @@
 
 /* Design system — Shree Ram Bharose Hindu Hotel */
 @theme {
+  /* Small print never below 11px, even on 320px phones (root font shrinks there). */
+  --text-xs: max(0.75rem, 11px);
   --color-primary: #B4441B;       /* Kesar / saffron-terracotta */
   --color-primary-dark: #8A3214;
   --color-primary-soft: #F6E3D8;
@@ -26,7 +28,7 @@
 /* Fluid type scale: every rem-based size (text, spacing, buttons, logo) grows smoothly from small phones (15px)
    to tablets/desktops (17px). Respects the user's browser font-size setting because it's relative to rem. */
 /* ≈13px at 320px wide, ≈14px at 360–412px phones, max 16.5px on tablets/desktops. */
-html { font-size: clamp(13px, 0.6rem + 1.1vw, 16.5px); -webkit-text-size-adjust: 100%; }
+html { font-size: clamp(13px, 0.6rem + 1.1vw, 16.5px); -webkit-text-size-adjust: 100%; overscroll-behavior-y: none; /* no pull-to-refresh: a reload drops the printer */ }
 /* Small phones: tighter page and card spacing so content isn't squeezed. */
 @media (max-width: 380px) {
   main { padding-left: 0.625rem !important; padding-right: 0.625rem !important; }
@@ -56,8 +58,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 @utility input { @apply w-full rounded-xl border border-line bg-white px-3 min-h-[max(3rem,44px)] text-base text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:bg-bg disabled:text-muted; }
 @utility label { @apply block text-sm font-semibold text-muted mb-1; }
 @utility chip { @apply inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold; }
-@utility th { @apply text-left text-xs font-bold uppercase tracking-wide text-muted px-3 py-2 bg-bg; }
-@utility td { @apply px-3 py-2 border-t border-line; }
+/* Table cells never split a word in the middle (body uses overflow-wrap:anywhere); headers stay on one line. */
+@utility th { @apply text-left text-xs font-bold uppercase tracking-wide text-muted px-2 sm:px-3 py-2 bg-bg whitespace-nowrap; overflow-wrap: normal; }
+@utility td { @apply px-2 sm:px-3 py-2 border-t border-line; overflow-wrap: break-word; }
 
 /* Date/time inputs: value centered (Android/iOS/desktop Chrome render it top-left by default). */
 .input-dt { -webkit-appearance: none; appearance: none; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; line-height: normal; position: relative; }

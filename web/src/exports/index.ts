@@ -1,5 +1,5 @@
 import type { Expense, Order, Settings, Summary } from '../types';
-import { ascii, columns, receiptLines } from '../printing/receipt';
+import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
 
 // All exported files are English-only, regardless of the UI language.
 export const HOTEL = 'Shree Ram Bharose Hindu Hotel';
@@ -29,102 +29,107 @@ export const toJson = (orders: Order[], from: string, to: string) => JSON.string
     orderId: o.id, billNo: o.billNo, date: o.date, time: o.time, waiterId: o.waiterId, waiterName: o.waiterName,
     status: o.status, createdAt: o.createdAt,
     items: o.items.map((i) => ({ menuItemId: i.menuItemId, name: i.name, quantity: i.quantity, price: i.unitPrice, amount: i.amount, description: i.description })),
+    subtotal: o.subtotal ?? o.total, discount: o.discount ?? 0, guest: !!o.guest, payment: o.payment ?? null,
     totalAmount: o.total,
   })),
 }, null, 2);
 
-async function pngDataUrl(src: string) {
-  const blob = await (await fetch(src)).blob();
-  return new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(blob); });
-}
-
 const rs = (n: number) => `Rs. ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** Sales report: totals + item-wise summary (no per-bill detail). Pass `expenses` for the "with expenses" version: adds an Expenses table and a Net profit summary. */
-export async function reportPdf(summary: Summary, range: string, expenses?: Expense[]) {
+// ---------------- report model: one description → the PDF and the on-screen preview always match ----------------
+export type Tone = 'brand' | 'green' | 'red' | 'gold';
+export interface Section { title: string; head?: string[]; body: (string | number)[][]; foot?: (string | number)[]; right?: number[]; tone: Tone; summary?: boolean }
+export interface ReportModel { title: string; range: string; generated: string; note?: string; sections: Section[] }
+
+/** Sales report: totals, payments, halls, shifts, items; with `expenses` also expenses, net profit and cash in counter. */
+export function reportModel(s: Summary, range: string, opts: { expenses?: Expense[]; openingCash?: number; note?: string } = {}): ReportModel {
+  const n = (v: number | undefined) => v ?? 0;
+  const bucketRows = (rows: Summary['byCategory']) => (rows ?? []).map((b) => [b.label, b.orders, n(b.thalis), rs(n(b.discount)), rs(b.amount)]);
+  const sections: Section[] = [
+    { title: 'Totals', tone: 'brand', right: [1], body: [
+      ['Bills', s.orderCount], ['Total thalis', s.thaliCount], ['Gross sales (all items)', rs(n(s.grossAmount) || s.totalAmount)],
+      [`Discount (${n(s.discountOrders)} bills, ${n(s.discountThalis)} thalis)`, `- ${rs(n(s.discountAmount))}`],
+      [`Guest bills - no charge (${n(s.guestCount)} bills, ${n(s.guestThalis)} thalis)`, `- ${rs(n(s.guestAmount))}`],
+      ['Net sales', rs(s.totalAmount)], ['Extra (custom amounts)', rs(s.extraAmount)], ['Cancelled bills (not counted)', s.cancelledCount],
+    ] },
+    { title: 'Payments', tone: 'green', right: [1], body: [['Cash', rs(n(s.cashAmount))], ['Online', rs(n(s.onlineAmount))], ['Not marked paid', rs(n(s.unpaidAmount))]],
+      foot: ['Net sales', rs(s.totalAmount)] },
+    { title: 'Hall-wise', tone: 'brand', head: ['Hall', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4], body: bucketRows(s.byCategory) },
+    { title: 'Shift-wise', tone: 'brand', head: ['Shift', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4], body: bucketRows(s.byShift) },
+    { title: 'Item-wise summary', tone: 'green', head: ['Item', 'Quantity', 'Amount'], right: [1, 2],
+      body: s.byItem.map((i) => [ascii(i.name) + (i.isThali ? ' (thali)' : ''), i.quantity, rs(i.amount)]),
+      foot: ['Total (before discount / guest)', s.byItem.reduce((t, i) => t + i.quantity, 0), rs(s.byItem.reduce((t, i) => t + Math.round(i.amount * 100), 0) / 100)] },
+  ];
+  if (opts.expenses) {
+    const spent = opts.expenses.reduce((t, e) => t + Math.round(e.amount * 100), 0) / 100;
+    const net = Math.round((s.totalAmount - spent) * 100) / 100;
+    const cash = n(opts.openingCash);
+    sections.push(
+      { title: 'Expenses', tone: 'red', head: ['Date', 'Time', 'Expense', 'Added by', 'Amount'], right: [4],
+        body: opts.expenses.length ? opts.expenses.map((e) => [e.date, e.time, ascii(e.description), ascii(e.addedByName), rs(e.amount)]) : [['', '', 'No expenses in this period', '', rs(0)]],
+        foot: ['', '', '', 'Total expenses', rs(spent)] },
+      { title: 'Profit', tone: net >= 0 ? 'green' : 'red', summary: true, right: [1], body: [
+        ['Net sales', rs(s.totalAmount)], ['Total expenses', `- ${rs(spent)}`], [net >= 0 ? 'Gross profit' : 'Loss', rs(Math.abs(net))],
+      ] },
+      { title: 'Cash in counter', tone: 'gold', summary: true, right: [1], body: [
+        ['Opening cash (not income)', rs(cash)], ['+ Cash sales', rs(n(s.cashAmount))], ['- Expenses', rs(spent)],
+        ['Cash expected in counter', rs(Math.round((cash + n(s.cashAmount) - spent) * 100) / 100)],
+      ] },
+    );
+  }
+  return { title: 'Sales report', range, generated: `${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`, note: opts.note, sections };
+}
+
+const TONE: Record<Tone, [number, number, number]> = { brand: [180, 68, 27], green: [31, 95, 74], red: [198, 40, 40], gold: [201, 139, 18] };
+
+export async function reportPdf(m: ReportModel) {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const logo = await pngDataUrl('/brand/logo-horizontal.png').catch(() => null);
-  if (logo) doc.addImage(logo, 'PNG', 14, 10, 70, 17.8);
-  doc.setFontSize(16).setFont('helvetica', 'bold').text(HOTEL, 196, 16, { align: 'right' });
-  doc.setFontSize(10).setFont('helvetica', 'normal')
-    .text(`Sales report: ${range}`, 196, 22, { align: 'right' })
-    .text(`Generated: ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`, 196, 27, { align: 'right' });
-  autoTable(doc, {
-    startY: 34, theme: 'grid', headStyles: { fillColor: [180, 68, 27] },
-    head: [['Total orders', 'Total thalis', 'Extra collection', 'Total collection', 'Cancelled']],
-    body: [[summary.orderCount, summary.thaliCount, rs(summary.extraAmount), rs(summary.totalAmount), summary.cancelledCount]],
-  });
-  autoTable(doc, {
-    theme: 'striped', headStyles: { fillColor: [31, 95, 74] },
-    head: [['Item-wise summary', 'Quantity', 'Amount']],
-    body: summary.byItem.map((i) => [ascii(i.name) + (i.isThali ? ' (thali)' : ''), i.quantity, rs(i.amount)]),
-    foot: [['Total', summary.byItem.reduce((s, i) => s + i.quantity, 0), rs(summary.totalAmount)]],
-    footStyles: { fillColor: [251, 239, 211], textColor: [43, 29, 20] },
-  });
-  if (expenses) {
-    const spent = expenses.reduce((s, e) => s + Math.round(e.amount * 100), 0) / 100;
-    const net = Math.round((summary.totalAmount - spent) * 100) / 100;
-    const heading = (title: string) => {
-      const y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 30) + 10;
-      doc.setFontSize(12).setFont('helvetica', 'bold').setTextColor(43, 29, 20).text(title, 14, y);
-      return y + 3;
-    };
+  doc.setFontSize(16).setFont('helvetica', 'bold').text(HOTEL, 14, 16);
+  doc.setFontSize(10).setFont('helvetica', 'normal').text(`${m.title}: ${m.range}`, 14, 22).text(`Generated: ${m.generated}`, 14, 27);
+  if (m.note) doc.setFontSize(8).text(m.note, 14, 32);
+  let y = m.note ? 38 : 34;
+  for (const sec of m.sections) {
+    doc.setFontSize(12).setFont('helvetica', 'bold').setTextColor(43, 29, 20).text(sec.title, 14, y);
     autoTable(doc, {
-      startY: heading('Expenses'), theme: 'striped', styles: { fontSize: 9 }, headStyles: { fillColor: [198, 40, 40] },
-      head: [['Date', 'Time', 'Expense', 'Added by', 'Amount']],
-      body: expenses.length ? expenses.map((e) => [e.date, e.time, ascii(e.description), ascii(e.addedByName), rs(e.amount)]) : [['', '', 'No expenses in this period', '', rs(0)]],
-      foot: [['', '', '', 'Total expenses', rs(spent)]],
-      footStyles: { fillColor: [253, 236, 234], textColor: [198, 40, 40], fontStyle: 'bold' },
-      columnStyles: { 4: { halign: 'right' } },
+      startY: y + 2, theme: sec.summary ? 'grid' : 'striped', styles: { fontSize: sec.summary ? 11 : 9 },
+      headStyles: { fillColor: TONE[sec.tone] }, footStyles: { fillColor: [251, 239, 211], textColor: [43, 29, 20], fontStyle: 'bold' },
+      head: sec.head ? [sec.head] : undefined, body: sec.body, foot: sec.foot ? [sec.foot] : undefined,
+      columnStyles: Object.fromEntries((sec.right ?? []).map((i) => [i, { halign: 'right' as const }])),
+      didParseCell: (c) => { if (sec.summary && c.section === 'body' && c.row.index === sec.body.length - 1) { c.cell.styles.fillColor = TONE[sec.tone]; c.cell.styles.textColor = [255, 255, 255]; c.cell.styles.fontStyle = 'bold'; } },
     });
-    const good = net >= 0;
-    autoTable(doc, {
-      startY: heading('Summary'), theme: 'grid', styles: { fontSize: 12, cellPadding: 4 },
-      columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right', fontStyle: 'bold' } },
-      body: [
-        ['Total income (sales)', rs(summary.totalAmount)],
-        ['Total expenses', `- ${rs(spent)}`],
-        [good ? 'Net profit' : 'Net loss', rs(Math.abs(net))],
-      ],
-      didParseCell: (c) => {
-        if (c.section !== 'body') return;
-        if (c.row.index === 0) { c.cell.styles.fillColor = [220, 235, 228]; c.cell.styles.textColor = [31, 95, 74]; }
-        if (c.row.index === 1) { c.cell.styles.fillColor = [253, 236, 234]; c.cell.styles.textColor = [198, 40, 40]; }
-        if (c.row.index === 2) {
-          c.cell.styles.fillColor = good ? [46, 125, 79] : [198, 40, 40];
-          c.cell.styles.textColor = [255, 255, 255]; c.cell.styles.fontSize = 14;
-        }
-      },
-    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 10;
+    if (y > 270) { doc.addPage(); y = 16; }
   }
   const pages = doc.getNumberOfPages();
-  for (let p = 1; p <= pages; p++) doc.setPage(p).setFontSize(8).text(`Page ${p} of ${pages}`, 196, 290, { align: 'right' });
+  for (let p = 1; p <= pages; p++) doc.setPage(p).setFontSize(8).setTextColor(120).text(`Page ${p} of ${pages}`, 196, 290, { align: 'right' });
   return doc.output('blob');
 }
 
-export async function billPdf(order: Order, settings: Settings) {
+/** Thermal slip as a narrow PDF (same lines as the printer: tall lines are stretched 2× in height). */
+export async function linesPdf(lines: Line[], paperWidth: 58 | 80) {
   const { jsPDF } = await import('jspdf');
-  const lines = receiptLines(order, settings);
-  const width = settings.paperWidth === 80 ? 80 : 58;
-  const printable = settings.paperWidth === 80 ? 72 : 48; // mm the printer prints on
+  const width = paperWidth === 80 ? 80 : 58;
+  const printable = paperWidth === 80 ? 72 : 48; // mm the printer prints on
   const margin = (width - printable) / 2;
-  const fs = printable / columns(settings.paperWidth) / 0.6 / 0.3528; // pt: one full line = printable width
+  const fs = printable / columns(paperWidth) / 0.6 / 0.3528; // pt: one full line = printable width
   const lh = fs * 0.5;
-  const doc = new jsPDF({ unit: 'mm', format: [width, 34 + lines.length * lh + 10] });
-  const logo = await pngDataUrl('/brand/logo-bill.png').catch(() => null);
-  if (logo) doc.addImage(logo, 'PNG', width / 2 - 12, 4, 24, 24);
-  doc.setFont('courier');
-  let y = 34;
+  const height = 8 + lines.reduce((h, l) => h + (l.tall || l.big ? lh * 2 : lh), 0) + 6;
+  const doc = new jsPDF({ unit: 'mm', format: [width, height] });
+  let y = 8;
   for (const l of lines) {
-    doc.setFont('courier', l.bold ? 'bold' : 'normal').setFontSize(fs);
-    doc.text(l.text, l.align === 'center' ? width / 2 : margin, y, { align: l.align === 'center' ? 'center' : 'left' });
-    y += lh;
+    const two = l.tall || l.big;
+    y += two ? lh * 2 : lh;
+    doc.setFont('courier', l.bold ? 'bold' : 'normal').setFontSize(two ? fs * 2 : fs);
+    const opts = { align: l.align === 'center' ? 'center' as const : 'left' as const, ...(l.tall && !l.big ? { horizontalScale: 0.5 } : {}) };
+    doc.text(l.text, l.align === 'center' ? width / 2 : margin, y - lh * 0.25, opts);
   }
   return doc.output('blob');
 }
 
-export type DeliverResult = 'shared' | 'downloaded' | 'cancelled';
+export const billPdf = (order: Order, settings: Settings) => linesPdf(receiptLines(order, settings), settings.paperWidth);
+
+export type DeliverResult = 'shared' | 'downloaded' | 'saved' | 'cancelled';
 
 export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -143,3 +148,6 @@ export async function shareOrDownload(blob: Blob, filename: string, title: strin
   download(blob, filename);
   return 'downloaded';
 }
+
+/** WhatsApp with the text ready to send (the person picks the chat). */
+export const whatsappText = (text: string) => window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');

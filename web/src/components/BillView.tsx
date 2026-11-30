@@ -1,19 +1,24 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Modal, Spinner, useUi } from './ui';
 import { ActionOverlay, pause } from './ActionOverlay';
 import { printerErrorKey } from './PrinterStatus';
+import { SlipPreview } from './SlipPreview';
 import { connectPrinter, printBluetooth, PrinterError, restorePrinter, usePrinter } from '../printing/printer';
-import { columns, PROVISIONAL, receiptLines } from '../printing/receipt';
+import { PROVISIONAL, printable, receiptLines, type Copy } from '../printing/receipt';
 import { markPendingPrinted } from '../services/offlineQueue';
 import { billPdf, shareOrDownload } from '../exports';
 import type { Order, Settings } from '../types';
 
 export const DEFAULT_SETTINGS: Settings = { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 };
 
-/** Receipt preview (exactly what the printer gets) + Print and Share. */
+/**
+ * Bill preview (exactly what the printer gets) + Print, Customer copy and Share.
+ * "Print" gives the desk copy (staff take payment at the desk). "Customer copy" prints another copy only when the
+ * customer asks for one. Every print is counted and numbered on the slip.
+ */
 export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () => void }) {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
@@ -24,42 +29,27 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
   const [printedMsg, setPrintedMsg] = useState('');
   // Result of the last print attempt, shown above the buttons and as a stamp on the bill preview.
   const [result, setResult] = useState<{ kind: 'printed' | 'station' | 'failed'; at: string; text: string } | null>(null);
-  const [needConnect, setNeedConnect] = useState(false);
+  const [needConnect, setNeedConnect] = useState<Copy | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
   const nowHHMM = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
   const provisional = order.billNo === PROVISIONAL;
-  const lines = receiptLines(order, s);
-  const cols = columns(s.paperWidth);
-  // Thermal printers print exactly `cols` characters across the printable width (58mm: 48mm, 80mm: 72mm).
-  // Size the monospace font so one full line fills the preview's text area exactly → nothing is ever cut.
-  const preRef = useRef<HTMLPreElement>(null);
-  useLayoutEffect(() => {
-    const pre = preRef.current;
-    if (!pre) return;
-    const ctx = document.createElement('canvas').getContext('2d')!;
-    ctx.font = `100px ${getComputedStyle(pre).fontFamily}`;
-    const charPerPx = ctx.measureText('0'.repeat(cols)).width / 100;
-    const fit = () => { if (pre.clientWidth) pre.style.fontSize = `${(pre.clientWidth / charPerPx) * 0.995}px`; };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(pre);
-    return () => ro.disconnect();
-  }, [cols]);
-  const fileName = `Shree_Ram_Bharose_Hotel_Bill_${order.billNo}.pdf`;
+  const canPrint = printable(order) && order.status !== 'cancelled';
+  const lines = receiptLines(order, s, 'desk');
+  const fileName = `Shree_Ram_Bharose_Hotel_Order_${order.billNo}_${order.date}.pdf`;
 
   const markPrinted = async () => {
     if (provisional) { markPendingPrinted(order.id); return; } // marked on the server once the order syncs
     try { await api(`/orders/${order.id}/printed`, { method: 'POST' }); onPrinted?.(); } catch { /* offline: print still happened */ }
   };
   /** Prints on this phone's connected printer, with the printing -> done animation and a clear result. */
-  const doPrint = async () => {
-    setBusy('print');
+  const doPrint = async (copy: Copy) => {
+    setBusy(copy);
     try {
-      await printBluetooth(order, s);
+      await printBluetooth(order, s, copy);
       await markPrinted();
       setBusy(null); setPrintedMsg(t('anim.printDone')); await pause(1100); setPrintedMsg('');
-      setResult({ kind: 'printed', at: nowHHMM(), text: t('bill.resultPrinted', { printer: printer.name ?? t('printer.title') }) });
+      setResult({ kind: 'printed', at: nowHHMM(), text: `${t(copy === 'customer' ? 'bill.customerCopy' : 'bill.deskCopy')} · ${t('bill.resultPrinted', { printer: printer.name ?? t('printer.title') })}` });
     } catch (e) {
       if (e instanceof PrinterError && e.code === 'cancelled') return;
       const msg = e instanceof PrinterError ? t(printerErrorKey(e)) : errorText(e);
@@ -68,20 +58,20 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
     } finally { setBusy(null); }
   };
   /**
-   * Print button: (1) this phone's printer, reconnecting silently to the remembered one; (2) otherwise the
-   * shared print station if one is online; (3) no Bluetooth in this browser -> system print; (4) otherwise
-   * show the "Connect your printer" screen first, then print.
+   * (1) this phone's printer, reconnecting silently to the remembered one; (2) otherwise the shared print station if
+   * one is online; (3) no Bluetooth in this browser -> system print; (4) otherwise "Connect your printer" first, then print.
    */
-  const print = async () => {
+  const print = async (copy: Copy) => {
+    if (!canPrint) { toast(t('printer.err.empty'), 'error'); return; }
     setBusy('check');
     try {
       const own = printer.status === 'connected' || await restorePrinter();
-      if (own) { setBusy(null); return void doPrint(); }
+      if (own) { setBusy(null); return void doPrint(copy); }
       if (!provisional) {
         const st = await api<{ station: { online: boolean } | null }>('/print-station', { silent: true }).catch(() => null);
         if (st?.station?.online) {
-          setBusy('print');
-          await api('/print-jobs', { method: 'POST', body: { orderId: order.id, reprint: (order.printCount ?? 0) > 0 } });
+          setBusy(copy);
+          await api('/print-jobs', { method: 'POST', body: { orderId: order.id, copy } });
           setBusy(null); setPrintedMsg(t('anim.sentToStation')); await pause(1100); setPrintedMsg('');
           setResult({ kind: 'station', at: nowHHMM(), text: t('bill.resultStation') });
           return;
@@ -96,17 +86,18 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
         }
         return;
       }
-      setConnectError(''); setNeedConnect(true); // not connected -> explain first, connect, then print
+      setConnectError(''); setNeedConnect(copy); // not connected -> explain first, connect, then print
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy((x) => (x === 'check' ? null : x)); }
   };
   /** Tap on "Connect & print" in the dialog (a real tap is required by the browser to open the printer list). */
   const connectThenPrint = async () => {
+    const copy = needConnect ?? 'desk';
     setConnecting(true); setConnectError('');
     try {
       await connectPrinter();
-      setNeedConnect(false);
+      setNeedConnect(null);
       toast(t('printer.connected'), 'success');
-      await doPrint();
+      await doPrint(copy);
     } catch (e) {
       if (!(e instanceof PrinterError && e.code === 'cancelled')) setConnectError(e instanceof PrinterError ? t(printerErrorKey(e)) : errorText(e));
     } finally { setConnecting(false); }
@@ -114,16 +105,18 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
   const share = async () => {
     setBusy('share');
     try {
-      const r = await shareOrDownload(await billPdf(order, s), fileName, `${s.hotelName} - Bill ${order.billNo}`);
+      const r = await shareOrDownload(await billPdf(order, s), fileName, `${s.hotelName} - Order No ${order.billNo}`);
       if (r !== 'cancelled') toast(r === 'shared' ? t('bill.shared') : t('bill.downloaded'), 'success');
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(null); }
   };
+  const printing = busy === 'desk' || busy === 'customer';
 
   return (
     <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">
       <div className="space-y-3 order-2 md:order-1">
         {provisional && <div className="rounded-xl bg-warning/15 border border-warning px-3 py-2 font-bold">⚠️ {t('bill.provisional')}</div>}
         {order.status === 'cancelled' && <div className="rounded-xl bg-error/10 text-error px-3 py-2 font-bold">{t('bill.cancelled')}: {order.cancelReason}</div>}
+        {!printable(order) && <div className="rounded-xl bg-error/10 text-error px-3 py-2 font-bold" data-testid="bill-empty">{t('printer.err.empty')}</div>}
         {result && (
           <div role="status" data-testid="print-result" className={`rounded-xl border px-3 py-2 flex items-start gap-2 anim-fade ${
             result.kind === 'failed' ? 'bg-error/10 border-error/40 text-error' : 'bg-success/10 border-success/40 text-success'}`}>
@@ -131,16 +124,19 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
             <div className="min-w-0 font-semibold">{result.text}<div className="text-xs font-normal opacity-80">{result.at}</div></div>
           </div>
         )}
+        <button className="btn-primary w-full !min-h-14 text-lg" onClick={() => print('desk')} disabled={!!busy || !canPrint} data-testid="print-bt">
+          {busy === 'desk' || busy === 'check' ? <Spinner /> : '🖨️'} {(order.printCount ?? 0) > 0 || result?.kind === 'printed' ? t('bill.printAgain') : t('bill.print')}</button>
         <div className="grid grid-cols-2 gap-2">
-          <button className="btn-primary !min-h-14 text-lg" onClick={print} disabled={!!busy || order.status === 'cancelled'} data-testid="print-bt">
-            {busy === 'print' || busy === 'check' ? <Spinner /> : '🖨️'} {result?.kind === 'printed' ? t('bill.printAgain') : t('bill.print')}</button>
-          <button className="btn-secondary !min-h-14 text-lg" onClick={share} disabled={!!busy} data-testid="share-bill">
+          <button className="btn-secondary !min-h-12" onClick={() => print('customer')} disabled={!!busy || !canPrint} data-testid="print-customer">
+            {busy === 'customer' ? <Spinner /> : '🧾'} {t('bill.customerCopy')}</button>
+          <button className="btn-ghost bg-white !min-h-12" onClick={share} disabled={!!busy} data-testid="share-bill">
             {busy === 'share' ? <Spinner /> : '📤'} {t('bill.share')}</button>
         </div>
+        <p className="text-xs text-muted">{t('bill.copyHelp')}</p>
       </div>
 
-      <Modal open={needConnect} onClose={() => !connecting && setNeedConnect(false)} title={t('printer.connectTitle')}
-        footer={<><button className="btn-ghost" disabled={connecting} onClick={() => setNeedConnect(false)}>{t('common.cancel')}</button>
+      <Modal open={!!needConnect} onClose={() => !connecting && setNeedConnect(null)} title={t('printer.connectTitle')}
+        footer={<><button className="btn-ghost" disabled={connecting} onClick={() => setNeedConnect(null)}>{t('common.cancel')}</button>
           <button className="btn-primary" disabled={connecting} onClick={connectThenPrint} data-testid="connect-then-print">
             {connecting ? <Spinner /> : '🔗'} {connecting ? t('printer.connecting') : t('printer.connectAndPrint')}</button></>}>
         <div className="flex flex-col items-center text-center gap-3" data-testid="connect-printer-dialog">
@@ -161,18 +157,15 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
           {connectError && <p role="alert" className="w-full rounded-xl bg-error/10 text-error font-semibold px-3 py-2 text-sm">{connectError}</p>}
         </div>
       </Modal>
-      <ActionOverlay kind={printedMsg ? 'done' : busy === 'print' ? 'printing' : null} label={printedMsg || t('anim.printing')} />
+      <ActionOverlay kind={printedMsg ? 'done' : printing ? 'printing' : null} label={printedMsg || t('anim.printing')} />
       {/* Receipt preview — this element is also what Android print outputs. */}
-      <div id="print-area" className={`relative order-1 md:order-2 mx-auto bg-white shadow-md border py-4 ${result?.kind === 'printed' ? 'border-success ring-2 ring-success/40' : 'border-line'}`} style={{ width: s.paperWidth === 80 ? '80mm' : '58mm', maxWidth: '100%', paddingInline: s.paperWidth === 80 ? '4mm' : '5mm' }} lang="en">
-        {(result?.kind === 'printed' || (order.printCount ?? 0) > 0) && (
-          <span className="print-stamp absolute top-3 right-2 rounded-md border-2 border-success text-success font-black text-xs tracking-widest px-2 py-0.5 bg-white/90" data-testid="printed-stamp">
-            {t('bill.stampPrinted')}</span>
-        )}
-        {/* Same share of the printable width as the printed logo (144 of 384 dots / 192 of 576 dots). */}
-        <img src="/brand/logo-bill.png" alt="" className="mx-auto mb-2 aspect-square" style={{ width: s.paperWidth === 80 ? '33.3%' : '37.5%' }} />
-        <pre ref={preRef} className="font-mono whitespace-pre text-[10px] leading-[1.45] overflow-hidden text-black">
-          {lines.map((l, i) => <div key={i} className={l.bold ? 'font-bold' : ''} style={{ textAlign: l.align === 'center' ? 'center' : 'left' }}>{l.text || ' '}</div>)}
-        </pre>
+      <div className="order-1 md:order-2">
+        <SlipPreview id="print-area" lines={lines} paperWidth={s.paperWidth} highlight={result?.kind === 'printed'}>
+          {(result?.kind === 'printed' || (order.printCount ?? 0) > 0) && (
+            <span className="print-stamp absolute top-3 right-2 rounded-md border-2 border-success text-success font-black text-xs tracking-widest px-2 py-0.5 bg-white/90" data-testid="printed-stamp">
+              {t('bill.stampPrinted')}{(order.printCount ?? 0) > 1 ? ` ×${order.printCount}` : ''}</span>
+          )}
+        </SlipPreview>
       </div>
     </div>
   );

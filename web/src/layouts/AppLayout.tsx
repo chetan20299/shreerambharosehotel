@@ -10,6 +10,7 @@ import { LogoMark } from '../components/Brand';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { useUi } from '../components/ui';
 import { PrinterStatus } from '../components/PrinterStatus';
+import { usePrinter } from '../printing/printer';
 import { InstallApp } from '../components/InstallApp';
 import { Icon, type IconName } from '../components/Icon';
 import type { User } from '../types';
@@ -19,6 +20,7 @@ const NAV: Item[] = [
   { to: '/dashboard', key: 'nav.dashboard', icon: 'dashboard', admin: true },
   { to: '/new', key: 'tables.newOrder', icon: 'plus' },
   { to: '/orders', key: 'nav.orders', icon: 'orders' },
+  { to: '/shift', key: 'shift.title', icon: 'shift' },
   { to: '/reports', key: 'nav.reports', icon: 'reports' },
   { to: '/expenses', key: 'nav.expenses', icon: 'expense' },
   { to: '/menu', key: 'nav.menu', icon: 'menu', admin: true },
@@ -30,6 +32,21 @@ const reported = new WeakSet<object>();
 const SIDEBAR_KEY = 'srbh.sidebar';
 
 const initials = (name = '') => name.split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
+
+/** A new app version is ready: update when convenient (updating reloads the page, which drops the printer link). */
+function UpdateBanner() {
+  const { t } = useI18n();
+  const [ready, setReady] = useState(() => !!(window as { srbhUpdate?: () => void }).srbhUpdate);
+  const printing = usePrinter().status === 'printing'; // never reload in the middle of a print
+  useEffect(() => { const on = () => setReady(true); addEventListener('srbh:update', on); return () => removeEventListener('srbh:update', on); }, []);
+  if (!ready) return null;
+  return (
+    <div className="bg-secondary text-white px-4 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="update-banner">
+      <span>✨ {t('app.updateReady')}</span>
+      <button className="btn !min-h-10 !py-1 bg-white text-secondary" disabled={printing} onClick={() => (window as { srbhUpdate?: () => void }).srbhUpdate?.()}>{t('app.updateNow')}</button>
+    </div>
+  );
+}
 
 /** Thin bar at the very top while any API request is running longer than 250 ms. */
 function TopProgress() {
@@ -212,6 +229,7 @@ export function AppLayout() {
             <ProfileMenu onLogout={doLogout} />
           </div>
         </div>
+        <UpdateBanner />
         {!online && <div className="bg-warning text-white px-4 py-2 text-sm font-semibold">{t('net.offline')}</div>}
         {waiting > 0 && (
           <div className="bg-accent-soft border-t border-accent px-4 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="sync-banner">

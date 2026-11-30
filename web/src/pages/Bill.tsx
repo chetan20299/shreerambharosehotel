@@ -1,34 +1,177 @@
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
+import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
+import { api } from '../services/api';
 import { Loader } from '../components/Brand';
 import { BillView } from '../components/BillView';
-import { useUi } from '../components/ui';
+import { Modal, Spinner, useUi } from '../components/ui';
+import { parseQty } from './OrderEntry';
 import { inr } from '../utils/format';
-import type { Order } from '../types';
+import type { Order, Payment } from '../types';
+
+const money = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) <= 100_000;
+const paise = (n: number) => Math.round(n * 100);
+export const subtotalOf = (o: Order) => o.subtotal ?? o.items.reduce((s, i) => s + paise(i.amount), 0) / 100;
 
 export function BillPage() {
   const { id = '' } = useParams();
+  const { user } = useAuth();
   const { t } = useI18n();
   const { errorText } = useUi();
   const nav = useNavigate();
-  const { data: order, loading, error, reload } = useApi<Order>(`/orders/${id}`);
+  const { data: order, loading, error, reload, setData } = useApi<Order>(`/orders/${id}`);
+  const [editing, setEditing] = useState(false);
 
   if (loading && !order) return <Loader label={t('loader.loading')} />;
   if (error || !order) return <div className="card p-6 text-center"><p className="mb-3">{error ? errorText(error) : t('bill.notFound')}</p><button className="btn-ghost" onClick={() => nav(-1)}>{t('common.back')}</button></div>;
 
+  const isAdmin = user?.role === 'admin';
+  const cancelled = order.status === 'cancelled';
+  // Waiters may change items/rates/discount only until the bill is printed; the admin can always correct a bill.
+  const canEdit = !cancelled && (isAdmin || !(order.printCount ?? 0));
+  const where = [order.priceCategory ? t(`hall.${order.priceCategory}`) : '', order.tableLabel ? `${t('common.table')} ${order.tableLabel}` : ''].filter(Boolean).join(' · ');
+
   return (
     <div>
       <div className="mb-4">
-        <h1 className="text-2xl font-bold">{t('bill.title')} #{order.billNo}</h1>
-        <div className="text-sm text-muted">{order.waiterName} · {inr(order.total)}{order.printCount ? ` · ${t('bill.printed', { n: order.printCount })}` : ''}</div>
+        <h1 className="text-2xl font-bold flex flex-wrap items-center gap-2">
+          {t('bill.billNo')} {order.billNo}
+          {(order.printCount ?? 0) > 0 && <span className="chip bg-secondary-soft text-secondary text-sm" data-testid="print-count">🖨️ {t('bill.printed', { n: order.printCount ?? 0 })}</span>}
+          {order.guest && <span className="chip bg-accent-soft text-primary-dark text-sm">🎁 {t('bill.guest')}</span>}
+        </h1>
+        <div className="text-sm text-muted">{[where, order.waiterName, `${order.date.split('-').reverse().join('-')} ${order.time.slice(0, 5)}`].filter(Boolean).join(' · ')}</div>
       </div>
-      <div className="grid grid-cols-2 gap-2 mb-4">
-        <button className="btn-ghost bg-white" disabled={order.status === 'cancelled'} data-testid="bill-add-item"
-          onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}`)}>＋ {t('bill.addItem')}</button>
-        <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print">✕ {t('bill.cancelPrint')}</button>
+      {/* Very small phones: icon above the label so the three actions stay one row */}
+      <div className="grid grid-cols-3 gap-2 mb-4 max-[380px]:[&>button]:flex-col max-[380px]:[&>button]:!gap-0 max-[380px]:[&>button]:!px-1 max-[380px]:[&>button]:text-sm max-[380px]:[&>button]:leading-tight">
+        <button className="btn-ghost bg-white" disabled={cancelled} data-testid="bill-add-item"
+          onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
+        <button className="btn-ghost bg-white" disabled={!canEdit} onClick={() => setEditing(true)} data-testid="bill-edit"
+          title={canEdit ? undefined : t('bill.editLocked')}><span aria-hidden>✏️</span> {t('bill.edit')}</button>
+        <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print"><span aria-hidden>✕</span> {t('bill.cancelPrint')}</button>
       </div>
+      {!canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
+      {!cancelled && <SettlePanel order={order} onChange={setData} canDiscount={canEdit} onDiscount={() => setEditing(true)} />}
       <BillView order={order} onPrinted={() => void reload(true)} />
+      {editing && <EditBill order={order} onClose={() => setEditing(false)} onSaved={(o) => { setData(o); setEditing(false); }} />}
     </div>
+  );
+}
+
+/** Payment (cash / online), guest bill and discount — before or after printing. */
+function SettlePanel({ order, onChange, canDiscount, onDiscount }: { order: Order; onChange: (o: Order) => void; canDiscount: boolean; onDiscount: () => void }) {
+  const { t } = useI18n();
+  const { toast, confirm, errorText } = useUi();
+  const [busy, setBusy] = useState('');
+  const sub = subtotalOf(order);
+  const settle = async (body: { payment?: Payment | null; guest?: boolean }, k: string) => {
+    setBusy(k);
+    try {
+      const r = await api<Order & { queued?: boolean }>(`/orders/${order.id}/settle`, { method: 'POST', body });
+      if (r.queued) { // offline: show the choice now, it syncs later
+        const guest = body.guest ?? !!order.guest;
+        onChange({ ...order, guest, payment: guest ? null : body.payment === undefined ? order.payment : body.payment, total: guest ? 0 : (paise(sub) - paise(order.discount ?? 0)) / 100 });
+      } else onChange({ ...order, ...r });
+    } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(''); }
+  };
+  const toggleGuest = async () => {
+    if (!order.guest && !(await confirm({ title: t('bill.guestConfirm'), message: t('bill.guestHelp'), confirmText: `🎁 ${t('bill.guest')}` }))) return;
+    void settle({ guest: !order.guest }, 'guest');
+  };
+  return (
+    <section className="card p-3 mb-4 space-y-3" data-testid="settle-panel">
+      <div>
+        <div className="label">{t('pay.title')}</div>
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('pay.title')}>
+          {(['cash', 'online'] as const).map((p) => (
+            <button key={p} type="button" role="radio" aria-checked={order.payment === p} disabled={!!busy || !!order.guest} data-testid={`pay-${p}`}
+              onClick={() => settle({ payment: order.payment === p ? null : p }, p)}
+              className={`btn border !min-h-12 text-base ${order.payment === p ? (p === 'cash' ? 'bg-success text-white border-success' : 'bg-secondary text-white border-secondary') : 'bg-white border-line text-ink'}`}>
+              {busy === p ? <Spinner /> : p === 'cash' ? '💵' : '📱'} {t(`pay.${p}`)}{order.payment === p ? ' ✓' : ''}</button>
+          ))}
+        </div>
+        {!order.payment && !order.guest && order.total > 0 && <p className="text-xs text-muted mt-1">{t('pay.notYet')}</p>}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={toggleGuest} disabled={!!busy} aria-pressed={!!order.guest} data-testid="guest-toggle"
+          className={`btn border !min-h-12 ${order.guest ? 'bg-accent text-ink border-accent' : 'bg-white border-line text-ink'}`}>
+          {busy === 'guest' ? <Spinner /> : '🎁'} {order.guest ? t('bill.guestOn') : t('bill.guest')}</button>
+        <button type="button" onClick={onDiscount} disabled={!canDiscount || !!order.guest} data-testid="discount-button"
+          className="btn border !min-h-12 bg-white border-line text-ink">🏷️ {order.discount ? `${t('bill.discount')} ${inr(order.discount)}` : t('bill.addDiscount')}</button>
+      </div>
+      <dl className="text-sm grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 border-t border-line pt-2 tabular-nums">
+        {(order.discount ?? 0) > 0 || order.guest ? <><dt className="text-muted">{t('bill.subtotal')}</dt><dd className="text-right">{inr(sub)}</dd></> : null}
+        {(order.discount ?? 0) > 0 && !order.guest && <><dt className="text-muted">{t('bill.discount')}</dt><dd className="text-right text-error">− {inr(order.discount ?? 0)}</dd></>}
+        {order.guest && <><dt className="text-muted">{t('bill.guest')}</dt><dd className="text-right text-error">− {inr(sub)}</dd></>}
+        <dt className="font-bold text-base">{t('bill.payable')}</dt><dd className="text-right font-bold text-base" data-testid="bill-payable">{inr(order.total)}</dd>
+      </dl>
+    </section>
+  );
+}
+
+type EditLine = { key: string; menuItemId: string; name: string; description: string; qty: string; rate: string };
+
+/** Edit a bill before printing: quantity, rate, remove lines, discount (₹ or %). Needs the internet. */
+function EditBill({ order, onClose, onSaved }: { order: Order; onClose: () => void; onSaved: (o: Order) => void }) {
+  const { t } = useI18n();
+  const { toast, errorText } = useUi();
+  const [lines, setLines] = useState<EditLine[]>(() => order.items.map((i, k) => ({ key: String(k), menuItemId: i.menuItemId, name: i.name, description: i.description, qty: String(i.quantity), rate: String(i.unitPrice) })));
+  const [discount, setDiscount] = useState(order.discount ? String(order.discount) : '');
+  const [saving, setSaving] = useState(false);
+  const valid = (l: EditLine) => parseQty(l.qty) >= 1 && money(l.rate) && Number(l.rate) > 0;
+  const subP = lines.reduce((s, l) => s + (valid(l) ? paise(Number(l.rate)) * parseQty(l.qty) : 0), 0);
+  const discP = discount ? paise(Number(discount)) : 0;
+  const ok = lines.length > 0 && lines.every(valid) && (!discount || money(discount)) && discP <= subP;
+  const set = (key: string, p: Partial<EditLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
+  const pct = (n: number) => setDiscount(String(Math.round(subP * n / 100) / 100));
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r = await api<Order>(`/orders/${order.id}`, { method: 'PUT', noQueue: true, body: {
+        items: lines.map((l) => ({ menuItemId: l.menuItemId, quantity: parseQty(l.qty), unitPrice: Number(l.rate), description: l.description || undefined })),
+        discount: discount ? Number(discount) : 0,
+      } });
+      toast(t('common.saved'), 'success'); onSaved({ ...order, ...r });
+    } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+  };
+  return (
+    <Modal open onClose={() => !saving && onClose()} title={`✏️ ${t('bill.edit')} · ${t('bill.billNo')} ${order.billNo}`}
+      footer={<><button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
+        <button className="btn-primary" disabled={!ok || saving} onClick={save} data-testid="edit-save">{saving ? <Spinner /> : '💾'} {t('common.save')}</button></>}>
+      <div className="space-y-2" data-testid="edit-bill">
+        {lines.map((l) => (
+          <div key={l.key} className={`rounded-xl border p-2 ${valid(l) ? 'border-line' : 'border-error'}`}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-semibold min-w-0">{l.name}{l.description ? <span className="text-muted font-normal"> · {l.description}</span> : null}</div>
+              <button className="text-error font-semibold grid place-items-center h-10 w-10 -mr-1 shrink-0 rounded-full hover:bg-error/10" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label={`${t('order.remove')} ${l.name}`}>🗑️</button>
+            </div>
+            <div className="grid grid-cols-[5rem_1fr_auto] items-end gap-2 mt-1">
+              <label><span className="text-xs text-muted">{t('common.qty')}</span>
+                <input className="input text-center font-bold tabular-nums" inputMode="numeric" pattern="[0-9]*" maxLength={3} value={l.qty}
+                  onFocus={(e) => e.target.select()} onChange={(e) => set(l.key, { qty: e.target.value.replace(/\D/g, '').slice(0, 3) })} data-testid={`edit-qty-${l.key}`} /></label>
+              <label><span className="text-xs text-muted">{t('common.rate')} (₹)</span>
+                <input className="input text-right tabular-nums" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" value={l.rate}
+                  onFocus={(e) => e.target.select()} onChange={(e) => set(l.key, { rate: e.target.value.replace(/[^\d.]/g, '') })} data-testid={`edit-rate-${l.key}`} /></label>
+              <div className="pb-3 font-bold tabular-nums text-right min-w-[4.5rem]">{valid(l) ? inr(paise(Number(l.rate)) * parseQty(l.qty) / 100) : '—'}</div>
+            </div>
+          </div>
+        ))}
+        {!lines.length && <p className="text-error font-semibold">{t('printer.err.empty')}</p>}
+        <div className="rounded-xl border border-line p-2">
+          <div className="flex items-center justify-between gap-2"><span className="label !mb-0">🏷️ {t('bill.discount')} (₹)</span>
+            <span className="flex gap-1">{[5, 10, 20].map((n) => <button key={n} type="button" className="chip border border-line bg-white !min-h-10 !px-3.5" onClick={() => pct(n)}>{n}%</button>)}</span></div>
+          <input className={`input mt-1 text-right font-bold tabular-nums ${discount && (!money(discount) || discP > subP) ? '!border-error' : ''}`} inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" placeholder="0"
+            value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ''))} data-testid="edit-discount" />
+          {discP > subP && <p className="text-xs text-error mt-1">{t('bill.discountTooBig')}</p>}
+        </div>
+        <dl className="grid grid-cols-[1fr_auto] gap-x-3 text-sm tabular-nums">
+          <dt className="text-muted">{t('bill.subtotal')}</dt><dd className="text-right">{inr(subP / 100)}</dd>
+          {discP > 0 && <><dt className="text-muted">{t('bill.discount')}</dt><dd className="text-right text-error">− {inr(discP / 100)}</dd></>}
+          <dt className="font-bold text-base">{t('bill.payable')}</dt><dd className="text-right font-bold text-base">{inr(order.guest ? 0 : Math.max(0, subP - discP) / 100)}</dd>
+        </dl>
+        <p className="text-xs text-muted">{t('bill.editHelp')}</p>
+      </div>
+    </Modal>
   );
 }

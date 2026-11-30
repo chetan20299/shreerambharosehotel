@@ -45,9 +45,11 @@ service cloud.firestore {
       allow create: if staff() && request.resource.data.waiterId == uname()
         && request.resource.data.status == 'confirmed' && request.resource.data.printCount == 0;
       allow update: if admin()
-        // waiter adds items to their own open bill
+        // waiter edits their own bill: items, discount, payment (cash/online), guest bill; never the waiter, print count or cancel
         || (staff() && resource.data.waiterId == uname() && resource.data.status != 'cancelled'
-            && changes(['items', 'total', 'status']) && request.resource.data.status == 'confirmed')
+            && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'payment', 'paidAt'])
+            && request.resource.data.status in ['confirmed', resource.data.status]
+            && request.resource.data.get('discount', 0) is number && request.resource.data.get('discount', 0) >= 0)
         // any staff phone (e.g. the print station) marks a bill as printed
         || (staff() && resource.data.status != 'cancelled' && changes(['status', 'printCount', 'lastPrintedAt'])
             && request.resource.data.status == 'billed');
@@ -60,6 +62,17 @@ service cloud.firestore {
         && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 1000000
         && request.resource.data.date is string && request.resource.data.description is string;
       allow delete: if admin() || (staff() && resource.data.addedBy == uname());
+    }
+    // Live table occupancy (set when an order starts, cleared when its bill prints or someone marks it free).
+    match /tableStatus/{id} { allow read, write: if staff(); }
+    // Cash kept at the counter at the start of a shift (for change).
+    match /openingCash/{id} {
+      allow read: if staff();
+      allow create, update: if staff() && request.resource.data.amount is number
+        && request.resource.data.amount >= 0 && request.resource.data.amount <= 1000000
+        && request.resource.data.shift in [1, 2] && request.resource.data.by == uname()
+        && id == request.resource.data.date + '_' + string(request.resource.data.shift);
+      allow delete: if admin();
     }
     match /dailyStats/{date} {
       allow read, create, update: if staff();

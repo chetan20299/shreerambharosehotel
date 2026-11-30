@@ -15,7 +15,9 @@ export const filterQuery = (f: FilterState) => ({
   waiterId: f.waiterId || undefined, tableId: f.tableId || undefined, menuItemId: f.menuItemId || undefined,
 });
 
-const PRESETS: Preset[] = ['today', 'yesterday', 'last7', 'last15', 'last30', 'custom'];
+export const PRESETS: Preset[] = ['today', 'yesterday', 'week', 'month', 'quarter', 'year', 'custom'];
+/** Waiters see at most the last 30 days. */
+export const WAITER_PRESETS: Preset[] = ['today', 'yesterday', 'week', 'month', 'custom'];
 
 /** Date presets + custom date/time range; admins also get waiter/table/item filters. */
 export function Filters({ value, onChange, admin, times = true, presets = PRESETS }: {

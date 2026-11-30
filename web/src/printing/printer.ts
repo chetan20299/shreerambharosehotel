@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { buildReceipt, loadLogoBits, toBase64 } from './escpos';
-import { receiptLines } from './receipt';
+import { buildReceipt, toBase64 } from './escpos';
+import { printable, receiptLines, type Copy, type Line } from './receipt';
 import type { Order, Settings } from '../types';
 
 /**
@@ -20,7 +20,7 @@ const SERVICES = [
 const LAST_DEVICE = 'srbh.printerId';
 
 export type PrinterState = 'unsupported' | 'disconnected' | 'connecting' | 'connected' | 'printing';
-export type PrinterErrorCode = 'cancelled' | 'btOff' | 'denied' | 'noChannel' | 'lost' | 'timeout' | 'busy' | 'notConnected' | 'inUse' | 'unknown';
+export type PrinterErrorCode = 'cancelled' | 'btOff' | 'denied' | 'noChannel' | 'lost' | 'timeout' | 'busy' | 'notConnected' | 'inUse' | 'empty' | 'unknown';
 export class PrinterError extends Error {
   code: PrinterErrorCode;
   constructor(code: PrinterErrorCode, detail = '') { super(detail || code); this.code = code; }
@@ -28,8 +28,13 @@ export class PrinterError extends Error {
 
 export const bluetoothSupported = () => typeof navigator !== 'undefined' && 'bluetooth' in navigator && window.isSecureContext;
 
-let state: { status: PrinterState; name: string | null; error: PrinterErrorCode | null } = {
-  status: bluetoothSupported() ? 'disconnected' : 'unsupported', name: null, error: null,
+/**
+ * autoReconnect: can this browser reconnect to the saved printer by itself after a refresh / app restart?
+ * Needs Chrome's getDevices(), which is still behind chrome://flags/#enable-web-bluetooth-new-permissions-backend.
+ * 'unknown' until the first try; 'noApi' / 'notFound' → the app shows how to turn the flag on.
+ */
+let state: { status: PrinterState; name: string | null; error: PrinterErrorCode | null; autoReconnect: 'unknown' | 'yes' | 'noApi' | 'notFound' } = {
+  status: bluetoothSupported() ? 'disconnected' : 'unsupported', name: null, error: null, autoReconnect: 'unknown',
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<typeof state>) => { state = { ...state, ...patch }; listeners.forEach((l) => l()); };
@@ -67,7 +72,7 @@ function scheduleRetry(delay = retryDelay) {
   clearTimeout(retryTimer);
   if (!device || device.gatt?.connected) return;
   retryTimer = setTimeout(async () => {
-    await reconnect(1);
+    if (device && !device.gatt?.connected && !reconnecting) await reacquire(device);
     if (device && !device.gatt?.connected) { retryDelay = Math.min(retryDelay * 2, 30_000); scheduleRetry(); }
   }, delay);
 }
@@ -141,29 +146,67 @@ function reconnect(attempts = 3) {
   return reconnecting;
 }
 
+/** Can this browser reconnect to the saved printer by itself after a refresh? (Chrome flag, see AutoReconnectHelp) */
+export const autoReconnectAvailable = () => bluetoothSupported() && typeof navigator.bluetooth.getDevices === 'function';
+export const hasSavedPrinter = () => { try { return !!localStorage.getItem(LAST_DEVICE); } catch { return false; } };
+
 /**
- * Auto-reconnect to the last printer without the device picker:
+ * After a refresh Chrome knows the printer (getDevices) but may need to "see" it again before connecting:
+ * try a direct connect first; if that fails, watch for the printer's advertisement (max 10 s), then connect.
+ */
+async function reacquire(d: BluetoothDevice) {
+  try { await attach(d); return true; } catch { /* not reachable yet → wait until it advertises */ }
+  if (!d.watchAdvertisements) return false;
+  const stop = new AbortController();
+  try {
+    const seen = new Promise<boolean>((res) => {
+      d.addEventListener('advertisementreceived', () => res(true), { once: true });
+      setTimeout(() => res(false), 10_000);
+    });
+    await d.watchAdvertisements({ signal: stop.signal });
+    if (!(await seen)) return false;
+    stop.abort();
+    await attach(d);
+    return true;
+  } catch { return false; } finally { stop.abort(); }
+}
+
+let restoring: Promise<boolean> | null = null;
+/**
+ * Auto-reconnect to the last printer without the device picker (one shared attempt, however many screens ask):
  *  - same app session: reuses the remembered device;
- *  - after an app restart: Chrome's getDevices() returns printers this site was allowed before.
+ *  - after a refresh / app restart: Chrome's getDevices() returns printers this site was allowed before
+ *    (needs chrome://flags/#enable-web-bluetooth-new-permissions-backend).
  * Returns true when the printer is connected.
  */
-export async function restorePrinter() {
-  if (!bluetoothSupported()) return false;
-  if (device?.gatt?.connected && characteristic) return true;
-  if (device) { await reconnect(2); return !!device.gatt?.connected; }
-  if (!navigator.bluetooth.getDevices) return false;
-  try {
-    const id = localStorage.getItem(LAST_DEVICE);
-    const d = (await navigator.bluetooth.getDevices()).find((x) => x.id === id);
-    if (d) {
-      device = d; d.addEventListener('gattserverdisconnected', onDisconnected);
-      // A remembered device must be "seen" (advertising) before Chrome can connect to it again.
-      if (d.watchAdvertisements) await withTimeout(d.watchAdvertisements(), 4000).catch(() => undefined);
-      await reconnect(2);
-      scheduleRetry(); // printer off right now → keep trying in the background
-    }
-  } catch { /* permission not persisted: user taps Print once to pick the printer */ }
-  return !!device?.gatt?.connected;
+export function restorePrinter(): Promise<boolean> {
+  restoring ??= (async () => {
+    if (!bluetoothSupported()) return false;
+    if (device?.gatt?.connected && characteristic) return true;
+    if (device) { await reconnect(2); return !!device.gatt?.connected; }
+    const id = (() => { try { return localStorage.getItem(LAST_DEVICE); } catch { return null; } })();
+    if (!id) return false;
+    if (!autoReconnectAvailable()) { set({ autoReconnect: 'noApi' }); return false; }
+    try {
+      const d = (await navigator.bluetooth.getDevices()).find((x) => x.id === id);
+      set({ autoReconnect: d ? 'yes' : 'notFound' });
+      if (!d) return false; // permission from before the flag was turned on: connect once more
+      device = d;
+      d.removeEventListener('gattserverdisconnected', onDisconnected);
+      d.addEventListener('gattserverdisconnected', onDisconnected);
+      set({ status: 'connecting', name: d.name ?? 'Printer' });
+      if (!(await reacquire(d))) { set({ status: 'disconnected' }); scheduleRetry(); } // printer off now → keep trying in the background
+    } catch { set({ status: device?.gatt?.connected ? 'connected' : 'disconnected' }); }
+    return !!device?.gatt?.connected;
+  })().finally(() => { restoring = null; });
+  return restoring;
+}
+
+// A page refresh always closes the Bluetooth link (browser rule). While a printer is connected, ask before leaving.
+if (typeof window !== 'undefined') {
+  addEventListener('beforeunload', (e) => {
+    if (state.status === 'connected' || state.status === 'printing') { e.preventDefault(); e.returnValue = ''; }
+  });
 }
 
 // Reconnect automatically when the app comes back to the foreground.
@@ -183,8 +226,10 @@ export function disconnectPrinter() {
   set({ status: 'disconnected', name: null, error: null });
 }
 
-export async function printBluetooth(order: Order, settings: Settings) {
+/** Sends ready-made slip lines (bill or shift report). "Printed" only after every chunk was accepted. */
+export async function printLines(lines: Line[]) {
   if (state.status === 'printing') throw new PrinterError('busy');
+  const data = buildReceipt(lines); // throws on an empty slip: never feed blank paper
   if (!device?.gatt?.connected || !characteristic) {
     if (device) await reconnect(1);
     if (!device?.gatt?.connected || !characteristic) throw new PrinterError('notConnected');
@@ -192,8 +237,6 @@ export async function printBluetooth(order: Order, settings: Settings) {
   const ch = characteristic;
   set({ status: 'printing', error: null });
   try {
-    const logo = await loadLogoBits('/brand/logo-bill.png', settings.paperWidth === 80 ? 192 : 144).catch(() => undefined);
-    const data = buildReceipt(receiptLines(order, settings), logo);
     const chunk = 180;
     for (let i = 0; i < data.length; i += chunk) {
       if (!device?.gatt?.connected) throw new PrinterError('lost');
@@ -210,9 +253,15 @@ export async function printBluetooth(order: Order, settings: Settings) {
   }
 }
 
+/** Prints a bill. A bill without items is refused before anything reaches the printer. */
+export async function printBluetooth(order: Order, settings: Settings, copy?: Copy) {
+  if (!printable(order)) throw new PrinterError('empty');
+  return printLines(receiptLines(order, settings, copy));
+}
+
 /** RawBT (Android app) accepts raw ESC/POS via intent and supports classic-Bluetooth/USB/Wi-Fi printers. */
-export async function printViaRawBT(order: Order, settings: Settings) {
-  const logo = await loadLogoBits('/brand/logo-bill.png', settings.paperWidth === 80 ? 192 : 144).catch(() => undefined);
-  const data = buildReceipt(receiptLines(order, settings), logo);
+export async function printViaRawBT(order: Order, settings: Settings, copy?: Copy) {
+  if (!printable(order)) throw new PrinterError('empty');
+  const data = buildReceipt(receiptLines(order, settings, copy));
   location.href = `intent:base64,${toBase64(data)}#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;`;
 }

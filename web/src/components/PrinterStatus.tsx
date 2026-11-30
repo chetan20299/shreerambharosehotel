@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useI18n, type Key } from '../i18n';
 import { useUi } from './ui';
-import { connectPrinter, disconnectPrinter, PrinterError, restorePrinter, usePrinter } from '../printing/printer';
+import { autoReconnectAvailable, connectPrinter, disconnectPrinter, hasSavedPrinter, PrinterError, restorePrinter, usePrinter } from '../printing/printer';
 import { useStation } from '../printing/station';
 
 export const printerErrorKey = (e: unknown): Key =>
@@ -54,6 +54,45 @@ export function PrinterStatus({ variant = 'pill' }: { variant?: 'pill' | 'card' 
           : <button className="btn-secondary !min-h-10" onClick={connect} disabled={busy}>🔗 {t('printer.connect')}</button>}
       </div>
       {p.error && p.status !== 'connected' && <div className="mt-2 text-sm text-error font-semibold">{t(`printer.err.${p.error}` as Key)}</div>}
+      <AutoReconnect state={p.autoReconnect} />
     </div>
+  );
+}
+
+const FLAGS = ['chrome://flags/#enable-web-bluetooth-new-permissions-backend', 'chrome://flags/#enable-experimental-web-platform-features'];
+
+/**
+ * Option 1 — stay connected after a refresh. A refresh always drops the Bluetooth link (browser rule); Chrome can
+ * reconnect by itself only with the "new permissions backend" flag (one-time per phone). Shows On / Off and, when
+ * Off, the steps. Chrome blocks links to chrome:// pages, so the addresses are copied for pasting.
+ */
+function AutoReconnect({ state }: { state: 'unknown' | 'yes' | 'noApi' | 'notFound' }) {
+  const { t } = useI18n();
+  const { toast } = useUi();
+  const on = autoReconnectAvailable();
+  const copy = async (s: string) => { try { await navigator.clipboard.writeText(s); toast(t('users.copied'), 'success'); } catch { /* text stays selectable */ } };
+  if (on) {
+    return (
+      <div className="mt-2 text-sm font-semibold text-success" data-testid="auto-reconnect-on">
+        🔁 {t('printer.autoOn')}
+        {state === 'notFound' && <span className="block font-normal text-warning">{t('printer.autoReconnectOnce')}</span>}
+      </div>
+    );
+  }
+  return (
+    <details className="mt-2 rounded-xl bg-accent-soft p-3 text-sm" open={state === 'noApi' && hasSavedPrinter()} data-testid="auto-reconnect-help">
+      <summary className="font-semibold cursor-pointer">🔁 {t('printer.autoOff')}</summary>
+      <ol className="list-decimal pl-5 mt-2 space-y-2">
+        <li>{t('printer.auto1')}
+          <span className="mt-1 flex items-center gap-2"><code className="min-w-0 flex-1 break-all select-all bg-white px-1.5 py-1 rounded text-xs">{FLAGS[0]}</code>
+            <button type="button" className="btn-ghost !min-h-9 !px-3 bg-white shrink-0" onClick={() => copy(FLAGS[0]!)}>{t('users.copy')}</button></span></li>
+        <li>{t('printer.auto2')}</li>
+        <li>{t('printer.auto3')}</li>
+        <li>{t('printer.auto4')}
+          <span className="mt-1 flex items-center gap-2"><code className="min-w-0 flex-1 break-all select-all bg-white px-1.5 py-1 rounded text-xs">{FLAGS[1]}</code>
+            <button type="button" className="btn-ghost !min-h-9 !px-3 bg-white shrink-0" onClick={() => copy(FLAGS[1]!)}>{t('users.copy')}</button></span></li>
+      </ol>
+      <p className="mt-2 text-muted">{t('printer.autoNote')}</p>
+    </details>
   );
 }

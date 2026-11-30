@@ -9,6 +9,8 @@ import { PrintStationCard } from '../components/PrintStation';
 import { DEFAULT_SETTINGS } from '../components/BillView';
 import { Field, PageHeader, useUi } from '../components/ui';
 import { download, toJson, reportFileName } from '../exports';
+import { folderName, folderSupported, forgetFolder, pickFolder } from '../utils/saveFolder';
+import { reportName } from '../utils/shift';
 import { addDays, addMonths, inr, istToday } from '../utils/format';
 import type { Order, Settings } from '../types';
 
@@ -26,9 +28,34 @@ export function SettingsPage() {
       <Section title={t('lang.label')}><LanguagePicker /></Section>
       <Section title={t('printer.title')}><PrinterStatus variant="card" /><p className="text-sm text-muted mt-2">{t('printer.tips')}</p></Section>
       <Section title={t('station.title')}><PrintStationCard /></Section>
+      <ReportFolder />
       <ChangePassword />
       {isAdmin && <><HotelSettings /><Retention /><DataManagement /><Logs /></>}
     </div>
+  );
+}
+
+/** Where saved reports go: one fixed folder (if the browser allows choosing one), else Downloads. */
+function ReportFolder() {
+  const { t } = useI18n();
+  const { toast, errorText } = useUi();
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => { void folderName().then(setName); }, []);
+  const choose = async () => {
+    try { setName(await pickFolder()); toast(t('common.saved'), 'success'); }
+    catch (e) { if ((e as DOMException).name !== 'AbortError') toast(errorText(e), 'error'); }
+  };
+  return (
+    <Section title={t('folder.title')}>
+      <p className="text-sm text-muted mb-3">{t('folder.help', { name: reportName() })}</p>
+      {folderSupported() ? (
+        <div className="flex flex-wrap items-center gap-2" data-testid="report-folder">
+          <span className="font-semibold flex-1 min-w-0 truncate">📁 {name ?? t('folder.none')}</span>
+          <button className="btn-secondary !min-h-10" onClick={choose}>{name ? t('folder.change') : t('folder.choose')}</button>
+          {name && <button className="btn-ghost !min-h-10" onClick={async () => { await forgetFolder(); setName(null); }}>{t('folder.reset')}</button>}
+        </div>
+      ) : <p className="rounded-xl bg-accent-soft p-3 text-sm font-semibold">{t('folder.unsupported')}</p>}
+    </Section>
   );
 }
 

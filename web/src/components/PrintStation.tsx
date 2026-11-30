@@ -24,9 +24,9 @@ export function PrintStationCard() {
       <p className="text-sm text-muted">{t('station.help')}</p>
       <label className="flex items-center justify-between gap-3 rounded-xl border border-line bg-white p-3 min-h-14">
         <span className="font-semibold">{t('station.useThis')}</span>
-        <button role="switch" aria-checked={st.enabled} onClick={() => toggle(!st.enabled)} data-testid="station-toggle"
-          className={`relative h-8 w-14 shrink-0 rounded-full transition ${st.enabled ? 'bg-success' : 'bg-line'}`}>
-          <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${st.enabled ? 'left-7' : 'left-1'}`} />
+        <button role="switch" aria-checked={st.enabled} aria-label={t('station.useThis')} onClick={() => toggle(!st.enabled)} data-testid="station-toggle"
+          className={`relative h-10 w-[4.25rem] shrink-0 rounded-full transition ${st.enabled ? 'bg-success' : 'bg-line'}`}>
+          <span className={`absolute top-1 h-8 w-8 rounded-full bg-white shadow transition-all ${st.enabled ? 'left-[2.25rem]' : 'left-1'}`} />
         </button>
       </label>
       {st.enabled && st.active && (

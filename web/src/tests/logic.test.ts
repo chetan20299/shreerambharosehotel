@@ -43,16 +43,30 @@ describe('receipt', () => {
       const lines = receiptLines(o, { ...settings, paperWidth: w });
       for (const l of lines) {
         expect(l.text.length).toBeLessThanOrEqual(columns(w));
-        expect(l.text).toMatch(/^[\x20-\x7E]*$/);
+        expect(l.text).toMatch(/^[ -~]*$/);
       }
       const text = lines.map((l) => l.text).join('\n');
-      expect(text).toContain('Gujarati Thali - Full');
-      expect(text).toContain('2 x 130.00');
-      expect(text).toMatch(/GRAND TOTAL\s+Rs\.285\.00/);
-      expect(text).toContain('Bill No: 261115-007');
-      expect(text).not.toContain('Hall');
-      expect(text).not.toContain('Ph:'); // phone and hall are not printed
+      expect(text).toContain('2 x Gujarati Thali - Full');
+      expect(text).toMatch(/TOTAL\s+Rs\.285/);
+      expect(text).toContain('Order No: 261115-007');
+      expect(text).not.toContain('Waiter'); // waiter name is not printed
+      expect(text).not.toMatch(/Qty x Rate|Item\s+Amount/); // no column header row
+      expect(text).not.toContain('Ph:');
     }
+  });
+  it('hotel name only, large; items in tall print', () => {
+    const lines = receiptLines(order, { ...settings, address: 'Highway' });
+    expect(lines[0]).toMatchObject({ text: 'SHREE RAM BHAROSE HINDU HOTEL', tall: true, bold: true, align: 'center' });
+    expect(lines.map((l) => l.text).join()).not.toContain('Highway');
+    expect(lines.find((l) => l.text.includes('Gujarati Thali'))?.tall).toBe(true);
+  });
+  it('discount, guest, payment, copy and print number are printed', () => {
+    const text = (o: Order, copy?: 'desk' | 'customer') => receiptLines(o, settings, copy).map((l) => l.text).join('\n');
+    const d = text({ ...order, subtotal: 285, discount: 35, total: 250, payment: 'cash' }, 'customer');
+    expect(d).toMatch(/Discount\s+-Rs\.35/); expect(d).toMatch(/TOTAL\s+Rs\.250/); expect(d).toContain('Paid: CASH'); expect(d).toContain('CUSTOMER COPY');
+    const g = text({ ...order, subtotal: 285, total: 0, guest: true }, 'desk');
+    expect(g).toContain('*** GUEST BILL ***'); expect(g).toMatch(/TOTAL\s+Rs\.0/); expect(g).toContain('DESK COPY');
+    expect(text({ ...order, printCount: 2 }, 'desk')).toContain('Print #3');
   });
   it('marks provisional bills', () => {
     expect(receiptLines({ ...order, billNo: 'PROVISIONAL' }, settings).map((l) => l.text).join()).toContain('PROVISIONAL - NOT SAVED');
@@ -67,10 +81,9 @@ describe('ESC/POS', () => {
     expect([...b.slice(-4)]).toEqual([0x1d, 0x56, 0x42, 0x00]);
     expect(String.fromCharCode(...b)).toContain('HI\n');
   });
-  it('packs a raster image (GS v 0)', () => {
-    const bits = new Uint8Array(16).fill(1);
-    const b = new EscPos().raster(bits, 8, 2).encode();
-    expect([...b]).toEqual([0x1d, 0x76, 0x30, 0x00, 1, 0, 2, 0, 0xff, 0xff]);
+  it('tall lines use double height (GS ! 1); an empty slip is refused', () => {
+    expect([...new EscPos().size('tall').encode()]).toEqual([0x1d, 0x21, 0x01]);
+    expect(() => buildReceipt([{ text: '   ' }])).toThrow();
   });
 });
 
@@ -115,6 +128,12 @@ describe('order entry math & filters', () => {
     expect(presetRange('today', '2026-11-15')).toEqual({ from: '2026-11-15', to: '2026-11-15' });
     expect(presetRange('yesterday', '2026-11-01')).toEqual({ from: '2026-10-31', to: '2026-10-31' });
     expect(presetRange('last7', '2026-11-15')).toEqual({ from: '2026-11-09', to: '2026-11-15' });
+    expect(presetRange('week', '2026-11-15')).toEqual({ from: '2026-11-09', to: '2026-11-15' }); // Sunday → Monday start
+    expect(presetRange('week', '2026-11-16')).toEqual({ from: '2026-11-16', to: '2026-11-16' });
+    expect(presetRange('month', '2026-11-15').from).toBe('2026-11-01');
+    expect(presetRange('quarter', '2026-11-15').from).toBe('2026-10-01');
+    expect(presetRange('quarter', '2026-03-31').from).toBe('2026-01-01');
+    expect(presetRange('year', '2026-11-15').from).toBe('2026-01-01');
     expect(presetRange('last30', '2026-11-15').from).toBe(addDays('2026-11-15', -29));
   });
   it('formats INR with Indian grouping', () => expect(inr(123456.5)).toBe('₹1,23,456.5'));
@@ -122,5 +141,5 @@ describe('order entry math & filters', () => {
 
 import { billNumber } from '../../../functions/src/orders';
 describe('bill number', () => {
-  it('is SEQ-DDMMYYYY-HHMM', () => expect(billNumber(1, '2026-11-15', '14:30:09')).toBe('001-15112026-1430'));
+  it('is the plain daily order number', () => expect(billNumber(1, '2026-11-15', '14:30:09')).toBe('1'));
 });

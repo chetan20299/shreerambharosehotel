@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildItems, summarize, HttpError, type MenuItem, type Order } from '../../src/orders.js';
+import { buildItems, summarize, HttpError, priceOrder, shiftOf, applyToDay, daySummary, mergeSummaries as mergeDay, billNumber, type MenuItem, type Order } from '../../src/orders.js';
 import { istParts, istRange, addDays } from '../../src/time.js';
 import { hashPassword, verifyPassword, parseCookies, sessionCookie, safeEqual } from '../../src/security.js';
 
@@ -60,6 +60,57 @@ describe('summarize', () => {
   });
 });
 
+describe('bills: discount, guest, payment, shifts', () => {
+  const items = buildItems([{ menuItemId: 'thali-full', quantity: 2 }, { menuItemId: 'extra', quantity: 1, unitPrice: 20 }], menu).items; // 280
+  it('order number is the plain daily sequence', () => expect(billNumber(7, '2026-11-15', '12:00')).toBe('7'));
+  it('prices: discount and guest', () => {
+    expect(priceOrder(items, 30)).toEqual({ subtotal: 280, discount: 30, total: 250 });
+    expect(priceOrder(items, 0, true)).toEqual({ subtotal: 280, discount: 0, total: 0 });
+    expect(() => priceOrder(items, 300)).toThrow(HttpError);
+    expect(() => priceOrder(items, -1)).toThrow(HttpError);
+    expect(() => priceOrder(items, 1.234)).toThrow(HttpError);
+  });
+  it('edited rates are allowed only with override', () => {
+    expect(buildItems([{ menuItemId: 'thali-full', quantity: 1, unitPrice: 99 }], menu).items[0]!.unitPrice).toBe(130);
+    expect(buildItems([{ menuItemId: 'thali-full', quantity: 1, unitPrice: 99 }], menu, 'nonac', { override: true }).items[0]!.unitPrice).toBe(99);
+  });
+  it('shifts split at 5 PM', () => {
+    expect(shiftOf('09:30:00')).toBe(1); expect(shiftOf('16:59:59')).toBe(1);
+    expect(shiftOf('17:00:00')).toBe(2); expect(shiftOf('23:59:00')).toBe(2);
+  });
+  const paid = order({ id: 'p', items, ...priceOrder(items, 30), payment: 'cash', priceCategory: 'ac' });
+  const online = order({ id: 'o', items, ...priceOrder(items), payment: 'online', time: '19:00:00' });
+  const guest = order({ id: 'g', items, ...priceOrder(items, 0, true), guest: true });
+  const unpaid = order({ id: 'u', items, ...priceOrder(items), time: '20:00:00' });
+  it('summary reconciles: gross − discount − guest = billed = cash + online + unpaid', () => {
+    const s = summarize([paid, online, guest, unpaid]);
+    expect(s).toMatchObject({ grossAmount: 1120, discountAmount: 30, discountOrders: 1, discountThalis: 2, guestCount: 1, guestAmount: 280, guestThalis: 2,
+      totalAmount: 810, cashAmount: 250, onlineAmount: 280, unpaidAmount: 280, thaliCount: 8 });
+    expect(s.byShift.map((b) => [b.key, b.orders, b.amount])).toEqual([['1', 2, 250], ['2', 2, 560]]);
+    expect(s.byCategory.find((b) => b.key === 'ac')).toMatchObject({ orders: 1, amount: 250, thalis: 2, discount: 30 });
+  });
+  it('day totals by difference equal a full recompute (incl. per shift)', () => {
+    let day = applyToDay(undefined, null, paid);
+    day = applyToDay(day, null, online);
+    day = applyToDay(day, null, unpaid);
+    const settled = { ...unpaid, payment: 'online' as const };
+    day = applyToDay(day, unpaid, settled);
+    const guestNow = { ...paid, ...priceOrder(items, 30, true), guest: true, payment: null };
+    day = applyToDay(day, paid, guestNow);
+    const full = daySummary([guestNow, online, settled]);
+    for (const k of ['totalAmount', 'cashAmount', 'onlineAmount', 'unpaidAmount', 'guestAmount', 'discountAmount', 'orderCount', 'thaliCount'] as const) {
+      expect(day[k], k).toBe(full[k]);
+      expect(day.shifts['2']![k], `shift2 ${k}`).toBe(full.shifts['2']![k]);
+    }
+    expect(day.shifts['1']!.totalAmount).toBe(0);
+  });
+  it('merges older stored totals that lack the new fields', () => {
+    const old = { ...summarize([paid]) } as Record<string, unknown>;
+    delete old.cashAmount; delete old.byShift;
+    expect(mergeDay(old as never, summarize([paid])).cashAmount).toBe(250);
+  });
+});
+
 describe('IST time', () => {
   it('formats in Asia/Kolkata', () => {
     expect(istParts(new Date('2026-11-14T20:00:00Z'))).toEqual({ date: '2026-11-15', time: '01:30:00' });
@@ -106,7 +157,7 @@ describe('monthly retention math', () => {
     expect(m).toMatchObject({ orderCount: 2, totalAmount: 390.3, thaliCount: 3, extraAmount: 0.3 });
     expect(m.byItem.find((i) => i.menuItemId === 'thali-full')).toMatchObject({ quantity: 3, amount: 390 });
     expect(m.byWaiter).toHaveLength(2);
-    expect(m.byDay).toEqual([{ key: '2026-11-15', label: '2026-11-15', orders: 2, amount: 390.3 }]);
+    expect(m.byDay).toMatchObject([{ key: '2026-11-15', label: '2026-11-15', orders: 2, amount: 390.3 }]);
     expect(mergeSummaries(undefined, a)).toBe(a);
   });
 });
@@ -125,7 +176,7 @@ describe('AC / Non-AC pricing', () => {
       order({ id: 'a', ...buildItems([{ menuItemId: 'thali-full', quantity: 1 }], m2, 'ac'), priceCategory: 'ac' }),
       order({ id: 'b', ...buildItems([{ menuItemId: 'thali-full', quantity: 1 }], m2) }),
     ]);
-    expect(s.byCategory).toEqual([
+    expect(s.byCategory).toMatchObject([
       { key: 'ac', label: 'AC Hall', orders: 1, amount: 150 },
       { key: 'nonac', label: 'Non-AC Hall', orders: 1, amount: 130 },
     ]);

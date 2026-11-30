@@ -49,7 +49,9 @@ test('TEST 1: admin logs in and creates two waiter accounts', async ({ page }) =
 let orderUrl = '';
 test('TEST 2-6: waiter logs in, menu shows directly, adds 2 full thalis + Extra, order saved with correct total', async ({ page }) => {
   await login(page, W1.username, W1.password);
-  await expect(page).toHaveURL(/\/new/); // waiters start on the menu
+  await expect(page).toHaveURL(/\/new/); // waiters start on New order: hall → table → menu
+  await page.getByTestId('hall-nonac').click();
+  await page.getByTestId('no-table').click();
   const full = page.getByTestId('menu-thali-full');
   await expect(full).toContainText('₹130');
   await full.getByRole('button', { name: '+' }).click();
@@ -166,16 +168,24 @@ test('TEST 10/11: admin exports PDF, CSV, JSON; waiter exports own daily report'
   expect(json.transactions.every((t: { waiterName: string }) => t.waiterName === W1.name)).toBe(true);
 });
 
-test('Simple app: no Tables section anywhere', async ({ page }) => {
+test('Tables: admin adds a table to the AC hall; ordering at it marks it busy', async ({ page }) => {
   await demoAdmin(page);
-  await page.goto('/tables');
-  await expect(page).toHaveURL(/\/new/); // old link redirects to New order
-  await page.getByTestId('menu-button').click();
-  await expect(page.getByRole('dialog')).not.toContainText('Tables');
-  await page.keyboard.press('Escape');
-  await page.goto('/dashboard');
-  await expect(page.getByText('Table status')).toHaveCount(0);
-  await expect(page.getByText('Table-wise orders')).toHaveCount(0);
+  await page.goto('/new?hall=ac');
+  await page.getByTestId('edit-layout').click();
+  await page.getByTestId('empty-cell').first().click();
+  await page.getByTestId('add-table-here').click();
+  await page.getByTestId('seats-6').click();
+  await page.getByTestId('table-save').click();
+  await page.getByTestId('save-layout').click();
+  const table = page.locator('[data-testid^="table-A"]').first();
+  await table.click();
+  await page.getByTestId('menu-thali-full').getByRole('button', { name: '+' }).click();
+  await page.getByRole('button', { name: /Review order/ }).click();
+  await page.getByTestId('confirm-order').click();
+  await expect(page).toHaveURL(/\/orders\//);
+  await page.goto('/new?hall=ac');
+  await table.click();
+  await expect(page.getByTestId('busy-table')).toBeVisible();
 });
 
 test('Monthly retention: admin runs rollup and sees monthly history', async ({ page }) => {

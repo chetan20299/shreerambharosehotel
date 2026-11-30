@@ -20,6 +20,7 @@ const ExpensesPage = lazy(() => import('./pages/Expenses'));
 const MenuPage = lazy(() => import('./pages/Menu'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const HistoryPage = lazy(() => import('./pages/History'));
+const ShiftPage = lazy(() => import('./pages/Shift'));
 
 function Guard({ children, admin }: { children: ReactNode; admin?: boolean }) {
   const { user, loading } = useAuth();
@@ -58,6 +59,7 @@ export default function App() {
             <Route path="orders" element={<OrdersPage />} />
             <Route path="orders/:id" element={<BillPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="shift" element={<ShiftPage />} />
             <Route path="expenses" element={<ExpensesPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="dashboard" element={<Guard admin><DashboardPage /></Guard>} />

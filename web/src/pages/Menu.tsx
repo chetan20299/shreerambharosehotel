@@ -74,8 +74,8 @@ export default function MenuPage() {
                     <div className={`text-xs ${c.active ? 'text-success' : 'text-muted'}`}>{c.active ? `👁️ ${t('menu.categoryVisible')}` : `🚫 ${t('menu.categoryHidden')}`}</div>
                   </button>
                   <button role="switch" aria-checked={c.active} aria-label={c.name} onClick={() => toggleCat(c)} data-testid={`toggle-cat-${c.id}`}
-                    className={`relative h-8 w-14 rounded-full transition ${c.active ? 'bg-success' : 'bg-line'}`}>
-                    <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${c.active ? 'left-7' : 'left-1'}`} />
+                    className={`relative h-10 w-[4.25rem] shrink-0 rounded-full transition ${c.active ? 'bg-success' : 'bg-line'}`}>
+                    <span className={`absolute top-1 h-8 w-8 rounded-full bg-white shadow transition-all ${c.active ? 'left-[2.25rem]' : 'left-1'}`} />
                   </button>
                   <button className="btn-ghost !min-h-10 !px-3" onClick={() => setCatForm(c)} aria-label={t('menu.editCategory')}>✏️</button>
                 </div>
@@ -123,10 +123,10 @@ export default function MenuPage() {
               </select>
             </Field>
           </div>
-          {form.type === 'fixed' && <Field label={`${t('common.price')} (₹)`}><input className="input" inputMode="decimal" value={form.priceText} data-testid="menu-price"
+          {form.type === 'fixed' && <Field label={`${t('common.price')} (₹)`}><input className="input" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" value={form.priceText} data-testid="menu-price"
             onChange={(e) => setForm({ ...form, priceText: e.target.value.replace(/[^\d.]/g, '') })} /></Field>}
           <Field label={`${t('common.description')} (${t('common.optional')})`}><input className="input" maxLength={200} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
-          <Field label={t('menu.sort')}><input className="input" type="number" inputMode="numeric" value={form.sort} onChange={(e) => setForm({ ...form, sort: Number(e.target.value) })} /></Field>
+          <Field label={t('menu.sort')}><input className="input" type="number" inputMode="numeric" pattern="[0-9]*" value={form.sort} onChange={(e) => setForm({ ...form, sort: Number(e.target.value) })} /></Field>
           <label className="flex items-center gap-3 min-h-12"><input type="checkbox" className="h-5 w-5 accent-primary" checked={form.isThali} onChange={(e) => setForm({ ...form, isThali: e.target.checked })} />{t('menu.isThali')}</label>
           <label className="flex items-center gap-3 min-h-12"><input type="checkbox" className="h-5 w-5 accent-primary" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />{t('common.active')}</label>
         </>}
@@ -138,7 +138,7 @@ export default function MenuPage() {
           <button className="btn-primary" disabled={!catForm?.name?.trim()} onClick={saveCat} data-testid="category-save">{t('common.save')}</button></>}>
         {catForm && <>
           <Field label={t('common.name')} hint={t('menu.nameEnglish')}><input className="input" maxLength={40} value={catForm.name ?? ''} placeholder="Punjabi" onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} /></Field>
-          <Field label={t('menu.sort')}><input className="input" type="number" inputMode="numeric" value={catForm.sort ?? 100} onChange={(e) => setCatForm({ ...catForm, sort: Number(e.target.value) })} /></Field>
+          <Field label={t('menu.sort')}><input className="input" type="number" inputMode="numeric" pattern="[0-9]*" value={catForm.sort ?? 100} onChange={(e) => setCatForm({ ...catForm, sort: Number(e.target.value) })} /></Field>
           <label className="flex items-center gap-3 min-h-12"><input type="checkbox" className="h-5 w-5 accent-primary" checked={catForm.active ?? true} onChange={(e) => setCatForm({ ...catForm, active: e.target.checked })} />{t('menu.categoryVisible')}</label>
         </>}
       </Modal>

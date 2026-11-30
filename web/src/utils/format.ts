@@ -11,9 +11,15 @@ export function addDays(date: string, n: number) {
   return d.toISOString().slice(0, 10);
 }
 
-export type Preset = 'today' | 'yesterday' | 'last7' | 'last15' | 'last30' | 'custom';
+export type Preset = 'today' | 'yesterday' | 'week' | 'month' | 'quarter' | 'year' | 'last7' | 'last15' | 'last30' | 'custom';
+/** Date range for a preset. week/month/quarter/year = the current one so far (week starts Monday). */
 export function presetRange(p: Preset, today = istToday()): { from: string; to: string } {
+  const [y, m] = today.split('-').map(Number) as [number, number];
   switch (p) {
+    case 'week': { const dow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7; return { from: addDays(today, -dow), to: today }; }
+    case 'month': return { from: `${today.slice(0, 7)}-01`, to: today };
+    case 'quarter': return { from: `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0')}-01`, to: today };
+    case 'year': return { from: `${y}-01-01`, to: today };
     case 'yesterday': { const y = addDays(today, -1); return { from: y, to: y }; }
     case 'last7': return { from: addDays(today, -6), to: today };
     case 'last15': return { from: addDays(today, -14), to: today };

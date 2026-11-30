@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { api, ApiError } from '../services/api';
 import { printBluetooth, getPrinterState, subscribePrinter } from './printer';
 import type { Order, Settings } from '../types';
+import type { Copy } from './receipt';
 import { POLL } from '../utils/polling';
 
 /**
@@ -62,13 +63,13 @@ async function poll() {
   if (busy || !state.active || p.status !== 'connected' || Date.now() < backoffUntil || !navigator.onLine) return;
   busy = true;
   try {
-    const r = await api<{ job: { id: string; billNo: string } | null; order?: Order; settings?: Settings }>('/print-jobs/claim', {
+    const r = await api<{ job: { id: string; billNo: string } | null; order?: Order; copy?: Copy; settings?: Settings }>('/print-jobs/claim', {
       method: 'POST', silent: true, body: { deviceId: deviceId() },
     });
     if (!r.job || !r.order || !r.settings) return;
     set({ printingBill: r.job.billNo, lastError: null });
     try {
-      await printBluetooth(r.order, r.settings);
+      await printBluetooth(r.order, r.settings, r.copy ?? 'desk');
       await api(`/print-jobs/${r.job.id}/result`, { method: 'POST', silent: true, body: { deviceId: deviceId(), ok: true } });
       set({ printedCount: state.printedCount + 1 });
     } catch (e) {
