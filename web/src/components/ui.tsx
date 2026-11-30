@@ -104,7 +104,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
             <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoCapitalize="characters" /></label>
         )}
       </Modal>
-      <div className="fixed z-50 left-0 right-0 bottom-[calc(var(--bottom-bar)+0.75rem)] md:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
+      {/* Phones: toasts at the top (never over the bottom bar, cart bar or a bottom-sheet dialog); larger screens: bottom */}
+      <div className="fixed z-50 left-0 right-0 top-[calc(env(safe-area-inset-top)+4.25rem)] md:top-auto md:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
         {toasts.map((x) => (
           <div key={x.id} role="alert" className={`pointer-events-auto max-w-md w-full rounded-xl px-4 py-3 font-semibold text-white shadow-lg ${x.kind === 'success' ? 'bg-success' : x.kind === 'error' ? 'bg-error' : 'bg-ink'}`}>{x.msg}</div>
         ))}

@@ -41,7 +41,8 @@ function inspect(touch) {
     const main = document.querySelector('main');
     if (main && !document.querySelector('[role=dialog]')) {
       const saved = scrollY; scrollTo(0, document.documentElement.scrollHeight);
-      const last = [...main.querySelectorAll('*')].filter((e) => visible(e) && !e.children.length && getComputedStyle(e).position !== 'fixed' && !e.closest('.fixed')).pop();
+      const inScrollBox = (e) => { for (let p = e.parentElement; p && p !== main; p = p.parentElement) { const s = getComputedStyle(p); if (/auto|scroll/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 1) return true; } return false; };
+      const last = [...main.querySelectorAll('*')].filter((e) => visible(e) && !e.children.length && getComputedStyle(e).position !== 'fixed' && !e.closest('.fixed') && !inScrollBox(e)).pop();
       if (last && last.getBoundingClientRect().bottom > top + 1) out.push(`BOTTOM-HIDDEN: ${name(last)} ends at ${Math.round(last.getBoundingClientRect().bottom)} but bars start at ${Math.round(top)}`);
       scrollTo(0, saved);
     }
