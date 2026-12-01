@@ -617,6 +617,7 @@ export const en = {
   'fixture.wall': 'Wall',
   'layout.wallAround': 'Wall all around',
   'fixture.service': 'Service counter',
+  'layout.rotate': 'Rotate layout',
 } as const;
 
 export type Key = keyof typeof en;

@@ -48,8 +48,10 @@ function seed(): DB {
   const db: DB = {
     users, me: null, seq: {}, orders: [], menu, status: {}, cash: [{ date: today, shift: 1, amount: 2000, byName: 'Ramesh Kumar' }],
     layout: { halls: {
-      ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }, { id: 'f8', type: 'custom', label: 'Sweets counter', x: 3, y: 0 }] },
-      nonac: { cols: 7, rows: 7, tables: tables('', 6), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }] },
+      ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }, { id: 'f8', type: 'custom', label: 'Sweets counter', x: 3, y: 0 }, { id: 'f9', type: 'service', x: 2, y: 0 },
+        ...[[1, 0], [4, 0], [5, 0], [0, 1], [0, 2], [0, 3], [0, 5], [0, 6], [0, 7], [6, 1], [6, 2], [6, 3], [6, 5], [6, 6], [6, 7], [1, 8], [2, 8], [4, 8], [5, 8]].map(([x, y], i) => ({ id: `w${i}`, type: 'wall', x: x!, y: y! })),
+        { id: 'd1', type: 'door', x: 0, y: 4 }, { id: 'd2', type: 'window', x: 6, y: 4 }, { id: 'd3', type: 'door', x: 3, y: 8 }] },
+      nonac: { cols: 7, rows: 7, tables: tables('', 6), fixtures: [{ id: 'f5', type: 'entry', x: 0, y: 0 }, { id: 'f6', type: 'exit', x: 6, y: 0 }, { id: 'f7', type: 'door', x: 3, y: 6 }, ...[[4, 6], [5, 6], [6, 6], [6, 5], [6, 4], [6, 3], [0, 6], [0, 5], [1, 6]].map(([x, y], i) => ({ id: `nw${i}`, type: 'wall', x: x!, y: y! })), { id: 'nc', type: 'desk', x: 2, y: 6 }] },
     } },
     expenses: [
       { id: 'e1', description: 'Vegetables', amount: 1250, date: today, time: '08:30', addedBy: 'ramesh', addedByName: 'Ramesh Kumar' },

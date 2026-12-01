@@ -9,7 +9,6 @@ import { Loader } from '../components/Brand';
 import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
 import { FloorPlan } from '../components/FloorPlan';
-import { OpeningCashCard } from '../components/OpeningCash';
 import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
 import { inHall, priceFor, type LayoutTable, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
@@ -61,7 +60,6 @@ function HallStep() {
     <div className="space-y-4 max-w-3xl">
       {/* Waiters start here (home); the admin came from the dashboard → Back */}
       <div className="flex items-center gap-2">{user?.role === 'admin' && <BackButton fallback="/dashboard" />}<h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1></div>
-      <OpeningCashCard />
       <p className="text-muted">{t('neworder.choose')}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {(['ac', 'nonac'] as const).map((h) => {

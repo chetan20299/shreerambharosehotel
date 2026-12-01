@@ -10,10 +10,11 @@ type Cash = { entries: { date: string; shift: number; amount: number; byName: st
 export const validMoney = (v: string, min = 0) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= min && Number(v) <= 1_000_000;
 
 /** Morning / shift start: cash kept at the counter for giving change. Counted in "Cash in counter", never as income. */
-export function OpeningCashCard() {
+/** Opening cash of one shift (default: today, current shift). Shown at the top of the Shift report. */
+export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved }: { date?: string; shift?: 1 | 2; onSaved?: () => void }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
-  const today = istToday(), shift = currentShift();
+  const today = date;
   const { data, reload } = useApi<Cash>('/opening-cash', { from: today, to: today }, { cache: true });
   const cur = data?.entries.find((e) => e.shift === shift);
   const [edit, setEdit] = useState<string | null>(null);
@@ -22,7 +23,7 @@ export function OpeningCashCard() {
     setSaving(true);
     try {
       await api('/opening-cash', { method: 'PUT', body: { date: today, shift, amount: Number(edit) } });
-      toast(t('cash.saved'), 'success'); setEdit(null); void reload(true);
+      toast(t('cash.saved'), 'success'); setEdit(null); void reload(true); onSaved?.();
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (

@@ -7,7 +7,7 @@ import { receiptLines, ascii, columns } from '../printing/receipt';
 import { buildReceipt, EscPos } from '../printing/escpos';
 import { toCsv, toJson, reportFileName } from '../exports';
 import { cartTotal, validExtra } from '../pages/OrderEntry';
-import { nextTableLabel } from '../components/FloorPlan';
+import { nextTableLabel, rotPt, unrotPt } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
 import { priceFor, type Order, type Settings } from '../types';
 
@@ -72,6 +72,13 @@ describe('receipt', () => {
   it('guest name is printed on a guest bill', () => {
     const txt = receiptLines({ ...order, guest: true, guestName: 'Sharma ji', total: 0, subtotal: 285 }, settings).map((l) => l.text).join('\n');
     expect(txt).toContain('Guest: Sharma ji');
+  });
+  it('rotating the plan view and tapping back always lands on the saved block', () => {
+    for (const r of [0, 1, 2, 3] as const) for (let x = 0; x < 7; x++) for (let y = 0; y < 5; y++) {
+      const [dx, dy] = rotPt(x, y, 7, 5, r);
+      expect(unrotPt(dx, dy, 7, 5, r)).toEqual([x, y]);
+      expect(dx).toBeLessThan(r % 2 ? 5 : 7); expect(dy).toBeLessThan(r % 2 ? 7 : 5);
+    }
   });
   it('table numbers are T1, T2, … unique across halls', () => {
     expect(nextTableLabel([])).toBe('T1');

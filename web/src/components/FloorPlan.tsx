@@ -16,6 +16,19 @@ type Sel = { kind: 'table' | 'fixture'; id: string };
 type Tool = { kind: 'select' } | { kind: 'table'; seats: 2 | 4 | 6 | 8 } | { kind: 'fixture'; type: FixtureType };
 const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+/** Quarter turns (0–3, clockwise) of the plan on screen. Data stays as saved; only the view turns. */
+type Rot = 0 | 1 | 2 | 3;
+const ROT_KEY = 'srbh.layoutRot';
+/** Saved block (x, y) → block on screen for rotation r (C×R = saved columns × rows). */
+export const rotPt = (x: number, y: number, C: number, R: number, r: Rot): [number, number] =>
+  r === 0 ? [x, y] : r === 1 ? [R - 1 - y, x] : r === 2 ? [C - 1 - x, R - 1 - y] : [y, C - 1 - x];
+/** Block on screen → saved block (inverse of rotPt). */
+export const unrotPt = (dx: number, dy: number, C: number, R: number, r: Rot): [number, number] =>
+  r === 0 ? [dx, dy] : r === 1 ? [dy, R - 1 - dx] : r === 2 ? [C - 1 - dx, R - 1 - dy] : [C - 1 - dy, dx];
+/** Openings drawn inside a wall line when they sit between walls. */
+const IN_WALL: FixtureType[] = ['door', 'window'];
+const WALL_COLOR = '#5D4037';
+
 /** Grid size actually needed: the stored size, grown to fit every placed item. */
 function gridSize(h: HallLayout) {
   let cols = h.cols, rows = h.rows;
@@ -55,6 +68,12 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     try { const z = Number(localStorage.getItem(`${ZOOM_KEY}.${userId}`)); if (ZOOMS.includes(z)) return z; } catch { /* ignore */ }
     return null;
   });
+  // Rotation is remembered per user and hall in this browser (like zoom): the plan always opens the way they turned it.
+  const rotKey = `${ROT_KEY}.${userId}.${hall}`;
+  const readRot = (): Rot => { try { const r = Number(localStorage.getItem(rotKey)); return ([0, 1, 2, 3].includes(r) ? r : 0) as Rot; } catch { return 0; } };
+  const [rot, setRot] = useState<Rot>(readRot);
+  useEffect(() => setRot(readRot()), [rotKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rotate = () => { const n = ((rot + 1) % 4) as Rot; try { localStorage.setItem(rotKey, String(n)); } catch { /* ignore */ } setRot(n); setSel(null); };
   const planRef = useRef<HTMLDivElement>(null);
   const [planWidth, setPlanWidth] = useState(0);
   useLayoutEffect(() => {
@@ -68,10 +87,11 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
 
   const saved = data.layout.halls[hall];
   const view = edit && draft ? draft : saved;
-  const { cols, rows } = gridSize(view);
+  const { cols, rows } = gridSize(view); // saved size (columns × rows)
+  const [dcols, drows] = rot % 2 ? [rows, cols] : [cols, rows]; // size on screen
   const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   // Fit: blocks exactly fill the plan width (36–96 px each; a wider hall pans sideways). +/− switch to fixed sizes.
-  const fitPx = Math.max(36, Math.min(96, Math.floor((planWidth - 2 * PAD - (cols - 1) * GAP) / cols)));
+  const fitPx = Math.max(36, Math.min(96, Math.floor((planWidth - 2 * PAD - (dcols - 1) * GAP) / dcols)));
   const cellPx = userZoom ? userZoom * remPx : fitPx;
   const zoom = userZoom ?? ZOOMS.reduce((a, z) => (Math.abs(z * remPx - fitPx) < Math.abs(a * remPx - fitPx) ? z : a), ZOOMS[0]!);
   const roomy = cellPx >= 56; // room for the status line under each table
@@ -84,10 +104,11 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
   const dirty = edit && !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
   const cellMap = useMemo(() => {
     const m = new Map<string, { kind: 'table'; item: LayoutTable } | { kind: 'fixture'; item: Fixture }>();
-    view.tables.forEach((x) => m.set(`${x.x}:${x.y}`, { kind: 'table', item: x }));
-    view.fixtures.forEach((x) => m.set(`${x.x}:${x.y}`, { kind: 'fixture', item: x }));
+    const at = (p: { x: number; y: number }) => rotPt(p.x, p.y, cols, rows, rot).join(':'); // screen position
+    view.tables.forEach((x) => m.set(at(x), { kind: 'table', item: x }));
+    view.fixtures.forEach((x) => m.set(at(x), { kind: 'fixture', item: x }));
     return m;
-  }, [view]);
+  }, [view, rot, cols, rows]);
   const lookOf = (tb: LayoutTable): TableLook => { const b = data.status[tb.id]; return !b ? 'free' : b.waiterId === userId ? 'mine' : 'busy'; };
   const busyCount = saved.tables.filter((x) => data.status[x.id]).length;
   const fixtureName = (f: Pick<Fixture, 'type' | 'label'>) => f.label || t(`fixture.${f.type}`);
@@ -111,7 +132,8 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
       toast(t('tables.layoutSaved'), 'success'); setEdit(false); setDraft(null); setSel(null); onSaved();
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
-  const resize = (dc: number, dr: number) => {
+  const resize = (sc: number, sr: number) => {
+    const [dc, dr] = rot % 2 ? [sr, sc] : [sc, sr]; // "add row" = a row on screen, whatever the rotation
     const nc = Math.max(3, cols + dc), nr = Math.max(3, rows + dr);
     if ([...view.tables, ...view.fixtures].some((p) => p.x >= nc || p.y >= nr)) { toast(t('layout.notEmpty'), 'error'); return; }
     update((d) => { d.cols = Math.min(40, nc); d.rows = Math.min(60, nr); });
@@ -124,8 +146,9 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     }
   });
   const grow = (d: HallLayout, x: number, y: number) => { d.cols = Math.min(40, Math.max(cols, x + 2)); d.rows = Math.min(60, Math.max(rows, y + 2)); };
-  const tapCell = (x: number, y: number) => {
-    const hit = cellMap.get(`${x}:${y}`);
+  const tapCell = (sx: number, sy: number) => {
+    const hit = cellMap.get(`${sx}:${sy}`);
+    const [x, y] = unrotPt(sx, sy, cols, rows, rot); // where it is saved
     if (hit) { setSel(sel?.id === hit.item.id ? null : { kind: hit.kind, id: hit.item.id }); return; }
     if (sel) { // move the selected item here; the grid grows when the last row/column is used
       update((d) => { const it = (sel.kind === 'table' ? d.tables : d.fixtures).find((i) => i.id === sel.id); if (it) { it.x = x; it.y = y; } grow(d, x, y); });
@@ -173,7 +196,34 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
   // ---------- cells ----------
   const cellRem = `${cellPx}px`;
   const cells: ReactNode[] = [];
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+  const th = Math.min(16, Math.max(6, Math.round(cellPx * 0.24))); // wall thickness (slim on big screens)
+  const kindAt = (x: number, y: number) => { const c = cellMap.get(`${x}:${y}`); return c?.kind === 'fixture' ? c.item.type : c ? 'table' : null; };
+  /**
+   * Wall / door / window as a line: per axis, a side reaches into the gap toward a connected neighbour.
+   * Both sides connected → full line; one side → to the middle (a clean L at corners) or the full block when
+   * nothing crosses it; nothing at all → a full line (vertical on the left/right edge, else horizontal).
+   */
+  const line = (x: number, y: number, joins: (k: string | null) => boolean) => {
+    const L = joins(kindAt(x - 1, y)), R = joins(kindAt(x + 1, y)), U = joins(kindAt(x, y - 1)), D = joins(kindAt(x, y + 1));
+    const h = L || R, v = U || D, half = GAP / 2, mid = `calc(50% - ${th / 2}px)`;
+    const segs: React.CSSProperties[] = [];
+    const horiz = h || (!v && !(x === 0 || x === dcols - 1));
+    const vert = v || (!h && !horiz);
+    if (horiz) {
+      const left = L ? -half : h && !L && v ? `calc(50% - ${th / 2}px)` : 0;
+      const right = R ? -half : h && !R && v ? `calc(50% - ${th / 2}px)` : 0;
+      segs.push({ left, right, top: mid, height: th });
+    }
+    if (vert) {
+      const top = U ? -half : v && !U && h ? `calc(50% - ${th / 2}px)` : 0;
+      const bottom = D ? -half : v && !D && h ? `calc(50% - ${th / 2}px)` : 0;
+      segs.push({ top, bottom, left: mid, width: th });
+    }
+    return { segs, along: horiz && !vert ? 'h' : vert && !horiz ? 'v' : 'both' as const };
+  };
+  const wallJoins = (k: string | null) => !!k && k !== 'table'; // walls meet walls, doors, windows, counters…
+  const openingJoins = (k: string | null) => k === 'wall' || (!!k && IN_WALL.includes(k as FixtureType));
+  for (let y = 0; y < drows; y++) for (let x = 0; x < dcols; x++) {
     const hit = cellMap.get(`${x}:${y}`);
     const style = { gridColumn: x + 1, gridRow: y + 1 };
     if (hit?.kind === 'table') {
@@ -182,36 +232,46 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
         <button key={`t${tb.id}`} style={style} data-testid={`table-${tb.label}`} onClick={() => (edit ? tapCell(x, y) : onTable(tb))}
           aria-label={`${t('common.table')} ${tb.label} · ${t('tables.seats', { n: tb.seats })} · ${busy ? `${t('tables.occupied')} · ${busy.waiterName}` : t('tables.available')}`}
           className={`relative rounded-xl p-0.5 ${roomy ? 'pb-2.5' : ''} transition active:scale-95 ${sel?.id === tb.id ? 'ring-4 ring-primary bg-primary-soft' : 'hover:bg-white/80'}`}>
-          <TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} />
+          <span className="plan-shadow block h-full w-full"><TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} /></span>
           {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold text-muted truncate px-0.5">
             {edit ? t('tables.seats', { n: tb.seats }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : t('tables.available')}</span>}
         </button>,
       );
     } else if (hit?.kind === 'fixture' && hit.item.type === 'wall') {
-      const f = hit.item, n = (dx: number, dy: number) => cellMap.get(`${x + dx}:${y + dy}`);
-      const isWall = (dx: number, dy: number) => { const c = n(dx, dy); return c?.kind === 'fixture' && c.item.type === 'wall'; };
-      // A wall is a thick line through the block's middle, joined (across the gaps) to neighbouring walls → a border.
-      const style2 = { ...style, marginLeft: isWall(-1, 0) ? -GAP / 2 : 0, marginRight: isWall(1, 0) ? -GAP / 2 : 0, marginTop: isWall(0, -1) ? -GAP / 2 : 0, marginBottom: isWall(0, 1) ? -GAP / 2 : 0 };
-      const T = '32%', M = '34%';
-      const arms = [
-        isWall(-1, 0) && { left: 0, right: M, top: M, bottom: M }, isWall(1, 0) && { left: M, right: 0, top: M, bottom: M },
-        isWall(0, -1) && { top: 0, bottom: M, left: M, right: M }, isWall(0, 1) && { top: M, bottom: 0, left: M, right: M },
-      ].filter(Boolean) as Record<string, string | number>[];
+      const f = hit.item, { segs } = line(x, y, wallJoins);
       cells.push(
-        <button key={`w${f.id}`} style={style2} disabled={!edit} onClick={() => tapCell(x, y)} aria-label={t('fixture.wall')} title={t('fixture.wall')} data-testid="fixture-wall"
-          className={`relative disabled:opacity-100 disabled:cursor-default rounded ${sel?.id === f.id ? 'ring-4 ring-primary z-10' : ''}`}>
-          <span className="absolute rounded-sm bg-[#5D4037]" style={{ left: M, top: M, width: T, height: T }} />
-          {arms.map((a, i) => <span key={i} className="absolute bg-[#5D4037]" style={a} />)}
+        <button key={`w${f.id}`} style={style} disabled={!edit} onClick={() => tapCell(x, y)} aria-label={t('fixture.wall')} title={t('fixture.wall')} data-testid="fixture-wall"
+          className={`plan-item relative rounded ${sel?.id === f.id ? 'ring-4 ring-primary z-10' : ''}`}>
+          {/* Square ends + shading across the thickness: joined blocks read as one continuous wall */}
+          {segs.map((st, i) => <span key={i} className="absolute" style={{ ...st, background: `linear-gradient(${'height' in st ? 'to bottom' : 'to right'}, #8D6E63, ${WALL_COLOR} 45%, #3E2723)` }} />)}
+        </button>,
+      );
+    } else if (hit?.kind === 'fixture' && IN_WALL.includes(hit.item.type) && [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => openingJoins(kindAt(x + dx!, y + dy!)))) {
+      // Door / window between walls: drawn across the whole wall gap (not a small icon)
+      const f = hit.item, { segs } = line(x, y, openingJoins), door = f.type === 'door';
+      cells.push(
+        <button key={`o${f.id}`} style={style} disabled={!edit} onClick={() => tapCell(x, y)} aria-label={fixtureName(f)} title={fixtureName(f)} data-testid={`fixture-${f.type}`}
+          className={`plan-item relative rounded ${sel?.id === f.id ? 'ring-4 ring-primary z-10' : ''}`}>
+          {/* Opening drawn thicker than the wall, with its icon in a round badge in the middle → easy to spot */}
+          {segs.map((st, i) => {
+            const th2 = Math.min(24, Math.round(th * 1.5)), horiz = 'height' in st;
+            const thick = horiz ? { height: th2, top: `calc(50% - ${th2 / 2}px)` } : { width: th2, left: `calc(50% - ${th2 / 2}px)` };
+            return <span key={i} className="absolute rounded-[2px]" style={{ ...st, ...thick,
+              background: door ? `linear-gradient(${horiz ? 'to bottom' : 'to right'}, #E8B577, #C8873A)` : `repeating-linear-gradient(${horiz ? '90deg' : '0deg'}, #E1F5FE 0 5px, #4FC3F7 5px 7px)`,
+              border: `2px solid ${door ? '#8D5524' : '#0277BD'}` }} />;
+          })}
+          <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white p-0.5 shadow ring-2 ring-white"
+            style={{ width: Math.max(20, Math.min(cellPx * 0.55, 32)), height: Math.max(20, Math.min(cellPx * 0.55, 32)) }}><FixtureIcon type={f.type} /></span>
         </button>,
       );
     } else if (hit?.kind === 'fixture') {
       const f = hit.item;
       cells.push(
         <button key={`f${f.id}`} style={style} disabled={!edit} onClick={() => tapCell(x, y)} aria-label={fixtureName(f)} title={fixtureName(f)} data-testid={`fixture-${f.type}`}
-          className={`relative flex flex-col items-center justify-center rounded-xl p-0.5 disabled:opacity-100 disabled:cursor-default ${sel?.id === f.id ? 'ring-4 ring-primary' : ''}`}>
-          {/* Small blocks: smaller icon so the full name (2 lines) always fits; the name is always written on it */}
-          <span className={`block aspect-square shrink-0 ${roomy ? 'h-[52%]' : 'h-[36%]'}`}><FixtureIcon type={f.type} /></span>
-          <span className="mt-px w-full text-center text-[10px] leading-[1.05] font-bold text-ink/85 line-clamp-2 [overflow-wrap:normal] hyphens-auto">{fixtureName(f)}</span>
+          className={`plan-item plan-shadow relative rounded-xl p-0.5 ${sel?.id === f.id ? 'ring-4 ring-primary' : ''}`}>
+          {/* Icon as large as a table (recognised at a glance); name as a caption on it (always for custom names) */}
+          <FixtureIcon type={f.type} />
+          {(cellPx >= 48 || f.label) && <span className="absolute inset-x-0.5 bottom-0.5 rounded bg-white/90 text-center text-[10px] leading-tight font-bold text-ink truncate px-0.5">{fixtureName(f)}</span>}
         </button>,
       );
     } else if (edit) {
@@ -229,9 +289,10 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     <div className={edit ? 'pb-16 md:pb-0' : ''}>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <span className="text-sm font-semibold text-muted" data-testid="tables-free-count">
-          {edit ? t('layout.size', { cols, rows }) : t('tables.freeCount', { free: saved.tables.length - busyCount, total: saved.tables.length })}</span>
+          {edit ? t('layout.size', { cols: dcols, rows: drows }) : t('tables.freeCount', { free: saved.tables.length - busyCount, total: saved.tables.length })}</span>
         <div className="flex gap-1">
           {isAdmin && !edit && <button className="btn-ghost !min-h-10 bg-white" onClick={startEdit} disabled={!navigator.onLine} data-testid="edit-layout">✏️ {t('tables.editLayout')}</button>}
+          <button className="btn-ghost !min-h-10 !px-3 bg-white" onClick={rotate} aria-label={t('layout.rotate')} title={t('layout.rotate')} data-testid="rotate-layout">⟳ {rot * 90}°</button>
           <button className={`btn-ghost !min-h-10 !px-3 text-xs ${userZoom === null ? 'bg-primary-soft border-primary text-primary' : 'bg-white'}`} onClick={fitToScreen} aria-pressed={userZoom === null}>⤢ {t('layout.fit')}</button>
           <button className="btn-ghost !min-h-10 !min-w-10 !px-0 bg-white" onClick={() => setZoomLevel(-1)} aria-label={t('layout.zoomOut')} disabled={zoom === ZOOMS[0]}>－</button>
           <button className="btn-ghost !min-h-10 !min-w-10 !px-0 bg-white" onClick={() => setZoomLevel(1)} aria-label={t('layout.zoomIn')} disabled={zoom === ZOOMS.at(-1)}>＋</button>
@@ -279,13 +340,15 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
       )}
 
       {/* Floor plan: fits the space between the header and the bottom bar; scrolls inside (both ways) when larger */}
-      <div ref={planRef} className={`card overflow-auto overscroll-contain min-h-[16rem] ${edit
+      <div ref={planRef} className={`card overflow-auto overscroll-contain min-h-[16rem] shadow-[inset_0_2px_10px_rgba(43,29,20,.08)] ${edit
         ? 'ring-2 ring-accent max-h-[calc(100dvh-var(--bottom-bar)-21rem)] md:max-h-[calc(100dvh-20rem)]'
         : 'max-h-[calc(100dvh-var(--bottom-bar)-15.5rem)] md:max-h-[calc(100dvh-14rem)]'}`} data-testid="floor-plan">
         <div className="grid w-max min-w-full"
           style={{
-            gridTemplateColumns: `repeat(${cols}, ${cellRem})`, gridTemplateRows: `repeat(${rows}, ${cellRem})`,
-            backgroundImage: edit ? undefined : 'radial-gradient(#E3D6BF 1.3px, transparent 1.3px)',
+            gridTemplateColumns: `repeat(${dcols}, ${cellRem})`, gridTemplateRows: `repeat(${drows}, ${cellRem})`,
+            // Floor tiles lined up with the blocks (warm cream, thin grout lines)
+            backgroundColor: edit ? undefined : '#FBF3E4',
+            backgroundImage: edit ? undefined : 'linear-gradient(#EADBC2 1px, transparent 1px), linear-gradient(90deg, #EADBC2 1px, transparent 1px)',
             gap: GAP, padding: PAD,
             backgroundSize: `calc(${cellRem} + ${GAP}px) calc(${cellRem} + ${GAP}px)`, backgroundPosition: `${PAD - GAP / 2}px ${PAD - GAP / 2}px`,
           }}>
@@ -296,8 +359,10 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
 
       {/* Legend */}
       {!edit && (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs sm:text-sm">
+        <div className="mt-2 flex flex-wrap gap-1.5 text-xs sm:text-sm [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-white [&>span]:py-0.5 [&>span]:pl-1 [&>span]:pr-2.5">
           {(['free', 'mine', 'busy'] as const).map((s) => <span key={s} className="flex items-center gap-1.5"><span className="h-6 w-6"><TableIcon look={s} label="" seats={4} /></span>{t(`tables.look.${s}`)}</span>)}
+          {[...new Set(saved.fixtures.filter((f) => f.type !== 'wall').map((f) => f.type))].map((ft) => (
+            <span key={ft} className="flex items-center gap-1.5"><span className="h-6 w-6"><FixtureIcon type={ft} /></span>{t(`fixture.${ft}`)}</span>))}
         </div>
       )}
 

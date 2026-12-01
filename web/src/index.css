@@ -52,6 +52,9 @@ body { font-family: var(--font-sans); overscroll-behavior-y: none; line-height: 
 h1, h2, h3 { line-height: 1.35; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .55; }
+/* Floor-plan elements are disabled buttons outside edit mode: show them at full colour */
+button.plan-item:disabled { opacity: 1; cursor: default; }
+.plan-shadow { filter: drop-shadow(0 2px 2px rgba(43, 29, 20, .18)); }
 
 /* Component classes as Tailwind v4 utilities (so variants and !overrides work on them). */
 @utility card { @apply rounded-2xl bg-card border border-line shadow-[0_1px_2px_rgba(43,29,20,.06)]; }

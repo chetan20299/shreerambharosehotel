@@ -619,4 +619,5 @@ export const hi: Record<Key, string> = {
   'fixture.wall': 'दीवार',
   'layout.wallAround': 'चारों ओर दीवार',
   'fixture.service': 'सर्विस काउंटर',
+  'layout.rotate': 'लेआउट घुमाएँ',
 };

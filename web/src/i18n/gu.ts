@@ -619,4 +619,5 @@ export const gu: Record<Key, string> = {
   'fixture.wall': 'દીવાલ',
   'layout.wallAround': 'ચારે બાજુ દીવાલ',
   'fixture.service': 'સર્વિસ કાઉન્ટર',
+  'layout.rotate': 'લેઆઉટ ફેરવો',
 };

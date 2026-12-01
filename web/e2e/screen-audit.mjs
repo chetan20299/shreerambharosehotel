@@ -57,7 +57,7 @@ function inspect(touch) {
   const controls = [...document.querySelectorAll('button, a[href], input:not([type=checkbox]):not([type=radio]), select, [role=tab], [role=radio], label.card')].filter(visible);
   for (const el of controls) {
     const s = getComputedStyle(el);
-    const intended = /truncate|line-clamp|text-ellipsis/.test(el.className) || el.closest('.truncate, .line-clamp-1');
+    const intended = /truncate|line-clamp|text-ellipsis/.test(el.className) || el.closest('.truncate, .line-clamp-1') || /^fixture-(wall|door|window)$/.test(el.dataset.testid ?? ''); // wall lines reach into the gaps on purpose
     if (!intended && el.tagName !== 'INPUT' && el.tagName !== 'SELECT' && el.scrollWidth > el.clientWidth + 2 && s.overflowX !== 'auto' && s.overflowX !== 'scroll')
       out.push(`TEXT-CUT: ${name(el)} (${el.scrollWidth} > ${el.clientWidth})`);
     for (const c of el.querySelectorAll('span, div')) {
@@ -147,9 +147,9 @@ for (const size of SIZES) {
   await shot('a02-dashboard');
   await page.getByRole('button', { name: 'This month' }).click(); await shot('a03-dashboard-month');
   await go('/new', 'a04-new-hall');
-  await tap('[data-testid=opening-cash-edit]'); await shot('a05-opening-cash-modal'); await close();
   await go('/new?hall=ac', 'a06-floor-ac');
   await tap('[data-testid="table-T5"]'); await shot('a07-busy-table-modal'); await close();
+  await tap('[data-testid=rotate-layout]'); await shot('a06r-floor-rotated-90'); await tap('[data-testid=rotate-layout]'); await tap('[data-testid=rotate-layout]'); await tap('[data-testid=rotate-layout]');
   await tap('[data-testid=edit-layout]'); await shot('a08-layout-edit', { noCover: true });
   await tap('[data-testid=wall-around]'); await shot('a08b-layout-walls', { noCover: true });
   await tap('[data-testid=tool-table-6]'); await page.locator('[data-testid=empty-cell]').nth(3).click(); await settle(); await shot('a09-layout-placed-table', { noCover: true });
@@ -177,6 +177,7 @@ for (const size of SIZES) {
   await page.getByRole('button', { name: 'This year' }).click(); await settle();
   await tap('[data-testid=preview-pdf]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a25-report-preview'); await close();
   await go('/shift', 'a26-shift');
+  await tap('[data-testid=opening-cash-edit]'); await shot('a26o-opening-cash-modal'); await close();
   await page.locator('[data-testid^=close-bill-]').first().click(); await shot('a26a-shift-payments');
   await tap('[data-testid=shift-preview]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a26b-shift-pdf-preview'); await close();
   await tap('[data-testid=shift-2]'); await shot('a27-shift-2');

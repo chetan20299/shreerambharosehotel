@@ -5,6 +5,7 @@ import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../compo
 import { SlipPreview } from '../components/SlipPreview';
 import { DateStepper } from '../components/DateStepper';
 import { ShiftPayments } from '../components/ShiftPayments';
+import { OpeningCashCard } from '../components/OpeningCash';
 import { PrinterStatus, printerErrorKey } from '../components/PrinterStatus';
 import { DEFAULT_SETTINGS } from '../components/BillView';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
@@ -77,6 +78,9 @@ export default function ShiftPage() {
           </div>
         </div>
       </div>
+
+      {/* Opening cash of this shift (kept at the counter for change) — counted in Cash in counter below */}
+      <OpeningCashCard key={`${date}-${shift}`} date={date} shift={shift} onSaved={() => void reload(true)} />
 
       {/* Closing step 1: mark the Online bills (rest = Cash); step 2: the report below */}
       <ShiftPayments date={date} shift={shift} onSaved={() => void reload(true)} />
