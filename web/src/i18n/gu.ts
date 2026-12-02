@@ -651,4 +651,5 @@ export const gu: Record<Key, string> = {
   'parcel.hint': "લઈ જવા માટે: મેનુ + એક્સ્ટ્રા, PARCEL તરીકે છપાશે",
   'parcel.count': "પાર્સલ",
   'parcel.countHint': "{amount} બિલ (આવકમાં સામેલ)",
+  'tables.pickPart': "બિલ પર ટૅપ કરો, પછી શું કરવું તે પસંદ કરો",
 };

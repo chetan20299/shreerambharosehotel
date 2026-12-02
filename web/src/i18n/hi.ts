@@ -651,4 +651,5 @@ export const hi: Record<Key, string> = {
   'parcel.hint': "ले जाने के लिए: मेनू + एक्स्ट्रा, PARCEL के रूप में छपेगा",
   'parcel.count': "पार्सल",
   'parcel.countHint': "{amount} बिल (आय में शामिल)",
+  'tables.pickPart': "बिल पर टैप करें, फिर क्या करना है चुनें",
 };

@@ -649,6 +649,7 @@ export const en = {
   'parcel.hint': "Take-away: menu items + extras, printed as PARCEL",
   'parcel.count': "Parcels",
   'parcel.countHint': "{amount} billed (included in income)",
+  'tables.pickPart': "Tap a bill, then choose what to do",
 } as const;
 
 export type Key = keyof typeof en;
