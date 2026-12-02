@@ -9,7 +9,7 @@ import { toCsv, toJson, reportFileName } from '../exports';
 import { cartTotal, validExtra } from '../pages/OrderEntry';
 import { nextTableLabel, rotPt, unrotPt } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
-import { priceFor, type Order, type Settings } from '../types';
+import { priceFor, slotKey, slotsAt, type Order, type Settings, type TableBusy } from '../types';
 
 const order: Order = {
   id: 'abc', billNo: '261115-007', date: '2026-11-15', time: '13:05:09', waiterId: 'ramesh', waiterName: 'Ramesh',
@@ -158,4 +158,14 @@ describe('order entry math & filters', () => {
 import { billNumber } from '../../../functions/src/orders';
 describe('bill number', () => {
   it('is the plain daily order number', () => expect(billNumber(1, '2026-11-15', '14:30:09')).toBe('1'));
+});
+
+describe('split tables', () => {
+  it('lists every part of one table, A first, and keys parts B+ as <id>__<letter>', () => {
+    const b = (orderNo: number): TableBusy => ({ orderId: `o${orderNo}`, orderNo, waiterId: 'w', waiterName: 'W', since: null });
+    const status = { [slotKey('t1', 'C')]: b(3), t1: b(1), t10: b(9), [slotKey('t1', 'B')]: b(2) };
+    expect(slotKey('t1', 'A')).toBe('t1');
+    expect(slotsAt(status, 't1').map((s) => `${s.seat}${s.orderNo}`)).toEqual(['A1', 'B2', 'C3']); // t10 is another table
+    expect(slotsAt(status, 't2')).toEqual([]);
+  });
 });

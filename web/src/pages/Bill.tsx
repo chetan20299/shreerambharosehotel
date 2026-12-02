@@ -31,7 +31,8 @@ export function BillPage() {
   const cancelled = order.status === 'cancelled';
   // Waiters may change items/rates/discount only until the bill is printed; the admin can always correct a bill.
   const canEdit = !cancelled && (isAdmin || !(order.printCount ?? 0));
-  const where = [order.priceCategory ? t(`hall.${order.priceCategory}`) : '', order.tableLabel ? `${t('common.table')} ${order.tableLabel}` : ''].filter(Boolean).join(' · ');
+  const where = [order.priceCategory ? t(`hall.${order.priceCategory}`) : '', order.tableLabel ? `${(order.tableIds?.length ?? 0) > 1 ? '🔗 ' : ''}${t('common.table')} ${order.tableLabel}` : '',
+    order.persons ? `👥 ${t('tables.persons', { n: order.persons })}` : '', order.seatName ?? ''].filter(Boolean).join(' · ');
 
   return (
     <div>

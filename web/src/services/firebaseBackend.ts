@@ -25,7 +25,7 @@ import {
   applyToDay, daySummary, shiftOf, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istParts, istToday, istRange, istToUtc, addDays } from '../../../functions/src/time';
-import type { Expense } from '../types';
+import { PARTS, slotKey, type Expense } from '../types';
 
 // ---------------- setup ----------------
 const env = import.meta.env;
@@ -202,14 +202,19 @@ async function recomputeDay(date: string) {
   await setDoc(dayRef(date), { ...daySummary(snap.docs.map(toOrder)), date, updatedAt: serverTimestamp() }, { merge: true });
 }
 
-/** Frees a table (only if it still belongs to `orderId`, when given). */
+/** Frees every table (and split part) held by `orderId`; without an order: exactly that status key. */
 async function freeTable(tableId: string, orderId?: string) {
   if (!tableId) return;
   await runTransaction(db, async (tx) => {
-    const cur = (await tx.get(TABLES())).data()?.t?.[tableId];
-    if (cur && (!orderId || cur.orderId === orderId)) tx.update(TABLES(), { [`t.${tableId}`]: deleteField() });
+    const t = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
+    const keys = orderId ? Object.keys(t).filter((k) => t[k]?.orderId === orderId) : t[tableId] ? [tableId] : [];
+    if (keys.length) tx.update(TABLES(), Object.fromEntries(keys.map((k) => [`t.${k}`, deleteField()])));
   });
 }
+/** Status keys of one table (part A = the table id, part B = `<id>__B` …). */
+const keysOf = (t: Record<string, unknown>, tableId: string) => Object.keys(t).filter((k) => k === tableId || k.startsWith(`${tableId}__`));
+/** Status entry without empty fields (Firestore refuses undefined). */
+const busyEntry = (e: Record<string, unknown>) => Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined && v !== '' && v !== 0));
 
 /** Bill printed → count it and free its table. */
 async function markPrinted(orderId: string, tableId = '') {
@@ -255,7 +260,7 @@ function readLayout(b: Json): Layout {
   return out;
 }
 const tableStatusView = (d: DocumentData | undefined) => Object.fromEntries(Object.entries((d?.t ?? {}) as Record<string, DocumentData>)
-  .map(([id, v]) => [id, { orderId: v.orderId, orderNo: v.orderNo, waiterId: v.waiterId, waiterName: v.waiterName, since: iso(v.since) }]));
+  .map(([id, v]) => [id, { orderId: v.orderId, orderNo: v.orderNo, waiterId: v.waiterId, waiterName: v.waiterName, since: iso(v.since), persons: v.persons, seatName: v.seatName, group: v.group }]));
 
 // ---------------- opening cash (counter float, per day + shift) ----------------
 const cashRef = (date: string, shift: number) => doc(db, 'openingCash', `${date}_${shift}`);
@@ -662,11 +667,15 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const ref = orderRef(idem);
     const priceCategory: PriceCategory = b.hall === 'ac' ? 'ac' : 'nonac';
     // Table: must exist in that hall's layout (an offline order whose table was removed meanwhile keeps no table).
-    let tableId = '', tableLabel = '';
+    let tableId = '', tableLabel = '', seats = 0;
     if (b.tableId) {
       const tb = asLayout(await liveDoc('config/layout')).halls[priceCategory].tables.find((t) => t.id === String(b.tableId));
-      if (tb) { tableId = tb.id; tableLabel = tb.label; } else if (!offline) fail(400, 'Table not found. Refresh the table layout.');
+      if (tb) { tableId = tb.id; tableLabel = tb.label; seats = tb.seats; } else if (!offline) fail(400, 'Table not found. Refresh the table layout.');
     }
+    // Split table: a separate order for another group at the same table (part B, C …), with persons + name.
+    const split = !!b.split && !!tableId;
+    const persons = tableId ? Math.max(0, Math.min(20, Math.round(Number(b.persons) || 0))) : 0;
+    const seatName = tableId ? text(b.seatName, 30) : '';
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
@@ -678,20 +687,30 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const at = new Date(client > nowMs - 72 * 3600_000 && client < nowMs + 5 * 60_000 ? Math.min(client, nowMs) : nowMs);
       const { date, time } = istParts(at);
       const day = (await tx.get(dayRef(date))).data() as (DaySummary & { seq?: number }) | undefined;
-      const busy = tableId ? (await tx.get(TABLES())).data()?.t?.[tableId] : undefined;
+      const st = (tableId ? (await tx.get(TABLES())).data()?.t ?? {} : {}) as Record<string, DocumentData>;
+      const taken = tableId ? keysOf(st, tableId) : [];
+      // Split: next free part letter (one part per seat at most). Not split: the table must be free.
+      const seat = split ? [...PARTS.slice(0, seats)].find((l) => !taken.includes(slotKey(tableId, l))) ?? fail(409, `Table ${tableLabel}: all ${seats} parts are in use.`) : 'A';
+      const busy = split ? st[slotKey(tableId, seat)] : taken.length ? st[taken[0]!] : undefined;
       // Online: a busy table is refused. Offline (sent later): accepted but flagged so the admin can check.
       if (busy && !offline) fail(409, `Table ${tableLabel} is occupied (Order No ${busy.orderNo}). Choose another table.`);
+      // First split of a table: part A's bill becomes "<table>-A" too (own bill, or the admin), so every part is labelled.
+      const baseLabel = tableLabel;
+      const partA = split && taken.length && st[tableId] && !st[tableId].group && (u.role === 'admin' || st[tableId].waiterId === u.id)
+        ? await tx.get(orderRef(st[tableId].orderId)) : null;
+      if (split && taken.length) tableLabel = `${tableLabel}-${seat}`;
       const seq = (day?.seq ?? 0) + 1;
       const order = {
         billNo: billNumber(seq), orderNo: seq, date, time, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
         items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
-        offline, conflict: !!busy, priceCategory,
+        offline, conflict: !!busy, priceCategory, ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}),
       };
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
       // A late (offline) bill for an already closed day keeps that day closed (its totals are adjusted, not recounted).
       tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, seq, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
-      if (tableId && !busy) tx.set(TABLES(), { t: { [tableId]: { orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at) } } }, { merge: true });
+      if (tableId && !busy) tx.set(TABLES(), { t: { [slotKey(tableId, seat)]: busyEntry({ orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at), persons, seatName }) } }, { merge: true });
+      if (partA?.exists() && partA.data().tableLabel === baseLabel) tx.update(partA.ref, { tableLabel: `${baseLabel}-A` });
       return { order: asOrder, duplicate: false };
     }).then((r) => { if (!r.duplicate && Number((r.order as unknown as { orderNo?: number }).orderNo) === 1) compactSoon(u, true); return r; }); // first bill of a new day → close earlier days
   }
@@ -753,7 +772,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     for (const o of orders) if (o.tableId) await freeTable(o.tableId, o.id).catch(() => undefined);
     return { count: docs.length, backupPath, more: docs.length === 5000 };
   }
-  if ((x = m(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle))?$/))) {
+  if ((x = m(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle|merge))?$/))) {
     const u = await me();
     const id = x[1]!;
     const load = async () => {
@@ -809,6 +828,52 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         // Guest name / remark: kept only on guest bills.
         const guestName = guest ? (b.guestName === undefined ? cur.guestName ?? '' : text(b.guestName, 60)) : '';
         return { next: { ...cur, ...p, guest, payment: pay, guestName }, patch: { ...p, guest, payment: pay, guestName, paidAt: serverTimestamp() } };
+      });
+    }
+    // Merge tables: other open bills (same hall) move into this bill and are removed; free tables just join it.
+    if (x[2] === 'merge' && method === 'POST') {
+      const target = await load();
+      const ids = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(String).filter((i) => ID.test(i)))].slice(0, 20);
+      const srcIds = ids(b.orders).filter((i) => i !== id), freeIds = ids(b.tables);
+      need(srcIds.length + freeIds.length, 'Choose the tables to merge');
+      need(target.status === 'confirmed' && target.tableId, 'Only an open table bill can be merged');
+      const hall = target.priceCategory ?? 'nonac';
+      const labelOf = new Map(asLayout(await liveDoc('config/layout')).halls[hall].tables.map((t) => [t.id, t.label]));
+      return runTransaction(db, async (tx) => {
+        const st = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
+        const cur = toOrder(await tx.get(orderRef(id)));
+        const srcs: Order[] = [];
+        for (const s of srcIds) {
+          const d = await tx.get(orderRef(s)).catch(() => null);
+          if (!d?.exists()) fail(404, 'A bill to merge was not found. Refresh.');
+          const o = toOrder(d!);
+          if (u.role !== 'admin' && o.waiterId !== u.id) fail(403, 'You can merge only your own bills');
+          need(o.status === 'confirmed' && !(o.printCount ?? 0), `Bill ${o.billNo} is already printed or closed`);
+          need((o.priceCategory ?? 'nonac') === hall, 'Only tables of the same hall can be merged');
+          srcs.push(o);
+        }
+        for (const t of freeIds) { need(labelOf.has(t), 'Table not found. Refresh.'); need(!keysOf(st, t).length, `Table ${labelOf.get(t)} is no longer free`); }
+        const days = new Map<string, DaySummary | undefined>();
+        for (const d of new Set([cur.date, ...srcs.map((o) => o.date)])) days.set(d, (await tx.get(dayRef(d))).data() as DaySummary | undefined);
+        let items = cur.items;
+        for (const o of srcs) items = mergeItems(items, o.items).items;
+        const p = priceOrder(items, srcs.reduce((sum, o) => sum + (o.discount ?? 0), cur.discount ?? 0), !!cur.guest);
+        const tableIds = [...new Set([...(cur.tableIds ?? [cur.tableId]), ...srcs.flatMap((o) => o.tableIds ?? (o.tableId ? [o.tableId] : [])), ...freeIds])];
+        const tableLabel = tableIds.map((t) => labelOf.get(t) ?? '?').join('+');
+        const persons = srcs.reduce((sum, o) => sum + (o.persons ?? 0), cur.persons ?? 0);
+        const next = { ...cur, items, ...p, tableIds, tableLabel, ...(persons ? { persons } : {}) };
+        // Day totals: add the bigger bill, take the merged ones out (same day → applied one after another).
+        days.set(cur.date, applyToDay(days.get(cur.date), cur, next));
+        for (const o of srcs) days.set(o.date, applyToDay(days.get(o.date), o, null));
+        tx.update(orderRef(id), { items: compactItems(items), ...p, tableIds, tableLabel, ...(persons ? { persons } : {}) });
+        for (const o of srcs) tx.delete(orderRef(o.id));
+        for (const [d, day] of days) tx.set(dayRef(d), { ...day, date: d, updatedAt: serverTimestamp() }, { merge: true });
+        // Every table of the merged bill now points to it (shown as "3+5" on the floor plan).
+        const mine = Object.keys(st).find((k) => st[k]?.orderId === id);
+        const entry = busyEntry({ ...(mine ? st[mine] : { orderId: id, orderNo: cur.orderNo, waiterId: cur.waiterId, waiterName: cur.waiterName, since: Timestamp.now() }), persons, group: tableLabel });
+        const keys = [...Object.keys(st).filter((k) => st[k]?.orderId === id || srcIds.includes(st[k]?.orderId)), ...freeIds];
+        tx.update(TABLES(), Object.fromEntries(keys.map((k) => [`t.${k}`, entry])));
+        return next;
       });
     }
     if (x[2] === 'printed' && method === 'POST') {

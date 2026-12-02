@@ -33,6 +33,8 @@ export interface Order {
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
   /** Guest bill: guest's name / remark (optional). */
   guestName?: string;
+  /** Split table part: persons + who they are. Merged bill: every table it covers. */
+  persons?: number; seatName?: string; tableIds?: string[]; orderNo?: number;
 }
 
 const MAX_PRICE = 100_000;

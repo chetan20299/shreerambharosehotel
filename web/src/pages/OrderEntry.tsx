@@ -8,10 +8,10 @@ import { addPending, toOrderBody } from '../services/offlineQueue';
 import { Loader } from '../components/Brand';
 import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { ActionOverlay, pause } from '../components/ActionOverlay';
-import { FloorPlan } from '../components/FloorPlan';
+import { FloorPlan, MERGE_COLOR } from '../components/FloorPlan';
 import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
-import { inHall, priceFor, type LayoutTable, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
+import { inHall, PARTS, priceFor, slotsAt, type LayoutTable, type TableSlot, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
 
@@ -33,6 +33,7 @@ const CARRY = 'srbh.draft.carry';
  *   /new                       → choose AC Hall / Non-AC Hall (+ opening cash for this shift)
  *   /new?hall=ac               → table layout of that hall (free / busy)
  *   /new?hall=ac&table=<id>    → menu  (table=none: parcel / without table)
+ *   …&table=<id>&split=1       → menu for another group at a busy table (split table: part B, C …)
  *   /new?add=<orderId>         → add items to an existing bill
  */
 export function OrderEntryPage() {
@@ -42,7 +43,7 @@ export function OrderEntryPage() {
   if (sp.get('add')) return <MenuStep />;
   if (!hall) return <HallStep />;
   if (table === null) return <TableStep hall={hall} />;
-  return <MenuStep hall={hall} tableId={table === NO_TABLE ? '' : table} />;
+  return <MenuStep hall={hall} tableId={table === NO_TABLE ? '' : table} split={sp.get('split') === '1' && table !== NO_TABLE} />;
 }
 
 const useTables = () => useApi<TablesData>('/tables', undefined, { poll: POLL.tables, cache: true });
@@ -54,7 +55,7 @@ function HallStep() {
   const { data } = useTables();
   const freeIn = (h: PriceCategory) => {
     const ts = data?.layout.halls[h].tables ?? [];
-    return { free: ts.filter((x) => !data?.status[x.id]).length, total: ts.length };
+    return { free: ts.filter((x) => !data || !slotsAt(data.status, x.id).length).length, total: ts.length };
   };
   return (
     <div className="space-y-4 max-w-3xl">
@@ -87,14 +88,19 @@ function TableStep({ hall }: { hall: PriceCategory }) {
   const nav = useNavigate();
   const { data, loading, error, reload, staleAt } = useTables();
   const [busy, setBusy] = useState<LayoutTable | null>(null);
+  const [mergeFrom, setMergeFrom] = useState<TableSlot | null>(null);
   const isAdmin = user?.role === 'admin';
-  const info = busy ? data?.status[busy.id] : undefined;
-  const canOpen = !!info && (isAdmin || info.waiterId === user?.id);
+  // Open orders on the tapped table: one per split part (A, B, C …).
+  const slots = busy && data ? slotsAt(data.status, busy.id) : [];
+  const canOpen = (s: TableSlot) => isAdmin || s.waiterId === user?.id;
+  const partName = (s: TableSlot) => (busy ? `${busy.label}${slots.length > 1 ? `-${s.seat}` : ''}` : '');
+  const nextPart = busy ? [...PARTS.slice(0, busy.seats)].find((l) => !slots.some((s) => s.seat === l)) : undefined;
+  const persons = slots.reduce((n, s) => n + (s.persons ?? 0), 0);
 
-  const pick = (tb: LayoutTable) => { if (data?.status[tb.id]) setBusy(tb); else nav(`/new?hall=${hall}&table=${tb.id}`); };
-  const free = async () => {
-    if (!busy || !(await confirm({ title: t('tables.free'), message: t('tables.freeConfirm', { table: busy.label }) }))) return;
-    try { await api(`/tables/${busy.id}/free`, { method: 'POST' }); setBusy(null); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
+  const pick = (tb: LayoutTable) => { if (data && slotsAt(data.status, tb.id).length) setBusy(tb); else nav(`/new?hall=${hall}&table=${tb.id}`); };
+  const free = async (s: TableSlot) => {
+    if (!busy || !(await confirm({ title: t('tables.free'), message: t('tables.freeConfirm', { table: partName(s) }) }))) return;
+    try { await api(`/tables/${s.key}/free`, { method: 'POST' }); if (slots.length <= 1) setBusy(null); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
   };
 
   if (loading && !data) return <Loader label={t('loader.loading')} />;
@@ -110,19 +116,101 @@ function TableStep({ hall }: { hall: PriceCategory }) {
       <p className="text-sm text-muted mb-2">{t('tables.pickHint')}</p>
       {data && <FloorPlan hall={hall} data={data} isAdmin={isAdmin} userId={user?.id ?? ''} onTable={pick} onSaved={() => void reload(true)} />}
 
-      <Modal open={!!busy} onClose={() => setBusy(null)} title={busy ? `${t('common.table')} ${busy.label} · ${t('tables.occupied')}` : ''}>
-        {busy && info && <div className="grid gap-2" data-testid="busy-table">
-          <p className="text-muted">{t('tables.busyInfo', { n: info.orderNo, name: info.waiterName })}</p>
-          {canOpen && <button className="btn-primary" onClick={() => nav(`/orders/${info.orderId}`)} data-testid="busy-open-bill">🧾 {t('tables.viewBill')}</button>}
-          {canOpen && <button className="btn-ghost bg-white" onClick={() => nav(`/new?add=${info.orderId}&bill=${info.orderNo}&hall=${hall}`)}>＋ {t('bill.addItem')}</button>}
-          <button className="btn-ghost bg-white" onClick={free} data-testid="busy-free">✅ {t('tables.free')}</button>
+      <Modal open={!!busy && !!slots.length} onClose={() => setBusy(null)} title={busy ? `${t('common.table')} ${busy.label} · ${t('tables.seats', { n: busy.seats })}` : ''}>
+        {busy && <div className="grid gap-2" data-testid="busy-table">
+          {slots[0]?.group && <div className="rounded-xl px-3 py-2 text-sm font-bold text-white" style={{ background: MERGE_COLOR }} data-testid="busy-merged">🔗 {t('tables.mergedWith', { tables: slots[0].group })}</div>}
+          {slots.length > 1 && <p className="text-sm font-semibold text-muted">✂ {t('tables.splitInto', { n: slots.length })}{persons ? ` · 👥 ${t('tables.persons', { n: persons })} / ${busy.seats}` : ''}</p>}
+          {slots.map((s) => (
+            <div key={s.key} className={`rounded-xl border-2 bg-white p-3 ${s.waiterId === user?.id ? 'border-accent' : 'border-line'}`} data-testid={`part-${s.seat}`}>
+              <div className="flex items-center gap-3">
+                {/* Big part letter = what the waiter tells the customer / writes on the bill */}
+                {slots.length > 1 && <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink text-xl font-extrabold text-white">{s.seat}</span>}
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold truncate">{t('tables.busyInfo', { n: s.orderNo, name: s.waiterName })}</div>
+                  {(s.seatName || s.persons) && <div className="text-sm text-muted truncate">{[s.persons ? `👥 ${t('tables.persons', { n: s.persons })}` : '', s.seatName].filter(Boolean).join(' · ')}</div>}
+                </div>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4 [&>button]:!min-h-10 [&>button]:text-sm">
+                {canOpen(s) && <button className="btn-primary" onClick={() => nav(`/orders/${s.orderId}`)} data-testid="busy-open-bill">🧾 {t('tables.viewBill')}</button>}
+                {canOpen(s) && <button className="btn-ghost bg-white" onClick={() => nav(`/new?add=${s.orderId}&bill=${s.orderNo}&hall=${hall}`)} data-testid="busy-add">＋ {t('bill.addItem')}</button>}
+                {canOpen(s) && <button className="btn-ghost bg-white" onClick={() => setMergeFrom(s)} data-testid="busy-merge">🔗 {t('tables.merge')}</button>}
+                <button className="btn-ghost bg-white" onClick={() => free(s)} data-testid="busy-free">✅ {t('tables.freeShort')}</button>
+              </div>
+            </div>
+          ))}
+          {/* Split table: another group at the same table gets its own bill */}
+          <button className="btn-ghost w-full border-2 border-dashed border-primary bg-primary-soft/40 text-primary font-bold" disabled={!nextPart}
+            onClick={() => nav(`/new?hall=${hall}&table=${busy.id}&split=1`)} data-testid="split-new">
+            ✂ {nextPart ? t('tables.splitNew', { part: `${busy.label}-${nextPart}` }) : t('tables.splitFull')}</button>
+          <p className="text-xs text-muted">{t('tables.splitHint')}</p>
         </div>}
       </Modal>
+      {mergeFrom && data && <MergeModal hall={hall} data={data} from={mergeFrom} isAdmin={isAdmin} userId={user?.id ?? ''}
+        onClose={() => setMergeFrom(null)} onDone={() => { setMergeFrom(null); setBusy(null); void reload(true); }} />}
     </div>
   );
 }
 
-function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: string }) {
+/** Merge tables: pick other open bills (moved into this bill) and/or free tables (joined to it). Same hall only. */
+function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
+  hall: PriceCategory; data: TablesData; from: TableSlot; isAdmin: boolean; userId: string; onClose: () => void; onDone: () => void;
+}) {
+  const { t } = useI18n();
+  const { toast, errorText } = useUi();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [saving, setSaving] = useState(false);
+  const tables = [...data.layout.halls[hall].tables].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  type Opt = { key: string; label: string; sub: string; free: boolean; locked: boolean };
+  const opts = new Map<string, Opt>();
+  const fromTables: string[] = [];
+  for (const tb of tables) {
+    const ss = slotsAt(data.status, tb.id);
+    if (!ss.length) { opts.set(`t:${tb.id}`, { key: `t:${tb.id}`, label: tb.label, sub: t('tables.available'), free: true, locked: false }); continue; }
+    for (const s of ss) {
+      const label = ss.length > 1 ? `${tb.label}-${s.seat}` : tb.label;
+      if (s.orderId === from.orderId) { fromTables.push(label); continue; }
+      const k = `o:${s.orderId}`, prev = opts.get(k); // a merged bill covers several tables → one tile
+      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `#${s.orderNo} · ${s.waiterName}`, free: false, locked: !isAdmin && s.waiterId !== userId });
+    }
+  }
+  const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const result = [...fromTables, ...[...opts.values()].filter((o) => picked.has(o.key)).map((o) => o.label)].join('+');
+  const save = async () => {
+    setSaving(true);
+    try {
+      const ids = (pre: string) => [...picked].filter((k) => k.startsWith(pre)).map((k) => k.slice(2));
+      await api(`/orders/${from.orderId}/merge`, { method: 'POST', body: { orders: ids('o:'), tables: ids('t:') }, noQueue: true });
+      toast(t('tables.mergedDone', { tables: result }), 'success');
+      onDone();
+    } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+  };
+  return (
+    <Modal open onClose={() => !saving && onClose()} title={`🔗 ${t('tables.mergeTitle', { n: from.orderNo, table: fromTables.join('+') })}`}
+      footer={<><button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
+        <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-confirm">{saving ? <Spinner /> : '🔗'} {t('tables.merge')}</button></>}>
+      <p className="text-sm text-muted mb-2">{t('tables.mergeHint')}</p>
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" data-testid="merge-options">
+        {[...opts.values()].map((o) => {
+          const on = picked.has(o.key);
+          return (
+            <button key={o.key} disabled={o.locked} onClick={() => toggle(o.key)} aria-pressed={on} data-testid={`merge-${o.label}`}
+              className={`relative rounded-xl border-2 p-2 text-left transition active:scale-95 disabled:opacity-40 ${on ? 'text-white shadow' : o.free ? 'border-secondary/50 bg-secondary-soft' : 'border-primary/40 bg-primary-soft'}`}
+              style={on ? { background: MERGE_COLOR, borderColor: MERGE_COLOR } : undefined}>
+              {on && <span className="absolute right-1.5 top-1 text-sm font-extrabold">✓</span>}
+              <span className="block text-lg font-extrabold leading-tight">{o.label}</span>
+              <span className={`block truncate text-[11px] font-semibold ${on ? 'text-white/90' : 'text-muted'}`}>{o.sub}</span>
+            </button>
+          );
+        })}
+      </div>
+      {!opts.size && <p className="text-center text-muted">{t('tables.mergeNone')}</p>}
+      {picked.size > 0 && <div className="mt-3 rounded-xl px-3 py-2 text-sm font-bold text-white" style={{ background: MERGE_COLOR }} data-testid="merge-result">
+        {t('tables.mergeResult', { n: from.orderNo, tables: result })}</div>}
+    </Modal>
+  );
+}
+
+function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory; tableId?: string; split?: boolean }) {
   const [sp] = useSearchParams();
   const addTo = sp.get('add');
   // Each hall has its own menu (items + prices). Adding to a bill uses that bill's hall (passed in the URL).
@@ -134,9 +222,15 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
   const menu = useApi<MenuData>('/menu', undefined, { cache: true });
   const tables = useApi<TablesData>(tableId ? '/tables' : null, undefined, { cache: true });
   const tableLabel = (hall && tables.data?.layout.halls[hall].tables.find((x) => x.id === tableId)?.label) ?? '';
+  // Adding to a bill: its current amount is shown first, the new items are added on top.
+  const prev = useApi<Order>(addTo ? `/orders/${addTo}` : null);
+  const prevTotal = prev.data?.status === 'cancelled' ? 0 : prev.data?.total ?? 0;
+  // Who sits here (split table: which bill is whose). Optional.
+  const [persons, setPersons] = useState(0);
+  const [seatName, setSeatName] = useState('');
   const [catId, setCatId] = useState('');
   const [q, setQ] = useState('');
-  const draftKey = addTo ? `srbh.draft.add.${addTo}` : `srbh.draft.${hall}.${tableId || NO_TABLE}`;
+  const draftKey = addTo ? `srbh.draft.add.${addTo}` : `srbh.draft.${hall}.${tableId || NO_TABLE}${split ? '.split' : ''}`;
   // Items carried over when the chosen table was taken by someone else meanwhile.
   const [lines, setLines] = useState<Line[]>(() => {
     try {
@@ -193,12 +287,12 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
         finish(`/orders/${addTo}`);
         return;
       }
-      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId }) });
+      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId, split, persons, seatName }) });
       setDoneMsg(t('anim.orderDone', { bill: r.order.billNo })); await pause(900);
       finish(`/orders/${r.order.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 0 && !addTo) {
-        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total });
+        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total, split, persons, seatName });
         toast(t('order.savedOffline'), 'info');
         finish(`/orders?print=${idem.current}`);
       } else if (e instanceof ApiError && e.status === 409 && !addTo) { // table taken meanwhile → choose again, keep the items
@@ -217,7 +311,8 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
   if (menu.loading && !menu.data) return <Loader label={t('loader.menu')} />;
   if (menu.error && !menu.data) return <div className="card p-6 text-center"><p className="mb-3">{errorText(menu.error)}</p><button className="btn-primary" onClick={() => menu.reload()}>{t('common.retry')}</button></div>;
 
-  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}` : t('tables.noTable')].join(' · ') : addTo ? t(`hall.${priceHall}`) : '';
+  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}${split ? ` · ✂ ${t('tables.splitOrder')}` : ''}` : t('tables.noTable')].join(' · ')
+    : addTo ? [t(`hall.${priceHall}`), prev.data?.tableLabel ? `${t('common.table')} ${prev.data.tableLabel}` : ''].filter(Boolean).join(' · ') : '';
   return (
     <div className="pb-24 md:pb-28">
       <div className="flex items-center gap-2 mb-4">
@@ -282,8 +377,10 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
       <div className="fixed inset-x-0 bottom-[var(--bottom-bar)] md:bottom-0 md:left-[var(--sidebar-w)] z-20 border-t border-line bg-card/95 backdrop-blur p-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_20px_rgba(43,29,20,.08)]">
         <div className="mx-auto max-w-6xl flex items-center gap-3">
           <div className="flex-1 min-w-0">
-            <div className="text-sm text-muted">{lines.length ? t('order.itemsCount', { n: lines.reduce((s, l) => s + l.quantity, 0) }) : t('order.empty')}</div>
-            <div className="text-2xl font-bold tabular-nums" data-testid="cart-total">{inr(total)}</div>
+            <div className="text-sm text-muted truncate">{addTo && prev.data
+              ? <span data-testid="cart-prev">{t('order.prevBill')} <b className="tabular-nums text-ink">{inr(prevTotal)}</b>{lines.length ? <> + {t('order.newItems')} <b className="tabular-nums text-ink">{inr(total)}</b></> : null}</span>
+              : lines.length ? t('order.itemsCount', { n: lines.reduce((s, l) => s + l.quantity, 0) }) : t('order.empty')}</div>
+            <div className="text-2xl font-bold tabular-nums" data-testid="cart-total">{addTo && prev.loading && !prev.data ? <Spinner /> : inr(total + prevTotal)}</div>
           </div>
           <button className="btn-primary px-6" disabled={!lines.length} onClick={() => setReview(true)}>{t('order.review')} →</button>
         </div>
@@ -313,8 +410,27 @@ function MenuStep({ hall, tableId = '' }: { hall?: PriceCategory; tableId?: stri
               <td className="td text-right tabular-nums">{l.quantity}</td><td className="td text-right tabular-nums">{inr(l.unitPrice)}</td>
               <td className="td text-right tabular-nums">{inr(Math.round(l.unitPrice * 100) * l.quantity / 100)}</td></tr>
           ))}</tbody>
-          <tfoot><tr><td className="td font-bold" colSpan={3}>{t('bill.grandTotal')}</td><td className="td text-right font-bold text-lg tabular-nums">{inr(total)}</td></tr></tfoot>
+          <tfoot>
+            {addTo && prev.data && <>
+              <tr><td className="td" colSpan={3}>{t('order.newItems')}</td><td className="td text-right tabular-nums">{inr(total)}</td></tr>
+              <tr><td className="td" colSpan={3}>{t('order.prevBill')}</td><td className="td text-right tabular-nums">{inr(prevTotal)}</td></tr>
+            </>}
+            <tr><td className="td font-bold" colSpan={3}>{t('bill.grandTotal')}</td><td className="td text-right font-bold text-lg tabular-nums">{inr(total + prevTotal)}</td></tr>
+          </tfoot>
         </table>
+        {/* Table orders: how many persons and who (helps find the right bill when a table is split) */}
+        {!addTo && tableId && <div className="mt-3 grid grid-cols-[auto_1fr] items-end gap-3">
+          <Field label={t('tables.personsLabel')}>
+            <div className="flex items-center gap-1">
+              <button type="button" className="h-11 w-11 rounded-xl border border-line text-xl font-bold disabled:opacity-30" disabled={!persons} onClick={() => setPersons((n) => Math.max(0, n - 1))} aria-label="−">−</button>
+              <span className="w-8 text-center text-xl font-bold tabular-nums" data-testid="persons">{persons || '–'}</span>
+              <button type="button" className="h-11 w-11 rounded-xl border border-line text-xl font-bold" onClick={() => setPersons((n) => Math.min(20, n + 1))} aria-label="+">+</button>
+            </div>
+          </Field>
+          <Field label={`${t('tables.seatName')} (${t('common.optional')})`}>
+            <input className="input" maxLength={30} placeholder={t('tables.seatNamePh')} value={seatName} onChange={(e) => setSeatName(e.target.value)} data-testid="seat-name" />
+          </Field>
+        </div>}
       </Modal>
       <ActionOverlay kind={doneMsg ? 'done' : saving ? 'saving' : null} label={doneMsg || (addTo ? t('anim.addingItems') : t('anim.placing'))} />
     </div>

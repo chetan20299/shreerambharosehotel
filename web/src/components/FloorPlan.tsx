@@ -4,7 +4,10 @@ import { setFocusMode } from '../hooks';
 import { api } from '../services/api';
 import { Field, Modal, Spinner, useUi } from './ui';
 import { FixtureIcon, TableIcon, type TableLook } from './FloorIcons';
-import { FIXTURE_TYPES, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
+
+/** Merged bills (one bill over several tables) are marked in this colour everywhere. */
+export const MERGE_COLOR = '#4F46E5';
+import { FIXTURE_TYPES, slotsAt, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
 
 const SEATS = [2, 4, 6, 8] as const;
 const ZOOMS = [2.25, 2.75, 3.25, 3.75, 4.25, 5, 5.75, 6.5]; // block size in rem (manual zoom, finer steps)
@@ -109,8 +112,8 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     view.fixtures.forEach((x) => m.set(at(x), { kind: 'fixture', item: x }));
     return m;
   }, [view, rot, cols, rows]);
-  const lookOf = (tb: LayoutTable): TableLook => { const b = data.status[tb.id]; return !b ? 'free' : b.waiterId === userId ? 'mine' : 'busy'; };
-  const busyCount = saved.tables.filter((x) => data.status[x.id]).length;
+  const lookOf = (tb: LayoutTable): TableLook => { const s = slotsAt(data.status, tb.id); return !s.length ? 'free' : s.some((b) => b.waiterId === userId) ? 'mine' : 'busy'; };
+  const busyCount = saved.tables.filter((x) => slotsAt(data.status, x.id).length).length;
   const fixtureName = (f: Pick<Fixture, 'type' | 'label'>) => f.label || t(`fixture.${f.type}`);
   const allLabels = () => (draft?.tables ?? []).map((x) => x.label); // numbers are per hall
   const labelTaken = (label: string, id?: string) => (draft?.tables ?? [])
@@ -182,7 +185,7 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     if (!sel || !draft) return;
     if (sel.kind === 'table') {
       const tb = draft.tables.find((x) => x.id === sel.id)!;
-      if (data.status[tb.id]) { toast(t('tables.busyNoDelete', { table: tb.label }), 'error'); return; }
+      if (slotsAt(data.status, tb.id).length) { toast(t('tables.busyNoDelete', { table: tb.label }), 'error'); return; }
       if (!(await confirm({ title: t('tables.deleteConfirm', { table: tb.label }), danger: true, confirmText: t('common.delete') }))) return;
       update((d) => { d.tables = d.tables.filter((x) => x.id !== sel.id); });
     } else update((d) => { d.fixtures = d.fixtures.filter((x) => x.id !== sel.id); });
@@ -227,14 +230,18 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     const hit = cellMap.get(`${x}:${y}`);
     const style = { gridColumn: x + 1, gridRow: y + 1 };
     if (hit?.kind === 'table') {
-      const tb = hit.item, look = lookOf(tb), busy = data.status[tb.id];
+      const tb = hit.item, look = lookOf(tb), slots = edit ? [] : slotsAt(data.status, tb.id), busy = slots[0];
+      const split = slots.length > 1, group = busy?.group;
       cells.push(
-        <button key={`t${tb.id}`} style={style} data-testid={`table-${tb.label}`} onClick={() => (edit ? tapCell(x, y) : onTable(tb))}
-          aria-label={`${t('common.table')} ${tb.label} · ${t('tables.seats', { n: tb.seats })} · ${busy ? `${t('tables.occupied')} · ${busy.waiterName}` : t('tables.available')}`}
+        <button key={`t${tb.id}`} style={{ ...style, ...(group ? { outline: `2px dashed ${MERGE_COLOR}`, outlineOffset: -1 } : {}) }} data-testid={`table-${tb.label}`} onClick={() => (edit ? tapCell(x, y) : onTable(tb))}
+          aria-label={`${t('common.table')} ${tb.label} · ${t('tables.seats', { n: tb.seats })} · ${busy ? `${t('tables.occupied')} · ${busy.waiterName}` : t('tables.available')}${split ? ` · ${t('tables.splitInto', { n: slots.length })}` : ''}${group ? ` · ${t('tables.mergedWith', { tables: group })}` : ''}`}
           className={`relative rounded-xl p-0.5 ${roomy ? 'pb-2.5' : ''} transition active:scale-95 ${sel?.id === tb.id ? 'ring-4 ring-primary bg-primary-soft' : 'hover:bg-white/80'}`}>
           <span className="plan-shadow block h-full w-full"><TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} /></span>
-          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold text-muted truncate px-0.5">
-            {edit ? t('tables.seats', { n: tb.seats }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : t('tables.available')}</span>}
+          {/* Split table: its part letters; merged bill: link badge */}
+          {split && <span className="absolute -top-1 -right-1 z-10 whitespace-nowrap rounded-full bg-ink px-1 text-[10px] font-extrabold leading-4 text-white shadow" title={slots.map((p) => p.seat).join(' · ')} data-testid="split-badge">✂{slots.length}</span>}
+          {group && <span className="absolute -top-1 -left-1 z-10 grid h-5 w-5 place-items-center rounded-full text-[11px] text-white shadow" style={{ background: MERGE_COLOR }} data-testid="merge-badge">🔗</span>}
+          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold truncate px-0.5" style={{ color: group ? MERGE_COLOR : undefined }}>
+            {edit ? t('tables.seats', { n: tb.seats }) : group ? `🔗 ${group}` : split ? t('tables.splitInto', { n: slots.length }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : <span className="text-muted">{t('tables.available')}</span>}</span>}
         </button>,
       );
     } else if (hit?.kind === 'fixture' && hit.item.type === 'wall') {
@@ -361,6 +368,8 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
       {!edit && (
         <div className="mt-2 flex flex-wrap gap-1.5 text-xs sm:text-sm [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-white [&>span]:py-0.5 [&>span]:pl-1 [&>span]:pr-2.5">
           {(['free', 'mine', 'busy'] as const).map((s) => <span key={s} className="flex items-center gap-1.5"><span className="h-6 w-6"><TableIcon look={s} label="" seats={4} /></span>{t(`tables.look.${s}`)}</span>)}
+          <span className="flex items-center gap-1.5"><span className="rounded-full bg-ink px-1 text-[10px] font-extrabold leading-4 text-white">✂2</span>{t('tables.look.split')}</span>
+          <span className="flex items-center gap-1.5"><span className="grid h-5 w-5 place-items-center rounded-full text-[11px] text-white" style={{ background: MERGE_COLOR }}>🔗</span>{t('tables.look.merged')}</span>
           {[...new Set(saved.fixtures.filter((f) => f.type !== 'wall').map((f) => f.type))].map((ft) => (
             <span key={ft} className="flex items-center gap-1.5"><span className="h-6 w-6"><FixtureIcon type={ft} /></span>{t(`fixture.${ft}`)}</span>))}
         </div>

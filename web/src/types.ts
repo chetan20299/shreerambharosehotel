@@ -26,7 +26,23 @@ export interface LayoutTable { id: string; label: string; seats: 2 | 4 | 6 | 8; 
 export interface Fixture { id: string; type: FixtureType; x: number; y: number; label?: string }
 export interface HallLayout { cols: number; rows: number; tables: LayoutTable[]; fixtures: Fixture[] }
 export interface Layout { halls: Record<PriceCategory, HallLayout> }
-export interface TableBusy { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string | null }
+/** One open order on a table. Status keys: `<tableId>` = part A, `<tableId>__B` = part B … (split table). */
+export interface TableBusy {
+  orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string | null;
+  /** Split table: persons in this part and who they are (name / remark). */
+  persons?: number; seatName?: string;
+  /** Merged bill: all its tables, e.g. "3+5". */
+  group?: string;
+}
+export interface TableSlot extends TableBusy { key: string; seat: string }
+/** Split parts are lettered A, B, C … (at most one per seat). */
+export const PARTS = 'ABCDEFGH';
+export const slotKey = (tableId: string, seat: string) => (seat === 'A' ? tableId : `${tableId}__${seat}`);
+/** Open orders on one table, part A first. */
+export const slotsAt = (status: Record<string, TableBusy>, tableId: string): TableSlot[] => Object.entries(status)
+  .filter(([k]) => k === tableId || k.startsWith(`${tableId}__`))
+  .map(([key, v]) => ({ ...v, key, seat: key === tableId ? 'A' : key.slice(tableId.length + 2) }))
+  .sort((a, b) => a.seat.localeCompare(b.seat));
 export interface TablesData { layout: Layout; status: Record<string, TableBusy> }
 
 export interface OrderItem {
@@ -43,6 +59,10 @@ export interface Order {
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
   /** Guest bill: guest's name / remark (optional). */
   guestName?: string;
+  /** Split table: persons in this part and who they are. */
+  persons?: number; seatName?: string;
+  /** Merged bill: every table it covers (tableId = the first one). */
+  tableIds?: string[];
 }
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number }
 export interface Summary {

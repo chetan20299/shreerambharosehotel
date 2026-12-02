@@ -47,13 +47,15 @@ service cloud.firestore {
       allow update: if admin()
         // waiter edits their own bill: items, discount, payment (cash/online), guest bill; never the waiter, print count or cancel
         || (staff() && resource.data.waiterId == uname() && resource.data.status != 'cancelled'
-            && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'guestName', 'payment', 'paidAt'])
+            && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'guestName', 'payment', 'paidAt', 'tableLabel', 'tableIds', 'persons'])
             && request.resource.data.status in ['confirmed', resource.data.status]
             && request.resource.data.get('discount', 0) is number && request.resource.data.get('discount', 0) >= 0)
         // any staff phone (e.g. the print station) marks a bill as printed
         || (staff() && resource.data.status != 'cancelled' && changes(['status', 'printCount', 'lastPrintedAt'])
             && request.resource.data.status == 'billed');
-      allow delete: if admin();
+      // waiter: own unprinted open bill merged into another bill of theirs (Merge tables)
+      allow delete: if admin() || (staff() && resource.data.waiterId == uname() && resource.data.status == 'confirmed'
+        && resource.data.get('printCount', 0) == 0);
     }
     // Daily hotel expenses: everyone adds their own; admin sees/deletes all, a waiter only their own.
     match /expenses/{id} {

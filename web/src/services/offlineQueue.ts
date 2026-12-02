@@ -12,6 +12,8 @@ export interface PendingOrder {
   idempotencyKey: string; waiterId: string; waiterName: string; hall?: 'ac' | 'nonac'; tableId: string; tableLabel: string; createdAt: string;
   items: { menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }[];
   total: number; error?: string; printed?: boolean;
+  /** Split table part (another group at a busy table) + persons / name. */
+  split?: boolean; persons?: number; seatName?: string;
 }
 const KEY = 'srbh.pendingOrders';
 const listeners = new Set<() => void>();
@@ -31,8 +33,8 @@ export const markPendingPrinted = (key: string) => {
 };
 export const removePending = (key: string) => save(getPending().filter((x) => x.idempotencyKey !== key));
 
-export const toOrderBody = (p: Pick<PendingOrder, 'idempotencyKey' | 'items'> & { hall?: 'ac' | 'nonac'; tableId?: string }, offline?: { createdAt: string }) => ({
-  idempotencyKey: p.idempotencyKey, ...(p.hall ? { hall: p.hall } : {}), ...(p.tableId ? { tableId: p.tableId } : {}),
+export const toOrderBody = (p: Pick<PendingOrder, 'idempotencyKey' | 'items' | 'split' | 'persons' | 'seatName'> & { hall?: 'ac' | 'nonac'; tableId?: string }, offline?: { createdAt: string }) => ({
+  idempotencyKey: p.idempotencyKey, ...(p.hall ? { hall: p.hall } : {}), ...(p.tableId ? { tableId: p.tableId, split: p.split || undefined, persons: p.persons || undefined, seatName: p.seatName || undefined } : {}),
   items: p.items.map((i) => ({ menuItemId: i.menuItemId, quantity: i.quantity, unitPrice: i.type === 'custom' ? i.unitPrice : undefined, description: i.description || undefined })),
   ...(offline ? { offline: true, clientCreatedAt: offline.createdAt } : {}),
 });

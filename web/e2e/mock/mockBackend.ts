@@ -12,7 +12,7 @@ interface DB {
   users: User[]; me: string | null; seq: Record<string, number>; orders: Order[];
   menu: { categories: { id: string; name: string; active: boolean; sort: number }[]; items: (MenuItem & { categoryId: string; description: string; sort: number })[] };
   layout: { halls: Record<'ac' | 'nonac', { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] }> };
-  status: Record<string, { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string }>;
+  status: Record<string, { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string; persons?: number; seatName?: string; group?: string }>;
   cash: { date: string; shift: number; amount: number; byName: string }[];
   expenses: { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string }[];
   settings: Json;
@@ -161,16 +161,19 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'POST /orders') {
     const u = me(); const hall = b.hall === 'ac' ? 'ac' : 'nonac'; const d = istToday(), { time } = now();
     const tb = db.layout.halls[hall].tables.find((t) => t.id === b.tableId);
-    if (tb && db.status[tb.id]) fail(409, `Table ${tb.label} is occupied. Choose another table.`);
+    const taken = tb ? Object.keys(db.status).filter((k) => k === tb.id || k.startsWith(`${tb.id}__`)) : [];
+    const seat = b.split && tb ? [...'ABCDEFGH'.slice(0, tb.seats)].find((l) => !taken.includes(l === 'A' ? tb.id : `${tb.id}__${l}`)) ?? fail(409, 'All parts in use') : 'A';
+    if (tb && !b.split && taken.length) fail(409, `Table ${tb.label} is occupied. Choose another table.`);
+    const slot = tb ? (seat === 'A' ? tb.id : `${tb.id}__${seat}`) : '';
     const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined, description: l.description as string | undefined })), mm(), hall);
     const seq = (db.seq[d] = (db.seq[d] ?? 0) + 1);
-    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb?.label ?? '',
-      items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
+    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : tb.label) : '',
+      persons: Number(b.persons) || undefined, seatName: (b.seatName as string) || undefined, items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
     db.orders.unshift(o);
-    if (tb) db.status[tb.id] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString() };
+    if (tb) db.status[slot] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString(), persons: o.persons, seatName: o.seatName };
     return { order: o };
   }
-  if ((x = path.match(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle))?$/))) {
+  if ((x = path.match(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle|merge))?$/))) {
     const u = me(); const o = mine(u).find((v) => v.id === x![1]) ?? fail(404, 'Order not found');
     const i = db.orders.indexOf(o);
     if (!x[2] && method === 'GET') return o;
@@ -178,7 +181,21 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     if (x[2] === 'items') { const { items } = mergeItems(o.items, buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined })), mm(), o.priceCategory).items); next = { ...o, items, ...priceOrder(items, o.discount ?? 0, !!o.guest), status: 'confirmed' }; }
     if (!x[2] && method === 'PUT') { const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice) })), mm(), o.priceCategory, { override: true, allowInactive: true }); next = { ...o, items, ...priceOrder(items, Number(b.discount ?? 0), !!o.guest) }; }
     if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, o.discount ?? 0, guest), guest, guestName: guest ? String(b.guestName ?? o.guestName ?? '') : '', payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
-    if (x[2] === 'printed') { next = { ...o, status: 'billed', printCount: (o.printCount ?? 0) + 1 }; if (db.status[o.tableId]?.orderId === o.id) delete db.status[o.tableId]; }
+    if (x[2] === 'printed') { next = { ...o, status: 'billed', printCount: (o.printCount ?? 0) + 1 }; for (const k of Object.keys(db.status)) if (db.status[k]!.orderId === o.id) delete db.status[k]; }
+    if (x[2] === 'merge') {
+      const srcs = db.orders.filter((v) => (b.orders as string[]).includes(v.id));
+      let items = o.items; for (const v of srcs) items = mergeItems(items, v.items).items;
+      const lay = db.layout.halls[o.priceCategory ?? 'nonac'].tables;
+      const tableIds = [...new Set([o.tableId, ...srcs.map((v) => v.tableId), ...(b.tables as string[])])];
+      const tableLabel = tableIds.map((t) => lay.find((l) => l.id === t)?.label).join('+');
+      next = { ...o, items, ...priceOrder(items, o.discount ?? 0, !!o.guest), tableIds, tableLabel };
+      const entry = { ...Object.values(db.status).find((e) => e.orderId === o.id)!, group: tableLabel };
+      for (const k of Object.keys(db.status)) if (db.status[k]!.orderId === o.id || srcs.some((v) => v.id === db.status[k]!.orderId)) db.status[k] = entry;
+      for (const t of b.tables as string[]) db.status[t] = entry;
+      db.orders = db.orders.filter((v) => !srcs.includes(v));
+      db.orders[db.orders.indexOf(o)] = next;
+      return next;
+    }
     if (x[2] === 'cancel') next = { ...o, status: 'cancelled', cancelReason: String(b.reason) };
     applyToDay(undefined, o, next);
     db.orders[i] = next;
