@@ -61,6 +61,7 @@ export default function DashboardPage() {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <Stat icon="🧾" label={t('dash.bills')} value={s.orderCount} hint={s.cancelledCount ? t('reports.cancelledNote', { n: s.cancelledCount }) : undefined} />
               <Stat icon="🍽️" label={t('dash.thalis')} value={s.thaliCount} tone="secondary" />
+              <Stat icon="🥡" label={t('parcel.count')} value={s.parcelCount ?? 0} tone="accent" hint={t('parcel.countHint', { amount: inr(s.parcelAmount ?? 0) })} testId="stat-parcel" />
               <Stat icon="🏷️" label={t('bill.discount')} value={inr(s.discountAmount ?? 0)} tone="error" hint={t('dash.discountHint', { n: s.discountOrders ?? 0, th: s.discountThalis ?? 0 })} testId="stat-discount" />
               <Stat icon="🎁" label={t('bill.guest')} value={inr(s.guestAmount ?? 0)} tone="accent" hint={t('dash.guestHint', { n: s.guestCount ?? 0 })} testId="stat-guest" />
               <Stat icon="➗" label={t('dash.avgBill')} value={inr(avg)} hint={t('dash.avgHint')} />

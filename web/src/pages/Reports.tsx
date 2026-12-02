@@ -94,6 +94,7 @@ export default function ReportsPage() {
             <Stat label={t('pay.online')} value={inr(s.onlineAmount ?? 0)} tone="secondary" />
             <Stat label={t('bill.discount')} value={inr(s.discountAmount ?? 0)} tone="error" hint={t('dash.discountHint', { n: s.discountOrders ?? 0, th: s.discountThalis ?? 0 })} />
             <Stat label={t('bill.guest')} value={inr(s.guestAmount ?? 0)} tone="accent" hint={t('dash.guestHint', { n: s.guestCount ?? 0 })} />
+            <Stat label={`🥡 ${t('parcel.count')}`} value={s.parcelCount ?? 0} tone="accent" hint={t('parcel.countHint', { amount: inr(s.parcelAmount ?? 0) })} />
             <Stat label={t('reports.extra')} value={inr(s.extraAmount)} tone="accent" />
             <Stat label={t('reports.collection')} value={inr(s.totalAmount)} tone="primary" />
           </div>

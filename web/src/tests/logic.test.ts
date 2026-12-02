@@ -9,6 +9,7 @@ import { toCsv, toJson, reportFileName } from '../exports';
 import { cartTotal, validExtra } from '../pages/OrderEntry';
 import { nextTableLabel, rotPt, unrotPt } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
+import { summarize } from '../../../functions/src/orders';
 import { priceFor, slotKey, slotsAt, type Order, type Settings, type TableBusy } from '../types';
 
 const order: Order = {
@@ -167,5 +168,14 @@ describe('split tables', () => {
     expect(slotKey('t1', 'A')).toBe('t1');
     expect(slotsAt(status, 't1').map((s) => `${s.seat}${s.orderNo}`)).toEqual(['A1', 'B2', 'C3']); // t10 is another table
     expect(slotsAt(status, 't2')).toEqual([]);
+  });
+});
+
+describe('parcel bills', () => {
+  it('are counted separately and stay inside total and gross', () => {
+    const base = { id: 'x', billNo: '1', date: '2026-12-02', time: '12:00', waiterId: 'w', waiterName: 'W', tableId: '', tableLabel: '', createdAt: '', status: 'billed' as const,
+      items: [{ menuItemId: 'm', name: 'Thali', type: 'fixed' as const, isThali: true, quantity: 1, unitPrice: 100, amount: 100, description: '' }] };
+    const s = summarize([{ ...base, total: 100, subtotal: 100 }, { ...base, id: 'p', total: 90, subtotal: 100, discount: 10, parcel: true }, { ...base, id: 'c', total: 100, parcel: true, status: 'cancelled' }]);
+    expect([s.parcelCount, s.parcelAmount, s.totalAmount, s.grossAmount]).toEqual([1, 90, 190, 200]);
   });
 });

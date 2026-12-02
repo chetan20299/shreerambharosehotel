@@ -23,6 +23,7 @@ export function BillPage() {
   const nav = useNavigate();
   const { data: order, loading, error, reload, setData } = useApi<Order>(`/orders/${id}`);
   const [editing, setEditing] = useState(false);
+  const [discountOnly, setDiscountOnly] = useState(false);
 
   if (loading && !order) return <Loader label={t('loader.loading')} />;
   if (error || !order) return <div className="card p-6 text-center"><p className="mb-3">{error ? errorText(error) : t('bill.notFound')}</p><button className="btn-ghost" onClick={() => nav(-1)}>{t('common.back')}</button></div>;
@@ -31,7 +32,7 @@ export function BillPage() {
   const cancelled = order.status === 'cancelled';
   // Waiters may change items/rates/discount only until the bill is printed; the admin can always correct a bill.
   const canEdit = !cancelled && (isAdmin || !(order.printCount ?? 0));
-  const where = [order.priceCategory ? t(`hall.${order.priceCategory}`) : '', order.tableLabel ? `${(order.tableIds?.length ?? 0) > 1 ? '🔗 ' : ''}${t('common.table')} ${order.tableLabel}` : '',
+  const where = [order.priceCategory ? t(`hall.${order.priceCategory}`) : '', order.tableLabel ? `${(order.tableIds?.length ?? 0) > 1 ? '🔗 ' : ''}${t('common.table')} ${order.tableLabel}` : order.parcel ? `🥡 ${t('parcel.title')}` : '',
     order.persons ? `👥 ${t('tables.persons', { n: order.persons })}` : '', order.seatName ?? ''].filter(Boolean).join(' · ');
 
   return (
@@ -54,15 +55,17 @@ export function BillPage() {
         <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print"><span aria-hidden>✕</span> {t('bill.cancelPrint')}</button>
       </div>
       {!canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
-      {!cancelled && <SettlePanel order={order} onChange={setData} canDiscount={canEdit} onDiscount={() => setEditing(true)} />}
+      {!cancelled && <SettlePanel order={order} onChange={setData} onDiscount={() => (canEdit ? setEditing(true) : setDiscountOnly(true))} />}
       <BillView order={order} onPrinted={() => void reload(true)} />
       {editing && <EditBill order={order} onClose={() => setEditing(false)} onSaved={(o) => { setData(o); setEditing(false); }} />}
+      {/* Printed bill (waiter): items are locked, the discount can still be corrected */}
+      {discountOnly && <EditBill discountOnly order={order} onClose={() => setDiscountOnly(false)} onSaved={(o) => { setData(o); setDiscountOnly(false); }} />}
     </div>
   );
 }
 
 /** Payment (cash / online), guest bill and discount — before or after printing. */
-function SettlePanel({ order, onChange, canDiscount, onDiscount }: { order: Order; onChange: (o: Order) => void; canDiscount: boolean; onDiscount: () => void }) {
+function SettlePanel({ order, onChange, onDiscount }: { order: Order; onChange: (o: Order) => void; onDiscount: () => void }) {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const [busy, setBusy] = useState('');
@@ -102,13 +105,17 @@ function SettlePanel({ order, onChange, canDiscount, onDiscount }: { order: Orde
         <button type="button" onClick={toggleGuest} disabled={!!busy} aria-pressed={!!order.guest} data-testid="guest-toggle"
           className={`btn border !min-h-12 ${order.guest ? 'bg-accent text-ink border-accent' : 'bg-white border-line text-ink'}`}>
           {busy === 'guest' ? <Spinner /> : '🎁'} {order.guest ? t('bill.guestOn') : t('bill.guest')}</button>
-        <button type="button" onClick={onDiscount} disabled={!canDiscount || !!order.guest} data-testid="discount-button"
+        <button type="button" onClick={onDiscount} disabled={!!busy || !!order.guest} data-testid="discount-button"
           className="btn border !min-h-12 bg-white border-line text-ink">🏷️ {order.discount ? `${t('bill.discount')} ${inr(order.discount)}` : t('bill.addDiscount')}</button>
       </div>
       {order.guest && (
-        <div className="flex items-center justify-between gap-2 rounded-xl bg-accent-soft px-3 py-2 text-sm" data-testid="guest-name">
-          <span className="min-w-0"><b>🎁 {t('bill.guestName')}:</b> {order.guestName || <span className="text-muted">{t('bill.guestNoName')}</span>}</span>
-          <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white shrink-0" onClick={() => setGuestForm(order.guestName ?? '')}>✏️ {t('common.edit')}</button>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-accent-soft px-3 py-2 text-sm" data-testid="guest-name">
+          <span className="min-w-0 break-words"><b>🎁 {t('bill.guestName')}:</b> {order.guestName || <span className="text-muted">{t('bill.guestNoName')}</span>}</span>
+          <span className="flex shrink-0 gap-1.5">
+            <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white" onClick={() => setGuestForm(order.guestName ?? '')}>✏️ {t('common.edit')}</button>
+            {/* Tapped guest bill by mistake → undo here (back to a normal, payable bill) */}
+            <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white text-error" disabled={!!busy} onClick={toggleGuest} data-testid="guest-remove">✕ {t('bill.guestRemove')}</button>
+          </span>
         </div>
       )}
       <Modal open={guestForm !== null} onClose={() => setGuestForm(null)} title={`🎁 ${t('bill.guestConfirm')}`}
@@ -132,8 +139,8 @@ function SettlePanel({ order, onChange, canDiscount, onDiscount }: { order: Orde
 
 type EditLine = { key: string; menuItemId: string; name: string; description: string; qty: string; rate: string };
 
-/** Edit a bill before printing: quantity, rate, remove lines, discount (₹ or %). Needs the internet. */
-function EditBill({ order, onClose, onSaved }: { order: Order; onClose: () => void; onSaved: (o: Order) => void }) {
+/** Edit a bill before printing: quantity, rate, remove lines, discount (₹ or %). `discountOnly`: printed bill → only the discount. Needs the internet. */
+function EditBill({ order, onClose, onSaved, discountOnly = false }: { order: Order; onClose: () => void; onSaved: (o: Order) => void; discountOnly?: boolean }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
   const [lines, setLines] = useState<EditLine[]>(() => order.items.map((i, k) => ({ key: String(k), menuItemId: i.menuItemId, name: i.name, description: i.description, qty: String(i.quantity), rate: String(i.unitPrice) })));
@@ -148,7 +155,9 @@ function EditBill({ order, onClose, onSaved }: { order: Order; onClose: () => vo
   const save = async () => {
     setSaving(true);
     try {
-      const r = await api<Order>(`/orders/${order.id}`, { method: 'PUT', noQueue: true, body: {
+      const r = discountOnly
+        ? await api<Order>(`/orders/${order.id}/settle`, { method: 'POST', noQueue: true, body: { discount: discount ? Number(discount) : 0 } })
+        : await api<Order>(`/orders/${order.id}`, { method: 'PUT', noQueue: true, body: {
         items: lines.map((l) => ({ menuItemId: l.menuItemId, quantity: parseQty(l.qty), unitPrice: Number(l.rate), description: l.description || undefined })),
         discount: discount ? Number(discount) : 0,
       } });
@@ -156,11 +165,11 @@ function EditBill({ order, onClose, onSaved }: { order: Order; onClose: () => vo
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (
-    <Modal open onClose={() => !saving && onClose()} title={`✏️ ${t('bill.edit')} · ${t('bill.billNo')} ${order.billNo}`}
+    <Modal open onClose={() => !saving && onClose()} title={discountOnly ? `🏷️ ${t('bill.discount')} · ${t('bill.billNo')} ${order.billNo}` : `✏️ ${t('bill.edit')} · ${t('bill.billNo')} ${order.billNo}`}
       footer={<><button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button className="btn-primary" disabled={!ok || saving} onClick={save} data-testid="edit-save">{saving ? <Spinner /> : '💾'} {t('common.save')}</button></>}>
       <div className="space-y-2" data-testid="edit-bill">
-        {lines.map((l) => (
+        {!discountOnly && lines.map((l) => (
           <div key={l.key} className={`rounded-xl border p-2 ${valid(l) ? 'border-line' : 'border-error'}`}>
             <div className="flex items-start justify-between gap-2">
               <div className="font-semibold min-w-0">{l.name}{l.description ? <span className="text-muted font-normal"> · {l.description}</span> : null}</div>
@@ -190,7 +199,7 @@ function EditBill({ order, onClose, onSaved }: { order: Order; onClose: () => vo
           {discP > 0 && <><dt className="text-muted">{t('bill.discount')}</dt><dd className="text-right text-error">− {inr(discP / 100)}</dd></>}
           <dt className="font-bold text-base">{t('bill.payable')}</dt><dd className="text-right font-bold text-base">{inr(order.guest ? 0 : Math.max(0, subP - discP) / 100)}</dd>
         </dl>
-        <p className="text-xs text-muted">{t('bill.editHelp')}</p>
+        <p className="text-xs text-muted">{discountOnly ? t('bill.discountOnlyHelp') : t('bill.editHelp')}</p>
       </div>
     </Modal>
   );

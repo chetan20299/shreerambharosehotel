@@ -140,6 +140,7 @@ export function OrdersPage() {
                   <div className="min-w-0">
                     <div className="font-bold flex flex-wrap items-center gap-1.5">{t('bill.billNo')} {o.billNo}
                       {o.tableLabel && <span className="chip bg-bg border border-line text-xs !py-0">{t('common.table')} {o.tableLabel}</span>}
+                      {o.parcel && <span className="chip bg-accent-soft text-primary-dark text-xs !py-0">🥡 {t('parcel.title')}</span>}
                       {o.seatName && <span className="chip bg-bg border border-line text-xs !py-0">{o.persons ? `👥 ${o.persons} · ` : ''}{o.seatName}</span>}
                       {o.priceCategory && <span className="text-xs text-muted font-semibold">{o.priceCategory === 'ac' ? '❄️' : '🌀'} {t(`hall.${o.priceCategory}`)}</span>}</div>
                     <div className="text-sm text-muted">{o.date} {o.time.slice(0, 5)} · {o.waiterName} · {o.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}</div>

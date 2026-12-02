@@ -63,12 +63,15 @@ export interface Order {
   persons?: number; seatName?: string;
   /** Merged bill: every table it covers (tableId = the first one). */
   tableIds?: string[];
+  /** Parcel / take-away order (no table). */
+  parcel?: boolean;
 }
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;
   grossAmount?: number; discountAmount?: number; discountOrders?: number; discountThalis?: number;
   guestCount?: number; guestAmount?: number; guestThalis?: number; cashAmount?: number; onlineAmount?: number; unpaidAmount?: number;
+  parcelCount?: number; parcelAmount?: number;
   byItem: { menuItemId: string; name: string; isThali: boolean; type: string; quantity: number; amount: number }[];
   byDay: Bucket[]; byWaiter: Bucket[]; byTable: Bucket[]; byCategory?: Bucket[]; byHour?: Bucket[]; byShift?: Bucket[];
 }

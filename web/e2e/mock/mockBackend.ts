@@ -168,7 +168,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined, description: l.description as string | undefined })), mm(), hall);
     const seq = (db.seq[d] = (db.seq[d] ?? 0) + 1);
     const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : tb.label) : '',
-      persons: Number(b.persons) || undefined, seatName: (b.seatName as string) || undefined, items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
+      persons: Number(b.persons) || undefined, seatName: (b.seatName as string) || undefined, parcel: !tb && !!b.parcel ? true : undefined, items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
     db.orders.unshift(o);
     if (tb) db.status[slot] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString(), persons: o.persons, seatName: o.seatName };
     return { order: o };
@@ -180,7 +180,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     let next: Order = o;
     if (x[2] === 'items') { const { items } = mergeItems(o.items, buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined })), mm(), o.priceCategory).items); next = { ...o, items, ...priceOrder(items, o.discount ?? 0, !!o.guest), status: 'confirmed' }; }
     if (!x[2] && method === 'PUT') { const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: Number(l.unitPrice) })), mm(), o.priceCategory, { override: true, allowInactive: true }); next = { ...o, items, ...priceOrder(items, Number(b.discount ?? 0), !!o.guest) }; }
-    if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, o.discount ?? 0, guest), guest, guestName: guest ? String(b.guestName ?? o.guestName ?? '') : '', payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
+    if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, b.discount === undefined ? o.discount ?? 0 : Number(b.discount), guest), guest, guestName: guest ? String(b.guestName ?? o.guestName ?? '') : '', payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
     if (x[2] === 'printed') { next = { ...o, status: 'billed', printCount: (o.printCount ?? 0) + 1 }; for (const k of Object.keys(db.status)) if (db.status[k]!.orderId === o.id) delete db.status[k]; }
     if (x[2] === 'merge') {
       const srcs = db.orders.filter((v) => (b.orders as string[]).includes(v.id));

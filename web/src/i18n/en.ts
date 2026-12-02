@@ -468,7 +468,7 @@ export const en = {
   'bill.copyHelp': 'Print = desk copy for payment. Print a customer copy only if the customer asks.',
   'bill.edit': 'Edit bill',
   'bill.editHelp': 'Change quantity or rate, remove items, or give a discount. Use "Add item" for new items.',
-  'bill.editLocked': 'Bill already printed — only the admin can change items or discount now.',
+  'bill.editLocked': "Bill already printed — only the admin can change items now. Discount, payment and guest bill can still be changed.",
   'bill.guest': 'Guest bill',
   'bill.guestOn': 'Guest bill ✓',
   'bill.guestConfirm': 'Mark as guest bill?',
@@ -639,6 +639,16 @@ export const en = {
   'tables.mergedDone': "Tables {tables} merged into one bill",
   'tables.look.split': "Split table",
   'tables.look.merged': "Merged tables",
+  'bill.guestRemove': "Remove guest",
+  'bill.discountOnlyHelp': "The bill is already printed: items are locked, but the discount can still be corrected. Reprint the bill after saving.",
+  'tables.viewBillShort': "Bill",
+  'tables.mergeShort': "Merge",
+  'tables.addShort': "Add item",
+  'parcel.title': "Parcel",
+  'parcel.order': "Parcel order",
+  'parcel.hint': "Take-away: menu items + extras, printed as PARCEL",
+  'parcel.count': "Parcels",
+  'parcel.countHint': "{amount} billed (included in income)",
 } as const;
 
 export type Key = keyof typeof en;

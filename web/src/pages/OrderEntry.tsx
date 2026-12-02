@@ -76,6 +76,15 @@ function HallStep() {
             </button>
           );
         })}
+        {/* Parcel / take-away: no table; Non-AC menu and prices */}
+        <button onClick={() => nav(`/new?hall=nonac&table=${NO_TABLE}`)} data-testid="hall-parcel"
+          className="card p-5 text-left flex items-center gap-4 border-2 border-accent/60 hover:border-accent active:scale-[.98] transition sm:col-span-2">
+          <span aria-hidden className="grid place-items-center h-16 w-16 shrink-0 rounded-2xl text-4xl bg-accent-soft">🥡</span>
+          <span className="min-w-0">
+            <span className="block text-2xl font-bold">{t('parcel.title')}</span>
+            <span className="block text-sm font-semibold text-muted">{t('parcel.hint')}</span>
+          </span>
+        </button>
       </div>
     </div>
   );
@@ -110,39 +119,45 @@ function TableStep({ hall }: { hall: PriceCategory }) {
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <BackButton onBack={() => nav('/new')} />
         <h1 className="text-2xl font-bold flex-1 min-w-0">{hall === 'ac' ? '❄️' : '🌀'} {t(`hall.${hall}`)}</h1>
-        <button className="btn-ghost bg-white !min-h-11" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('tables.noTable')}</button>
+        <button className="btn-ghost bg-white !min-h-11" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('parcel.title')}</button>
       </div>
       {staleAt && <div className="mb-3 rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">{t('net.stale', { time: new Date(staleAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) })}</div>}
       <p className="text-sm text-muted mb-2">{t('tables.pickHint')}</p>
       {data && <FloorPlan hall={hall} data={data} isAdmin={isAdmin} userId={user?.id ?? ''} onTable={pick} onSaved={() => void reload(true)} />}
 
-      <Modal open={!!busy && !!slots.length} onClose={() => setBusy(null)} title={busy ? `${t('common.table')} ${busy.label} · ${t('tables.seats', { n: busy.seats })}` : ''}>
-        {busy && <div className="grid gap-2" data-testid="busy-table">
-          {slots[0]?.group && <div className="rounded-xl px-3 py-2 text-sm font-bold text-white" style={{ background: MERGE_COLOR }} data-testid="busy-merged">🔗 {t('tables.mergedWith', { tables: slots[0].group })}</div>}
-          {slots.length > 1 && <p className="text-sm font-semibold text-muted">✂ {t('tables.splitInto', { n: slots.length })}{persons ? ` · 👥 ${t('tables.persons', { n: persons })} / ${busy.seats}` : ''}</p>}
-          {slots.map((s) => (
-            <div key={s.key} className={`rounded-xl border-2 bg-white p-3 ${s.waiterId === user?.id ? 'border-accent' : 'border-line'}`} data-testid={`part-${s.seat}`}>
-              <div className="flex items-center gap-3">
-                {/* Big part letter = what the waiter tells the customer / writes on the bill */}
-                {slots.length > 1 && <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-ink text-xl font-extrabold text-white">{s.seat}</span>}
-                <div className="min-w-0 flex-1">
-                  <div className="font-bold truncate">{t('tables.busyInfo', { n: s.orderNo, name: s.waiterName })}</div>
-                  {(s.seatName || s.persons) && <div className="text-sm text-muted truncate">{[s.persons ? `👥 ${t('tables.persons', { n: s.persons })}` : '', s.seatName].filter(Boolean).join(' · ')}</div>}
-                </div>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4 [&>button]:!min-h-10 [&>button]:text-sm">
-                {canOpen(s) && <button className="btn-primary" onClick={() => nav(`/orders/${s.orderId}`)} data-testid="busy-open-bill">🧾 {t('tables.viewBill')}</button>}
-                {canOpen(s) && <button className="btn-ghost bg-white" onClick={() => nav(`/new?add=${s.orderId}&bill=${s.orderNo}&hall=${hall}`)} data-testid="busy-add">＋ {t('bill.addItem')}</button>}
-                {canOpen(s) && <button className="btn-ghost bg-white" onClick={() => setMergeFrom(s)} data-testid="busy-merge">🔗 {t('tables.merge')}</button>}
-                <button className="btn-ghost bg-white" onClick={() => free(s)} data-testid="busy-free">✅ {t('tables.freeShort')}</button>
-              </div>
-            </div>
-          ))}
-          {/* Split table: another group at the same table gets its own bill */}
-          <button className="btn-ghost w-full border-2 border-dashed border-primary bg-primary-soft/40 text-primary font-bold" disabled={!nextPart}
+      <Modal open={!!busy && !!slots.length} onClose={() => setBusy(null)}
+        title={busy ? <span className="flex flex-wrap items-baseline gap-x-2">{t('common.table')} {busy.label}<span className="text-sm font-semibold text-muted">{t('tables.seats', { n: busy.seats })}{slots.length > 1 ? ` · ✂ ${t('tables.splitInto', { n: slots.length })}` : ''}{persons ? ` · 👥 ${persons}/${busy.seats}` : ''}</span></span> : ''}
+        footer={busy && <div className="w-full">
+          {/* Split table: always visible at the bottom, no scrolling needed */}
+          <button className="btn-ghost w-full !min-h-12 border-2 border-dashed border-primary bg-primary-soft/40 text-primary font-bold" disabled={!nextPart}
             onClick={() => nav(`/new?hall=${hall}&table=${busy.id}&split=1`)} data-testid="split-new">
             ✂ {nextPart ? t('tables.splitNew', { part: `${busy.label}-${nextPart}` }) : t('tables.splitFull')}</button>
-          <p className="text-xs text-muted">{t('tables.splitHint')}</p>
+          {slots.length === 1 && <p className="mt-1 text-xs leading-snug text-muted">{t('tables.splitHint')}</p>}
+        </div>}>
+        {busy && <div className="grid gap-1.5" data-testid="busy-table">
+          {slots[0]?.group && <div className="rounded-xl px-3 py-1.5 text-sm font-bold text-white" style={{ background: MERGE_COLOR }} data-testid="busy-merged">🔗 {t('tables.mergedWith', { tables: slots[0].group })}</div>}
+          {slots.map((s) => {
+            const own = canOpen(s);
+            // Compact part card: who + one row of actions (icon above a short label) → 3–4 parts fit a phone screen
+            const act = 'flex flex-col items-center justify-center gap-0.5 rounded-lg border min-h-12 px-0.5 text-[11px] font-bold leading-tight active:scale-95';
+            return (
+              <div key={s.key} className={`rounded-xl border-2 bg-white p-2 ${s.waiterId === user?.id ? 'border-accent' : 'border-line'}`} data-testid={`part-${s.seat}`}>
+                <div className="flex items-center gap-2">
+                  {slots.length > 1 && <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-lg font-extrabold text-white">{s.seat}</span>}
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="truncate text-sm font-bold">{t('tables.busyInfo', { n: s.orderNo, name: s.waiterName })}</div>
+                    {(s.seatName || s.persons) ? <div className="truncate text-xs text-muted">{[s.persons ? `👥 ${t('tables.persons', { n: s.persons })}` : '', s.seatName].filter(Boolean).join(' · ')}</div> : null}
+                  </div>
+                </div>
+                <div className={`mt-1.5 grid gap-1.5 ${own ? 'grid-cols-4' : 'grid-cols-1'}`}>
+                  {own && <button className={`${act} border-primary bg-primary text-white`} onClick={() => nav(`/new?add=${s.orderId}&bill=${s.orderNo}&hall=${hall}`)} data-testid="busy-add"><span aria-hidden className="text-base">＋</span>{t('tables.addShort')}</button>}
+                  {own && <button className={`${act} border-line bg-white`} onClick={() => nav(`/orders/${s.orderId}`)} data-testid="busy-open-bill"><span aria-hidden className="text-base">🧾</span>{t('tables.viewBillShort')}</button>}
+                  {own && <button className={`${act} border-line bg-white`} style={{ color: MERGE_COLOR }} onClick={() => setMergeFrom(s)} data-testid="busy-merge"><span aria-hidden className="text-base">🔗</span>{t('tables.mergeShort')}</button>}
+                  <button className={`${act} border-line bg-white ${own ? '' : '!flex-row !gap-1.5 !text-sm'}`} onClick={() => free(s)} data-testid="busy-free"><span aria-hidden className="text-base">✅</span>{t('tables.freeShort')}</button>
+                </div>
+              </div>
+            );
+          })}
         </div>}
       </Modal>
       {mergeFrom && data && <MergeModal hall={hall} data={data} from={mergeFrom} isAdmin={isAdmin} userId={user?.id ?? ''}
@@ -185,27 +200,28 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (
-    <Modal open onClose={() => !saving && onClose()} title={`🔗 ${t('tables.mergeTitle', { n: from.orderNo, table: fromTables.join('+') })}`}
-      footer={<><button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
-        <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-confirm">{saving ? <Spinner /> : '🔗'} {t('tables.merge')}</button></>}>
-      <p className="text-sm text-muted mb-2">{t('tables.mergeHint')}</p>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" data-testid="merge-options">
+    <Modal open onClose={() => !saving && onClose()} title={<span className="text-base">🔗 {t('tables.mergeTitle', { n: from.orderNo, table: fromTables.join('+') })}</span>}
+      footer={<>
+        {/* Result stays in view while picking (long table lists scroll above it) */}
+        <div className={`w-full rounded-xl px-3 py-1.5 text-sm font-bold ${picked.size ? 'text-white' : 'bg-bg text-muted'}`} style={picked.size ? { background: MERGE_COLOR } : undefined} data-testid="merge-result">
+          {picked.size ? t('tables.mergeResult', { n: from.orderNo, tables: result }) : t('tables.mergeHint')}</div>
+        <button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
+        <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-confirm">{saving ? <Spinner /> : '🔗'} {t('tables.merge')}{picked.size ? ` (${picked.size})` : ''}</button></>}>
+      <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-4 sm:grid-cols-5" data-testid="merge-options">
         {[...opts.values()].map((o) => {
           const on = picked.has(o.key);
           return (
             <button key={o.key} disabled={o.locked} onClick={() => toggle(o.key)} aria-pressed={on} data-testid={`merge-${o.label}`}
-              className={`relative rounded-xl border-2 p-2 text-left transition active:scale-95 disabled:opacity-40 ${on ? 'text-white shadow' : o.free ? 'border-secondary/50 bg-secondary-soft' : 'border-primary/40 bg-primary-soft'}`}
+              className={`relative min-h-12 rounded-xl border-2 px-2 py-1 text-left transition active:scale-95 disabled:opacity-40 ${on ? 'text-white shadow' : o.free ? 'border-secondary/50 bg-secondary-soft' : 'border-primary/40 bg-primary-soft'}`}
               style={on ? { background: MERGE_COLOR, borderColor: MERGE_COLOR } : undefined}>
               {on && <span className="absolute right-1.5 top-1 text-sm font-extrabold">✓</span>}
-              <span className="block text-lg font-extrabold leading-tight">{o.label}</span>
+              <span className="block truncate text-base font-extrabold leading-tight">{o.label}</span>
               <span className={`block truncate text-[11px] font-semibold ${on ? 'text-white/90' : 'text-muted'}`}>{o.sub}</span>
             </button>
           );
         })}
       </div>
       {!opts.size && <p className="text-center text-muted">{t('tables.mergeNone')}</p>}
-      {picked.size > 0 && <div className="mt-3 rounded-xl px-3 py-2 text-sm font-bold text-white" style={{ background: MERGE_COLOR }} data-testid="merge-result">
-        {t('tables.mergeResult', { n: from.orderNo, tables: result })}</div>}
     </Modal>
   );
 }
@@ -287,12 +303,12 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
         finish(`/orders/${addTo}`);
         return;
       }
-      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId, split, persons, seatName }) });
+      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId, split, persons, seatName, parcel: !tableId }) });
       setDoneMsg(t('anim.orderDone', { bill: r.order.billNo })); await pause(900);
       finish(`/orders/${r.order.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 0 && !addTo) {
-        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total, split, persons, seatName });
+        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total, split, persons, seatName, parcel: !tableId });
         toast(t('order.savedOffline'), 'info');
         finish(`/orders?print=${idem.current}`);
       } else if (e instanceof ApiError && e.status === 409 && !addTo) { // table taken meanwhile → choose again, keep the items
@@ -311,14 +327,14 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   if (menu.loading && !menu.data) return <Loader label={t('loader.menu')} />;
   if (menu.error && !menu.data) return <div className="card p-6 text-center"><p className="mb-3">{errorText(menu.error)}</p><button className="btn-primary" onClick={() => menu.reload()}>{t('common.retry')}</button></div>;
 
-  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}${split ? ` · ✂ ${t('tables.splitOrder')}` : ''}` : t('tables.noTable')].join(' · ')
+  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}${split ? ` · ✂ ${t('tables.splitOrder')}` : ''}` : `🥡 ${t('parcel.title')}`].join(' · ')
     : addTo ? [t(`hall.${priceHall}`), prev.data?.tableLabel ? `${t('common.table')} ${prev.data.tableLabel}` : ''].filter(Boolean).join(' · ') : '';
   return (
     <div className="pb-24 md:pb-28">
       <div className="flex items-center gap-2 mb-4">
         <BackButton onBack={leave} />
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold">{addTo ? `${t('bill.addItem')} · ${t('bill.billNo')} ${sp.get('bill') ?? ''}` : t('tables.newOrder')}</h1>
+          <h1 className="text-2xl font-bold">{addTo ? `${t('bill.addItem')} · ${t('bill.billNo')} ${sp.get('bill') ?? ''}` : hall && !tableId ? `🥡 ${t('parcel.order')}` : t('tables.newOrder')}</h1>
           {where && <div className="text-sm font-semibold text-primary" data-testid="order-where">{where}</div>}
         </div>
       </div>

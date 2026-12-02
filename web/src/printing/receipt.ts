@@ -53,7 +53,8 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
     hr,
     ...(o.billNo === PROVISIONAL ? [{ text: '** PROVISIONAL - NOT SAVED **', bold: true, align: 'center' as const }] : []),
     ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }, ...(o.guestName ? wrap(ascii(`Guest: ${o.guestName}`), w).map((text) => ({ text, bold: true, align: 'center' as const })) : [])] : []),
-    ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : '', w, { bold: true, tall: true }),
+    ...(o.parcel ? [{ text: '*** PARCEL ***', bold: true, tall: true, align: 'center' as const }] : []),
+    ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : o.parcel ? 'PARCEL' : '', w, { bold: true, tall: true }),
     ...pair(`${ddmmyyyy(o.date)} ${o.time.slice(0, 5)}`, o.priceCategory ? HALL[o.priceCategory] : '', w),
     hr,
   ];
@@ -104,6 +105,7 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
     ...row('Online', `Rs.${rs(m.onlineAmount ?? 0)}`, { tall: true }),
     ...((m.unpaidAmount ?? 0) > 0 ? row('Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`) : []),
     ...row(`Guest bills (${m.guestCount ?? 0})`, `Rs.${rs(m.guestAmount ?? 0)}`),
+    ...row(`Parcels (${m.parcelCount ?? 0})`, `Rs.${rs(m.parcelAmount ?? 0)}`),
     ...row(`Discount (${m.discountOrders ?? 0} bills)`, `-Rs.${rs(m.discountAmount ?? 0)}`),
     hr,
     ...row('TOTAL SALES', `Rs.${rs(m.totalAmount)}`, { bold: true, tall: true }),

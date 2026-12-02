@@ -35,6 +35,8 @@ export interface Order {
   guestName?: string;
   /** Split table part: persons + who they are. Merged bill: every table it covers. */
   persons?: number; seatName?: string; tableIds?: string[]; orderNo?: number;
+  /** Parcel / take-away (no table). Counted in all totals like any bill, plus parcelCount/parcelAmount. */
+  parcel?: boolean;
 }
 
 const MAX_PRICE = 100_000;
@@ -110,6 +112,7 @@ const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quant
  *   guestAmount    = items of guest bills (no money taken)
  *   totalAmount    = grossAmount − discountAmount − guestAmount  (money actually billed)
  *   cash + online + unpaid = totalAmount
+ *   parcelCount / parcelAmount = parcel bills and their billed amount (already inside totalAmount / grossAmount)
  */
 export function summarize(orders: Order[]) {
   const live = orders.filter((o) => o.status !== 'cancelled');
@@ -119,7 +122,7 @@ export function summarize(orders: Order[]) {
     b.orders += 1; b.amount += amt; b.thalis = (b.thalis ?? 0) + thalis; b.discount = (b.discount ?? 0) + disc; m.set(key, b);
   };
   const byDay = new Map<string, Bucket>(), byWaiter = new Map<string, Bucket>(), byTable = new Map<string, Bucket>(), byCategory = new Map<string, Bucket>(), byHour = new Map<string, Bucket>(), byShift = new Map<string, Bucket>();
-  let totalP = 0, extraP = 0, thalis = 0, grossP = 0, discP = 0, discOrders = 0, discThalis = 0, guestCount = 0, guestP = 0, guestThalis = 0, cashP = 0, onlineP = 0, unpaidP = 0;
+  let totalP = 0, extraP = 0, thalis = 0, grossP = 0, discP = 0, discOrders = 0, discThalis = 0, guestCount = 0, guestP = 0, guestThalis = 0, cashP = 0, onlineP = 0, unpaidP = 0, parcelCount = 0, parcelP = 0;
   for (const o of live) {
     const guest = !!o.guest;
     const subP = Math.round((o.subtotal ?? o.total) * 100);
@@ -128,6 +131,7 @@ export function summarize(orders: Order[]) {
     const th = thalisIn(o);
     totalP += oP; grossP += subP;
     if (guest) { guestCount++; guestP += subP; guestThalis += th; }
+    if (o.parcel) { parcelCount++; parcelP += oP; }
     if (dP > 0) { discP += dP; discOrders++; discThalis += th; }
     if (oP > 0) { if (o.payment === 'cash') cashP += oP; else if (o.payment === 'online') onlineP += oP; else unpaidP += oP; }
     add(byDay, o.date, o.date, oP, th, dP); add(byWaiter, o.waiterId, o.waiterName, oP, th, dP);
@@ -163,6 +167,8 @@ export function summarize(orders: Order[]) {
     cashAmount: cashP / 100,
     onlineAmount: onlineP / 100,
     unpaidAmount: unpaidP / 100,
+    parcelCount,
+    parcelAmount: parcelP / 100,
     byItem: [...byItem.values()].map(rupees).sort((a, b) => b.amount - a.amount),
     byDay: [...byDay.values()].map(rupees).sort((a, b) => a.key.localeCompare(b.key)),
     byWaiter: [...byWaiter.values()].map(rupees).sort((a, b) => b.amount - a.amount),
@@ -209,7 +215,7 @@ function mergeRows<T extends Row>(a: T[] | undefined, b: T[] | undefined, key: k
   return [...m.values()];
 }
 const SCALARS = ['orderCount', 'cancelledCount', 'totalAmount', 'thaliCount', 'extraAmount', 'grossAmount', 'discountAmount', 'discountOrders',
-  'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount'] as const;
+  'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount', 'parcelCount', 'parcelAmount'] as const;
 const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount'] as const;
 
 /** Adds summary `b` into `a` (both shaped like summarize(); older stored docs may miss newer fields). */

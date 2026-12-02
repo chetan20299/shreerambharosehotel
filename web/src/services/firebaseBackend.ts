@@ -676,6 +676,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const split = !!b.split && !!tableId;
     const persons = tableId ? Math.max(0, Math.min(20, Math.round(Number(b.persons) || 0))) : 0;
     const seatName = tableId ? text(b.seatName, 30) : '';
+    const parcel = !tableId && !!b.parcel; // take-away: printed as PARCEL, counted separately on the dashboard
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
@@ -703,7 +704,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const order = {
         billNo: billNumber(seq), orderNo: seq, date, time, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
         items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
-        offline, conflict: !!busy, priceCategory, ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}),
+        offline, conflict: !!busy, priceCategory, ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}), ...(parcel ? { parcel } : {}),
       };
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
@@ -817,13 +818,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         return { next: { ...cur, items, ...p }, patch: { items: compactItems(items), ...p } };
       });
     }
-    // Payment (cash / online / not yet) and guest bill: before or after printing.
+    // Payment (cash / online / not yet), guest bill on/off and discount: before or after printing (a wrong tap can be undone).
     if (x[2] === 'settle' && method === 'POST') {
       await load();
       const payment = b.payment === undefined ? undefined : b.payment === 'cash' || b.payment === 'online' ? b.payment : null;
       return change((cur) => {
         const guest = b.guest === undefined ? !!cur.guest : !!b.guest;
-        const p = priceOrder(cur.items, cur.discount ?? 0, guest);
+        const discount = b.discount === undefined ? cur.discount ?? 0 : Number(b.discount);
+        const p = priceOrder(cur.items, discount, guest);
         const pay = guest ? null : payment === undefined ? cur.payment ?? null : payment;
         // Guest name / remark: kept only on guest bills.
         const guestName = guest ? (b.guestName === undefined ? cur.guestName ?? '' : text(b.guestName, 60)) : '';
