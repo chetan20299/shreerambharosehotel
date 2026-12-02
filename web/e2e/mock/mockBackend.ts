@@ -114,7 +114,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'PUT /settings') { admin(); db.settings = b; return b; }
   if (key === 'GET /tables') { me(); return { layout: db.layout, status: db.status }; }
   if (key === 'PUT /layout') { admin(); db.layout = b as DB['layout']; return b; }
-  if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { delete db.status[x[1]!]; return { ok: true }; }
+  if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { const oid = db.status[x[1]!]?.orderId; for (const k of Object.keys(db.status)) if (k === x[1] || (b.orderId && db.status[k]!.orderId === b.orderId && oid === b.orderId)) delete db.status[k]; return { ok: true }; }
   if (key === 'GET /opening-cash') { const f = q.from ?? istToday(), t = q.to ?? f; const e = db.cash.filter((c) => inRange(c, f, t)); return { entries: e, total: e.reduce((s, c) => s + c.amount, 0) }; }
   if (key === 'PUT /opening-cash') { const u = me(); const d = String(b.date ?? istToday()), sh = Number(b.shift ?? 1); db.cash = db.cash.filter((c) => !(c.date === d && c.shift === sh)); db.cash.push({ date: d, shift: sh, amount: Number(b.amount), byName: u.displayName }); return { ok: true }; }
   if (key === 'GET /expense-items') return { items: ['Vegetables', 'Milk', 'Gas cylinder', 'Groceries (Kirana)', 'Oil / Ghee', 'Staff salary / Wages', 'Other'], defaults: [] };

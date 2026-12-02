@@ -210,3 +210,18 @@ describe('tables are freed after a bill (print / cancel / delete / manual free)'
     expect(['A', 'B', 'C', 'D'].find((l) => !taken.includes(slotKey('t1', l)))).toBe('A');
   });
 });
+
+describe('manual Free button', () => {
+  const e = (orderId: string) => ({ orderId });
+  it('merged bill: Free on any of its tables frees all of them at once', () => {
+    const st = { t1: e('m'), t2: e('m'), t3: e('m'), t4: e('other') };
+    expect(keysToFree(st, 't2', 'm').sort()).toEqual(['t1', 't2', 't3']);
+  });
+  it('split table: freeing parts one by one; the table is free only after the last part', () => {
+    let st: Record<string, { orderId: string }> = { t1: e('a'), t1__B: e('b'), t1__C: e('c') };
+    const free = (key: string, id: string) => { const ks = keysToFree(st, key, id); st = Object.fromEntries(Object.entries(st).filter(([k]) => !ks.includes(k))); };
+    free('t1__B', 'b'); expect(slotsAt(st as never, 't1').map((s) => s.seat)).toEqual(['A', 'C']);
+    free('t1', 'a'); expect(slotsAt(st as never, 't1').map((s) => s.seat)).toEqual(['C']);
+    free('t1__C', 'c'); expect(slotsAt(st as never, 't1')).toEqual([]);
+  });
+});

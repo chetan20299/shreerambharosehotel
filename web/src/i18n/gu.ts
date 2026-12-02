@@ -656,4 +656,5 @@ export const gu: Record<Key, string> = {
   'parcel.acPrice': "AC ભાવ",
   'parcel.nonacPrice': "Non-AC ભાવ",
   'parcel.dropped': "{n} વસ્તુ આ ભાવમાં મળતી નથી, કાઢી નાખી",
+  'tables.freeMergedConfirm': "જોડેલા બધા ટેબલ {tables} ખાલી કરવા? ગ્રાહક બિલ વગર ગયા હોય ત્યારે જ કરો.",
 };

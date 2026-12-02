@@ -908,7 +908,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     await setDoc(doc(db, 'config/layout'), { ...lay, updatedAt: serverTimestamp() });
     return lay;
   }
-  if ((x = m(/^\/tables\/([\w-]+)\/free$/)) && method === 'POST') { await me(); await freeTable(x[1]!); return { ok: true }; }
+  // Manual free: with the bill's id → every table of that bill (a merged bill frees all its tables; a split part only itself).
+  if ((x = m(/^\/tables\/([\w-]+)\/free$/)) && method === 'POST') { await me(); await freeTable(x[1]!, ID.test(String(b.orderId ?? '')) ? String(b.orderId) : undefined); return { ok: true }; }
 
   // ===== opening cash at the counter =====
   if (key === 'GET /opening-cash') {

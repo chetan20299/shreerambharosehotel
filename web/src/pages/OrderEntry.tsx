@@ -111,8 +111,12 @@ function TableStep({ hall }: { hall: PriceCategory }) {
 
   const pick = (tb: LayoutTable) => { setSelKey(''); if (data && slotsAt(data.status, tb.id).length) setBusy(tb); else nav(`/new?hall=${hall}&table=${tb.id}`); };
   const free = async (s: TableSlot) => {
-    if (!busy || !(await confirm({ title: t('tables.free'), message: t('tables.freeConfirm', { table: partName(s) }) }))) return;
-    try { await api(`/tables/${s.key}/free`, { method: 'POST' }); if (slots.length <= 1) setBusy(null); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
+    // Merged bill: all its tables are freed together. Split part: only this part (the table is free once every part is).
+    if (!busy || !(await confirm({ title: t('tables.free'), message: s.group ? t('tables.freeMergedConfirm', { tables: s.group }) : t('tables.freeConfirm', { table: partName(s) }) }))) return;
+    try {
+      await api(`/tables/${s.key}/free`, { method: 'POST', body: { orderId: s.orderId } });
+      setSelKey(''); if (slots.length <= 1) setBusy(null); void reload(true);
+    } catch (e) { toast(errorText(e), 'error'); }
   };
 
   if (loading && !data) return <Loader label={t('loader.loading')} />;
