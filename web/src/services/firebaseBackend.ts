@@ -25,7 +25,7 @@ import {
   applyToDay, daySummary, shiftOf, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istParts, istToday, istRange, istToUtc, addDays } from '../../../functions/src/time';
-import { PARTS, slotKey, type Expense } from '../types';
+import { PARTS, keysToFree, keysToMerge, slotKey, type Expense } from '../types';
 
 // ---------------- setup ----------------
 const env = import.meta.env;
@@ -207,7 +207,7 @@ async function freeTable(tableId: string, orderId?: string) {
   if (!tableId) return;
   await runTransaction(db, async (tx) => {
     const t = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
-    const keys = orderId ? Object.keys(t).filter((k) => t[k]?.orderId === orderId) : t[tableId] ? [tableId] : [];
+    const keys = keysToFree(t, tableId, orderId);
     if (keys.length) tx.update(TABLES(), Object.fromEntries(keys.map((k) => [`t.${k}`, deleteField()])));
   });
 }
@@ -873,7 +873,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         // Every table of the merged bill now points to it (shown as "3+5" on the floor plan).
         const mine = Object.keys(st).find((k) => st[k]?.orderId === id);
         const entry = busyEntry({ ...(mine ? st[mine] : { orderId: id, orderNo: cur.orderNo, waiterId: cur.waiterId, waiterName: cur.waiterName, since: Timestamp.now() }), persons, group: tableLabel });
-        const keys = [...Object.keys(st).filter((k) => st[k]?.orderId === id || srcIds.includes(st[k]?.orderId)), ...freeIds];
+        const keys = keysToMerge(st, id, srcIds, freeIds);
         tx.update(TABLES(), Object.fromEntries(keys.map((k) => [`t.${k}`, entry])));
         return next;
       });

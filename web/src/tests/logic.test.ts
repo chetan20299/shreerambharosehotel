@@ -10,7 +10,7 @@ import { cartTotal, validExtra } from '../pages/OrderEntry';
 import { nextTableLabel, rotPt, unrotPt } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
 import { summarize } from '../../../functions/src/orders';
-import { priceFor, slotKey, slotsAt, type Order, type Settings, type TableBusy } from '../types';
+import { priceFor, keysToFree, keysToMerge, slotKey, slotsAt, type Order, type Settings, type TableBusy } from '../types';
 
 const order: Order = {
   id: 'abc', billNo: '261115-007', date: '2026-11-15', time: '13:05:09', waiterId: 'ramesh', waiterName: 'Ramesh',
@@ -177,5 +177,36 @@ describe('parcel bills', () => {
       items: [{ menuItemId: 'm', name: 'Thali', type: 'fixed' as const, isThali: true, quantity: 1, unitPrice: 100, amount: 100, description: '' }] };
     const s = summarize([{ ...base, total: 100, subtotal: 100 }, { ...base, id: 'p', total: 90, subtotal: 100, discount: 10, parcel: true }, { ...base, id: 'c', total: 100, parcel: true, status: 'cancelled' }]);
     expect([s.parcelCount, s.parcelAmount, s.totalAmount, s.grossAmount]).toEqual([1, 90, 190, 200]);
+  });
+});
+
+describe('tables are freed after a bill (print / cancel / delete / manual free)', () => {
+  const e = (orderId: string) => ({ orderId });
+  it('single table: printing its bill frees it, other tables stay busy', () => {
+    const st = { t1: e('o1'), t2: e('o2') };
+    expect(keysToFree(st, 't1', 'o1')).toEqual(['t1']);
+  });
+  it('split table: printing part B frees only B; A and C stay busy', () => {
+    const st = { t1: e('a'), t1__B: e('b'), t1__C: e('c') };
+    expect(keysToFree(st, 't1', 'b')).toEqual(['t1__B']);
+    expect(keysToFree(st, 't1', 'a')).toEqual(['t1']);
+  });
+  it('merged bill: printing frees every table of the group, nothing else', () => {
+    let st: Record<string, { orderId: string }> = { t1: e('m'), t2: e('x'), t3__B: e('y'), t5: e('other') };
+    // merge bill x (t2) and split part y (t3-B) + free table t4 into bill m (t1)
+    const keys = keysToMerge(st, 'm', ['x', 'y'], ['t4']);
+    expect(keys.sort()).toEqual(['t1', 't2', 't3__B', 't4']);
+    st = { ...st, ...Object.fromEntries(keys.map((k) => [k, e('m')])) };
+    expect(keysToFree(st, 't1', 'm').sort()).toEqual(['t1', 't2', 't3__B', 't4']);
+  });
+  it('manual Free: exactly that table / part; an already free table is a no-op', () => {
+    const st = { t1: e('a'), t1__B: e('b') };
+    expect(keysToFree(st, 't1__B')).toEqual(['t1__B']);
+    expect(keysToFree(st, 't9')).toEqual([]);
+  });
+  it('a freed split part can be taken again by a new split bill (first free letter)', () => {
+    const st: Record<string, { orderId: string }> = { t1__B: e('b') }; // part A was printed
+    const taken = slotsAt(st as never, 't1').map((s) => s.key);
+    expect(['A', 'B', 'C', 'D'].find((l) => !taken.includes(slotKey('t1', l)))).toBe('A');
   });
 });

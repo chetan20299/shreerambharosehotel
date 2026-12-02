@@ -43,6 +43,12 @@ export const slotsAt = (status: Record<string, TableBusy>, tableId: string): Tab
   .filter(([k]) => k === tableId || k.startsWith(`${tableId}__`))
   .map(([key, v]) => ({ ...v, key, seat: key === tableId ? 'A' : key.slice(tableId.length + 2) }))
   .sort((a, b) => a.seat.localeCompare(b.seat));
+/** Status keys to clear: every table / split part held by `orderId`; without an order, exactly that key (manual "Free"). */
+export const keysToFree = (status: Record<string, { orderId?: string } | undefined>, key: string, orderId?: string) =>
+  orderId ? Object.keys(status).filter((k) => status[k]?.orderId === orderId) : status[key] ? [key] : [];
+/** Status keys that point to the merged bill: its own tables, the tables of the bills merged into it, and joined free tables. */
+export const keysToMerge = (status: Record<string, { orderId?: string } | undefined>, targetId: string, srcIds: string[], freeTableIds: string[]) =>
+  [...Object.keys(status).filter((k) => status[k]?.orderId === targetId || srcIds.includes(status[k]?.orderId ?? '')), ...freeTableIds];
 export interface TablesData { layout: Layout; status: Record<string, TableBusy> }
 
 export interface OrderItem {
