@@ -81,5 +81,5 @@ export function Loader({ label, full = false }: { label?: string; full?: boolean
   // Always in the centre of the screen (phone, tablet, laptop). `full`: startup / blocking work — covers the app.
   return full
     ? <div className="fixed inset-0 z-50 grid place-items-center bg-bg/95">{body}</div>
-    : <div className="fixed inset-0 z-20 grid place-items-center pointer-events-none" aria-busy="true">{body}</div>;
+    : <div className="fixed inset-0 md:left-[var(--sidebar-w,0px)] z-10 grid place-items-center bg-bg/90 pb-[var(--bottom-bar,0px)] pt-16" aria-busy="true">{body}</div>;
 }

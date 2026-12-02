@@ -661,6 +661,9 @@ export const en = {
   'tables.joinPicked': "{n} tables picked",
   'tables.joinStart': "Start order",
   'tables.joinBusy': "Table {table} is busy. Pick free tables (to add an occupied table, open its bill → Merge).",
+  'tables.splitShort': "New bill {part}",
+  'tables.splitFullShort': "Full",
+  'tables.orderNo': "Order No {n}",
 } as const;
 
 export type Key = keyof typeof en;

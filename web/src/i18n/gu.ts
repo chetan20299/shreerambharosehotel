@@ -663,4 +663,7 @@ export const gu: Record<Key, string> = {
   'tables.joinPicked': "{n} ટેબલ પસંદ",
   'tables.joinStart': "ઓર્ડર શરૂ કરો",
   'tables.joinBusy': "ટેબલ {table} વ્યસ્ત છે. ખાલી ટેબલ પસંદ કરો (વ્યસ્ત ટેબલ જોડવા: તેનું બિલ → જોડો).",
+  'tables.splitShort': "નવું બિલ {part}",
+  'tables.splitFullShort': "ભરેલું",
+  'tables.orderNo': "ઓર્ડર નં {n}",
 };

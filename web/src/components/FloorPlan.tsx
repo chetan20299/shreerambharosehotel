@@ -97,7 +97,8 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved, picke
   const [dcols, drows] = rot % 2 ? [rows, cols] : [cols, rows]; // size on screen
   const remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   // Fit: blocks exactly fill the plan width (36–96 px each; a wider hall pans sideways). +/− switch to fixed sizes.
-  const fitPx = Math.max(36, Math.min(96, Math.floor((planWidth - 2 * PAD - (dcols - 1) * GAP) / dcols)));
+  // Blocks 1.5x the old size (54–144 px): easy to tap on phones; a wide hall pans sideways.
+  const fitPx = Math.max(54, Math.min(144, Math.floor((planWidth - 2 * PAD - (dcols - 1) * GAP) / dcols)));
   const cellPx = userZoom ? userZoom * remPx : fitPx;
   const zoom = userZoom ?? ZOOMS.reduce((a, z) => (Math.abs(z * remPx - fitPx) < Math.abs(a * remPx - fitPx) ? z : a), ZOOMS[0]!);
   const roomy = cellPx >= 56; // room for the status line under each table
@@ -242,11 +243,11 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved, picke
           className={`relative rounded-xl p-0.5 ${roomy ? 'pb-2.5' : ''} transition active:scale-95 ${sel?.id === tb.id ? 'ring-4 ring-primary bg-primary-soft' : 'hover:bg-white/80'}`}>
           <span className="plan-shadow block h-full w-full"><TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} /></span>
           {/* Split table: its part letters; merged bill: link badge */}
-          {split && <span className="absolute -top-1 -right-1 z-10 whitespace-nowrap rounded-full bg-ink px-1 text-[10px] font-extrabold leading-4 text-white shadow" title={slots.map((p) => p.seat).join(' · ')} data-testid="split-badge">✂{slots.length}</span>}
+          {split && <span className="absolute -top-2 -right-2 z-10 whitespace-nowrap rounded-full bg-ink px-1.5 text-xs font-extrabold leading-5 text-white shadow ring-2 ring-white" title={slots.map((p) => p.seat).join(' · ')} data-testid="split-badge">✂{slots.length}</span>}
           {/* Merged group: its own colour + number (🔗1, 🔗2 …) on every table of the group */}
-          {group && <span className="absolute -top-1.5 -left-1.5 z-10 whitespace-nowrap rounded-full px-1 text-[10px] font-extrabold leading-4 text-white shadow ring-1 ring-white" style={{ background: color }} data-testid="merge-badge">🔗{g?.n ?? ''}</span>}
-          {isPicked && <span className="absolute -top-1.5 -left-1.5 z-10 grid h-5 w-5 place-items-center rounded-full text-xs font-extrabold text-white shadow ring-1 ring-white" style={{ background: MERGE_COLOR }} data-testid="picked-badge">✓</span>}
-          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold truncate px-0.5" style={{ color: group ? color : undefined }}>
+          {group && <span className="absolute -top-2 -left-2 z-10 whitespace-nowrap rounded-full px-1.5 text-xs font-extrabold leading-5 text-white shadow ring-2 ring-white" style={{ background: color }} data-testid="merge-badge">🔗{g?.n ?? ''}</span>}
+          {isPicked && <span className="absolute -top-2 -left-2 z-10 grid h-6 w-6 place-items-center rounded-full text-xs font-extrabold text-white shadow ring-1 ring-white" style={{ background: MERGE_COLOR }} data-testid="picked-badge">✓</span>}
+          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[11px] leading-none font-bold truncate px-0.5" style={{ color: group ? color : undefined }}>
             {edit ? t('tables.seats', { n: tb.seats }) : group ? `🔗 ${group}` : split ? t('tables.splitInto', { n: slots.length }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : <span className="text-muted">{t('tables.available')}</span>}</span>}
         </button>,
       );

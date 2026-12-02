@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n } from '../i18n';
@@ -113,7 +113,8 @@ function TableStep({ hall }: { hall: PriceCategory }) {
   const partName = (s: TableSlot) => (busy ? `${busy.label}${slots.length > 1 ? `-${s.seat}` : ''}` : '');
   const nextPart = busy ? [...PARTS.slice(0, busy.seats)].find((l) => !slots.some((s) => s.seat === l)) : undefined;
   const persons = slots.reduce((n, s) => n + (s.persons ?? 0), 0);
-  const many = slots.length > 4; // 5–8 bills: compact tiles/buttons so all still fit a phone screen
+  // 5–8 bills (or 4 on a very short phone): compact 2-column tiles so all still fit without scrolling
+  const many = slots.length > 4 || (slots.length > 3 && innerHeight < 600);
   // Selected bill of a split table (default: my own, else part A)
   const sel = slots.find((s) => s.key === selKey) ?? slots.find((s) => s.waiterId === user?.id) ?? slots[0];
 
@@ -139,10 +140,13 @@ function TableStep({ hall }: { hall: PriceCategory }) {
     <div>
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <BackButton onBack={() => nav('/new')} />
-        <h1 className="text-2xl font-bold flex-1 min-w-[9rem] whitespace-nowrap">{hall === 'ac' ? '❄️' : '🌀'} {t(`hall.${hall}`)}</h1>
-        <button className={`btn-ghost !min-h-11 font-bold ${joinMode ? 'text-white' : 'bg-white'}`} style={joinMode ? { background: MERGE_COLOR, borderColor: MERGE_COLOR } : { color: MERGE_COLOR }}
+        <h1 className="text-2xl font-bold flex-1 min-w-0 whitespace-nowrap">{hall === 'ac' ? '❄️' : '🌀'} {t(`hall.${hall}`)}</h1>
+        {/* Phones: own row below the title, two equal buttons; tablets/laptops: same row as the title */}
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+        <button className={`btn-ghost !min-h-12 font-bold ${joinMode ? 'text-white' : 'bg-white'}`} style={joinMode ? { background: MERGE_COLOR, borderColor: MERGE_COLOR } : { color: MERGE_COLOR }}
           onClick={() => { setJoinMode((v) => !v); setJoinPick([]); }} aria-pressed={joinMode} data-testid="join-mode">🔗 {t('tables.merge')}</button>
-        <button className="btn-ghost bg-white !min-h-11" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('parcel.title')}</button>
+        <button className="btn-ghost bg-white !min-h-12 font-bold" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('parcel.title')}</button>
+        </div>
       </div>
       {staleAt && <div className="mb-3 rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">{t('net.stale', { time: new Date(staleAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) })}</div>}
       {joinMode
@@ -168,45 +172,46 @@ function TableStep({ hall }: { hall: PriceCategory }) {
 
       <Modal open={!!busy && !!slots.length} onClose={() => setBusy(null)}
         title={busy ? <span className="flex flex-wrap items-baseline gap-x-2">{slots[0]?.group ? `🔗 ${t('common.table')} ${slots[0].group}` : `${t('common.table')} ${busy.label}`}<span className="text-sm font-semibold text-muted">{t('tables.seats', { n: busy.seats })}{slots.length > 1 ? ` · ✂ ${t('tables.splitInto', { n: slots.length })}` : ''}{persons ? ` · 👥 ${persons}/${busy.seats}` : ''}</span></span> : ''}
-        footer={busy && sel && <div className="grid w-full gap-3 px-1 pb-2 pt-1">
-          {/* Actions for the selected bill: pinned at the bottom (like Merge), so nothing needs scrolling */}
-          <div className="grid grid-cols-4 gap-2.5" data-testid="part-actions">
-            {(() => {
-              const own = canOpen(sel), act = `flex flex-col items-center justify-center gap-1 rounded-2xl border-2 ${many ? 'min-h-16' : 'min-h-[5rem]'} px-0.5 text-sm font-bold leading-tight shadow-sm active:scale-95 disabled:opacity-40`;
-              const label = sel.group ?? partName(sel); // T1-B / T1+T2+T3: shown on every next page
-              return <>
-                <button className={`${act} border-primary bg-primary text-white`} disabled={!own} onClick={() => nav(`/new?add=${sel.orderId}&bill=${sel.orderNo}&hall=${hall}&tl=${encodeURIComponent(label)}`)} data-testid="busy-add"><span aria-hidden className="text-2xl leading-none">＋</span>{t('tables.addShort')}</button>
-                <button className={`${act} border-line bg-white`} disabled={!own} onClick={() => nav(`/orders/${sel.orderId}`)} data-testid="busy-open-bill"><span aria-hidden className="text-2xl leading-none">🧾</span>{t('tables.viewBillShort')}</button>
-                <button className={`${act} text-white`} style={{ background: MERGE_COLOR, borderColor: MERGE_COLOR }} disabled={!own} onClick={() => setMergeFrom(sel)} data-testid="busy-merge"><span aria-hidden className="text-2xl leading-none">🔗</span>{t('tables.mergeShort')}</button>
-                <button className={`${act} border-line bg-white`} onClick={() => free(sel)} data-testid="busy-free"><span aria-hidden className="text-2xl leading-none">✅</span>{t('tables.freeShort')}</button>
-              </>;
-            })()}
-          </div>
-          {/* Split table: another group at the same table gets its own bill */}
-          <button className={`btn w-full ${many ? '!min-h-12' : '!min-h-16'} rounded-2xl border-2 border-primary-dark text-base bg-primary-dark text-white font-bold shadow-sm active:scale-[.98] disabled:border-line disabled:bg-bg disabled:text-muted disabled:shadow-none`} disabled={!nextPart}
-            onClick={() => nav(`/new?hall=${hall}&table=${busy.id}&split=1`)} data-testid="split-new">
-            ✂ {nextPart ? t('tables.splitNew', { part: `${busy.label}-${nextPart}` }) : t('tables.splitFull')}</button>
-        </div>}>
-        {/* Phones: the sheet is ~1.5x taller (min height); bill tiles grow into the space */}
-        {busy && <div className="flex min-h-[calc(64dvh-12rem)] flex-col gap-3 sm:min-h-0" data-testid="busy-table">
+        footer={busy && sel && (() => {
+          // 3 rows: Add item | Bill, Merge | Free, then the full-width "New separate bill"
+          const own = canOpen(sel), label = sel.group ?? partName(sel);
+          const act = 'flex min-h-[3.5rem] items-center justify-center gap-2 rounded-2xl border-2 px-2 text-base font-bold leading-tight shadow-sm active:scale-[.98] disabled:opacity-40';
+          const icon = 'text-2xl leading-none';
+          return (
+            <div className="grid w-full grid-cols-2 gap-2.5 px-0.5 pb-1" data-testid="part-actions">
+              <button className={`${act} border-primary bg-primary text-white`} disabled={!own} onClick={() => nav(`/new?add=${sel.orderId}&bill=${sel.orderNo}&hall=${hall}&tl=${encodeURIComponent(label)}`)} data-testid="busy-add"><span aria-hidden className={icon}>＋</span>{t('tables.addShort')}</button>
+              <button className={`${act} border-line bg-white`} disabled={!own} onClick={() => nav(`/orders/${sel.orderId}`)} data-testid="busy-open-bill"><span aria-hidden className={icon}>🧾</span>{t('tables.viewBillShort')}</button>
+              <button className={`${act} text-white`} style={{ background: MERGE_COLOR, borderColor: MERGE_COLOR }} disabled={!own} onClick={() => setMergeFrom(sel)} data-testid="busy-merge"><span aria-hidden className={icon}>🔗</span>{t('tables.mergeShort')}</button>
+              <button className={`${act} border-line bg-white`} onClick={() => free(sel)} data-testid="busy-free"><span aria-hidden className={icon}>✅</span>{t('tables.freeShort')}</button>
+              <button className={`${act} col-span-2 border-primary-dark bg-primary-dark text-white disabled:border-line disabled:bg-bg disabled:text-muted disabled:opacity-100 disabled:shadow-none`} disabled={!nextPart}
+                onClick={() => nav(`/new?hall=${hall}&table=${busy.id}&split=1`)} data-testid="split-new">
+                <span aria-hidden className={icon}>✂</span>{nextPart ? t('tables.splitNew', { part: `${busy.label}-${nextPart}` }) : t('tables.splitFull')}</button>
+            </div>
+          );
+        })()}>
+        {busy && <div className="flex flex-col gap-2.5" data-testid="busy-table">
           {slots[0]?.group && <div className="rounded-xl px-3 py-1.5 text-sm font-bold text-white" style={{ background: groups.get(slots[0].orderId)?.color ?? MERGE_COLOR }} data-testid="busy-merged">🔗{groups.get(slots[0].orderId)?.n ?? ''} {t('tables.mergedWith', { tables: slots[0].group })}</div>}
-          {slots.length > 1 && <p className="text-xs font-semibold text-muted">{t('tables.pickPart')}</p>}
-          {/* One tile per bill (A, B, C …); tap to choose which bill the buttons below act on */}
-          {/* Tile height by number of bills: big for 1–4, smaller for 5–8 so every bill still fits without scrolling */}
-          <div className={`grid flex-1 content-center gap-2.5 sm:flex-none ${slots.length > 1 ? 'grid-cols-2 min-[400px]:grid-cols-3' : 'grid-cols-1'}`} role="radiogroup" aria-label={t('tables.pickPart')}
-            style={{ gridAutoRows: many ? `max(3.25rem, min(4.75rem, calc((92dvh - 18.5rem) / ${Math.ceil(slots.length / 2)} - 0.65rem)))` : 'minmax(6.5rem, 8.5rem)' }}>
+          {slots.length > 1 && <p className="text-sm font-semibold text-muted">{t('tables.pickPart')}</p>}
+          {/* 1–4 bills: full-width rows with every detail; 5–8: compact 2-column grid. Heights follow the screen → no scrolling. */}
+          <div className={`grid gap-2 ${many ? 'grid-cols-2' : 'grid-cols-1'}`} role="radiogroup" aria-label={t('tables.pickPart')}
+            style={{ gridAutoRows: `clamp(3.25rem, calc((92dvh - 23.5rem) / ${many ? Math.ceil(slots.length / 2) : slots.length} - 0.55rem), ${many ? '4.5rem' : '6.5rem'})` }}>
             {slots.map((s) => {
               const on = s.key === sel?.key, mine = s.waiterId === user?.id;
               return (
                 <button key={s.key} role="radio" aria-checked={on} onClick={() => setSelKey(s.key)} data-testid={`part-${s.seat}`}
-                  className={`relative flex items-center gap-3 rounded-2xl border-2 px-3 ${many ? 'py-1' : 'py-2'} text-left transition active:scale-95 ${on ? 'border-primary bg-primary-soft ring-2 ring-primary/40' : mine ? 'border-accent bg-white' : 'border-line bg-white'}`}>
-                  {slots.length > 1 && <span className={`grid ${many ? 'h-10 w-10 text-xl' : 'h-14 w-14 text-3xl'} shrink-0 place-items-center rounded-full font-extrabold text-white ${on ? 'bg-primary' : 'bg-ink'}`}>{s.seat}</span>}
-                  <span className="min-w-0 flex-1 leading-tight">
-                    <span className="block truncate text-lg font-bold">#{s.orderNo}{s.persons ? <span className="font-semibold text-muted"> · 👥{s.persons}</span> : null}</span>
-                    <span className="block truncate text-sm font-semibold text-muted">{s.seatName || s.waiterName}</span>
-                    {slots.length === 1 && <span className="block truncate text-xs text-muted">{t('tables.busyInfo', { n: s.orderNo, name: s.waiterName })}</span>}
+                  className={`relative flex items-center gap-3 rounded-2xl border-2 px-3 text-left transition active:scale-[.98] ${on ? 'border-primary bg-primary-soft ring-2 ring-primary/40' : mine ? 'border-accent bg-white' : 'border-line bg-white'}`}>
+                  <span className={`grid shrink-0 place-items-center rounded-full font-extrabold text-white ${many ? 'h-9 w-9 text-lg' : 'h-12 w-12 text-2xl'} ${on ? 'bg-primary' : 'bg-ink'}`}>{slots.length > 1 ? s.seat : '🧾'}</span>
+                  <span className="min-w-0 flex-1 leading-snug">
+                    <span className={`flex flex-wrap items-baseline gap-x-2 font-bold ${many ? 'text-sm' : 'text-base'}`}>
+                      <span>{many ? `#${s.orderNo}` : t('tables.orderNo', { n: s.orderNo })}</span>
+                      {s.persons ? <span className="font-semibold text-muted">👥 {s.persons}</span> : null}
+                    </span>
+                    {/* Name (who sits here) and the waiter — never cut on rows; compact grid shows the name only */}
+                    {many
+                      ? <span className="block truncate text-xs font-semibold text-muted">{s.seatName || s.waiterName}</span>
+                      : <span className="block text-sm text-muted [overflow-wrap:anywhere]">{[s.seatName && <b key="n" className="text-ink">{s.seatName}</b>, s.waiterName].filter(Boolean).reduce<ReactNode[]>((a, x, k) => (k ? [...a, ' · ', x] : [x]), [])}</span>}
                   </span>
-                  {on && slots.length > 1 && <span className="absolute right-2 top-1 text-sm font-extrabold text-primary">✓</span>}
+                  {on && slots.length > 1 && <span className={`shrink-0 font-extrabold text-primary ${many ? 'absolute right-1.5 top-0.5 text-xs' : 'text-xl'}`}>✓</span>}
                 </button>
               );
             })}

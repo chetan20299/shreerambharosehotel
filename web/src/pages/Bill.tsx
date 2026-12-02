@@ -47,8 +47,8 @@ export function BillPage() {
         </h1>
         <div className="text-sm text-muted">{[where, order.waiterName, `${order.date.split('-').reverse().join('-')} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
       </div>
-      {/* Very small phones: icon above the label so the three actions stay one row */}
-      <div className="grid grid-cols-3 gap-2 mb-4 max-[380px]:[&>button]:flex-col max-[380px]:[&>button]:!gap-0 max-[380px]:[&>button]:!px-1 max-[380px]:[&>button]:text-sm max-[380px]:[&>button]:leading-tight">
+      {/* Phones: three big tiles (large icon above the label, full width); tablets/laptops: normal buttons */}
+      <div className="grid grid-cols-3 gap-2.5 mb-4 max-sm:[&>button]:flex-col max-sm:[&>button]:!gap-1 max-sm:[&>button]:!min-h-[4.75rem] max-sm:[&>button]:!px-1 max-sm:[&>button]:rounded-2xl max-sm:[&>button]:text-sm max-sm:[&>button]:font-bold max-sm:[&>button]:leading-tight max-sm:[&>button>span]:text-2xl max-sm:[&>button>span]:leading-none">
         <button className="btn-ghost bg-white" disabled={cancelled} data-testid="bill-add-item"
           onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}&hall=${order.priceCategory ?? 'nonac'}${order.tableLabel ? `&tl=${encodeURIComponent(order.tableLabel)}` : ''}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
         <button className="btn-ghost bg-white" disabled={!canEdit} onClick={() => setEditing(true)} data-testid="bill-edit"

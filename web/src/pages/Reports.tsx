@@ -131,7 +131,28 @@ export default function ReportsPage() {
 
           <h2 className="font-bold mb-2">{t('reports.detailed')}</h2>
           {!orders.data ? <Empty text={t('reports.detailMonthOnly')} /> : !orders.data.orders.length ? <Empty text={t('orders.none')} /> : (
-            <><div className="card overflow-x-auto">
+            <>
+            {/* Phones: one card per bill (no sideways scrolling); tablets/laptops: the full table */}
+            <div className="grid gap-2 sm:hidden" data-testid="bills-cards">
+              {billsPg.rows.map((o) => (
+                <div key={o.id} className={`card p-3 ${o.status === 'cancelled' ? 'opacity-60' : ''}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className={`font-bold ${o.status === 'cancelled' ? 'line-through' : ''}`}>{t('bill.billNo')} {o.billNo}</div>
+                      <div className="text-xs text-muted">{o.date.split('-').reverse().join('-')} · {ampm(o.time)}{o.priceCategory ? ` · ${t(`hall.${o.priceCategory}`)}` : ''}{o.tableLabel ? ` · ${t('common.table')} ${o.tableLabel}` : o.parcel ? ` · 🥡 ${t('parcel.title')}` : ''}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-bold tabular-nums">{inr(o.total)}</div>
+                      <div className="text-xs text-muted">{o.guest ? t('bill.guest') : o.payment ? t(`pay.${o.payment}`) : '—'}{o.discount ? <span className="text-error"> · −{inr(o.discount)}</span> : null}</div>
+                    </div>
+                  </div>
+                  <ul className="mt-2 border-t border-line pt-1.5 text-sm space-y-0.5">
+                    {o.items.map((i, k) => <li key={k} className="flex justify-between gap-2"><span className="min-w-0">{i.name}{i.description ? ` (${i.description})` : ''} <span className="text-muted">×{i.quantity}</span></span><span className="tabular-nums shrink-0">{inr(i.amount)}</span></li>)}
+                  </ul>
+                </div>
+              ))}
+            </div>
+            <div className="card overflow-x-auto max-sm:hidden">
               <table className="w-full text-sm min-w-[760px]">
                 <thead><tr>{(['bill.billNo', 'common.date', 'common.time', 'common.hall', 'common.table', 'common.item', 'common.qty', 'common.amount', 'pay.title', 'common.total'] as const).map((k) =>
                   <th key={k} className={`th ${['common.qty', 'common.amount', 'common.total'].includes(k) ? 'text-right' : ''}`}>{t(k)}</th>)}</tr></thead>

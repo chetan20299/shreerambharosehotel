@@ -663,4 +663,7 @@ export const hi: Record<Key, string> = {
   'tables.joinPicked': "{n} टेबल चुनी",
   'tables.joinStart': "ऑर्डर शुरू करें",
   'tables.joinBusy': "टेबल {table} व्यस्त है. खाली टेबल चुनें (व्यस्त टेबल जोड़ने के लिए: उसका बिल → जोड़ें).",
+  'tables.splitShort': "नया बिल {part}",
+  'tables.splitFullShort': "भरा",
+  'tables.orderNo': "ऑर्डर नं {n}",
 };

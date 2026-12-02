@@ -251,9 +251,10 @@ export function AppLayout() {
           <div className="mx-auto max-w-lg grid grid-cols-5 items-stretch h-[4.25rem] px-1">
             {bottomLeft.map((n) => <BottomTab key={n.to} item={n} label={t(n.to === '/reports' ? 'nav.reportsShort' : n.to === '/shift' ? 'shift.short' : n.key)} badge={n.to === '/orders' ? mine.length : 0} />)}
             <NavLink to="/new" aria-label={t('tables.newOrder')} data-testid="bottom-new-order"
-              className="flex flex-col items-center justify-center gap-0.5 h-full text-[max(0.68rem,11px)] font-bold text-primary">
-              <span className="grid place-items-center h-10 w-10 rounded-full bg-primary text-white shadow-md shadow-primary/30 active:scale-95 transition">
-                <Icon name="plus" className="h-6 w-6" strokeWidth={2.5} />
+              className="relative flex flex-col items-center justify-end gap-0.5 h-full pb-1.5 text-[max(0.68rem,11px)] font-bold text-primary">
+              {/* Raised: half above the bar, larger, ringed in the page colour */}
+              <span className="absolute left-1/2 -top-7 grid h-[3.75rem] w-[3.75rem] -translate-x-1/2 place-items-center rounded-full bg-primary text-white shadow-lg shadow-primary/40 ring-4 ring-bg active:scale-95 transition">
+                <Icon name="plus" className="h-8 w-8" strokeWidth={2.75} />
               </span>
               <span className="leading-tight text-center line-clamp-1">{t('tables.newOrder')}</span>
             </NavLink>
