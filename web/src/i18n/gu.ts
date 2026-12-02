@@ -657,4 +657,6 @@ export const gu: Record<Key, string> = {
   'parcel.nonacPrice': "Non-AC ભાવ",
   'parcel.dropped': "{n} વસ્તુ આ ભાવમાં મળતી નથી, કાઢી નાખી",
   'tables.freeMergedConfirm': "જોડેલા બધા ટેબલ {tables} ખાલી કરવા? ગ્રાહક બિલ વગર ગયા હોય ત્યારે જ કરો.",
+  'bill.freedShort': "ટેબલ ખાલી · છપાયું નથી",
+  'bill.freedInfo': "{name} એ {time} એ ટેબલ ખાલી કર્યું — આ બિલ છપાયું નથી. તપાસો, પછી છાપો અથવા રદ કરો.",
 };

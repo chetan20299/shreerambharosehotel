@@ -50,6 +50,9 @@ service cloud.firestore {
             && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'guestName', 'payment', 'paidAt', 'tableLabel', 'tableIds', 'persons'])
             && request.resource.data.status in ['confirmed', resource.data.status]
             && request.resource.data.get('discount', 0) is number && request.resource.data.get('discount', 0) >= 0)
+        // any staff marks the table free by hand: the open, unprinted bill gets "freed without printing" (who / when)
+        || (staff() && resource.data.status == 'confirmed' && resource.data.get('printCount', 0) == 0
+            && changes(['freedAt', 'freedBy', 'freedByName']) && request.resource.data.freedBy == uname())
         // any staff phone (e.g. the print station) marks a bill as printed
         || (staff() && resource.data.status != 'cancelled' && changes(['status', 'printCount', 'lastPrintedAt'])
             && request.resource.data.status == 'billed');

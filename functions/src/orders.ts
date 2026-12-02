@@ -37,6 +37,8 @@ export interface Order {
   persons?: number; seatName?: string; tableIds?: string[]; orderNo?: number;
   /** Parcel / take-away (no table). Counted in all totals like any bill, plus parcelCount/parcelAmount. */
   parcel?: boolean;
+  /** Table marked free by hand while this bill was not printed (who / when). */
+  freedAt?: string | null; freedBy?: string; freedByName?: string;
 }
 
 const MAX_PRICE = 100_000;

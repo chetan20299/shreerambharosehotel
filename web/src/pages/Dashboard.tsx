@@ -5,7 +5,7 @@ import { useApi } from '../hooks';
 import { Filters, filterQuery, initialFilters } from '../components/Filters';
 import { SimpleChart } from '../components/Chart';
 import { Empty, PageHeader, SkeletonGrid, Stat, useUi } from '../components/ui';
-import { inr } from '../utils/format';
+import { inr, ampm } from '../utils/format';
 import type { Bucket, Order, Summary } from '../types';
 
 interface Dash { from: string; to: string; summary: Summary; recent: Order[]; expensesTotal?: number; openingCash?: number; wholeMonths?: boolean }
@@ -107,7 +107,7 @@ export default function DashboardPage() {
                   {data.recent.slice(0, 5).map((o) => ( // latest 5 only
                     <li key={o.id}>
                       <Link to={`/orders/${o.id}`} className={`flex items-center justify-between gap-2 py-2 ${o.status === 'cancelled' ? 'opacity-60 line-through' : ''}`}>
-                        <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{o.time.slice(0, 5)}{o.tableLabel ? ` · ${o.tableLabel}` : ''} · {o.waiterName}</span></span>
+                        <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.tableLabel}` : ''} · {o.waiterName}</span></span>
                         <span className="shrink-0 text-right"><b className="tabular-nums">{inr(o.total)}</b>
                           <span className="block text-xs text-muted">{o.guest ? `🎁 ${t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span></span>
                       </Link>

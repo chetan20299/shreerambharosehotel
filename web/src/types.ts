@@ -71,7 +71,11 @@ export interface Order {
   tableIds?: string[];
   /** Parcel / take-away order (no table). */
   parcel?: boolean;
+  /** Table marked free by hand while this bill was not printed (who / when). */
+  freedAt?: string | null; freedByName?: string;
 }
+/** Open bill whose table was freed by hand before it was printed → shown with a warning label. */
+export const freedUnprinted = (o: Pick<Order, 'freedAt' | 'printCount' | 'status'>) => !!o.freedAt && !(o.printCount ?? 0) && o.status !== 'cancelled';
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;

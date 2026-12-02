@@ -4,7 +4,7 @@ import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Spinner, useUi } from './ui';
 import { Pager, usePaged } from './Pager';
-import { inr } from '../utils/format';
+import { inr, ampm } from '../utils/format';
 import { shiftOf, type Shift } from '../utils/shift';
 import type { Order } from '../types';
 
@@ -85,7 +85,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
                     <input type="checkbox" className="h-6 w-6 accent-secondary shrink-0" checked={on} onChange={() => toggle(o.id)} />
                     <span className="flex-1 min-w-0">
                       <b>{t('bill.billNo')} {o.billNo}</b>
-                      <span className="block text-xs text-muted">{o.time.slice(0, 5)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
+                      <span className="block text-xs text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
                     </span>
                     <span className="text-right shrink-0">
                       <b className="tabular-nums">{inr(o.total)}</b>

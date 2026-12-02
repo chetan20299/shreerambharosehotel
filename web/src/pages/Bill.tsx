@@ -8,8 +8,9 @@ import { Loader } from '../components/Brand';
 import { BillView } from '../components/BillView';
 import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { parseQty } from './OrderEntry';
-import { inr } from '../utils/format';
+import { inr, ampm } from '../utils/format';
 import type { Order, Payment } from '../types';
+import { freedUnprinted } from '../types';
 
 const money = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) <= 100_000;
 const paise = (n: number) => Math.round(n * 100);
@@ -44,16 +45,18 @@ export function BillPage() {
           {(order.printCount ?? 0) > 0 && <span className="chip bg-[#1F5F4A] text-white font-bold text-sm whitespace-nowrap shadow-sm" data-testid="print-count">✓ 🖨️ {t('bill.printed', { n: order.printCount ?? 0 })}</span>}
           {order.guest && <span className="chip bg-accent-soft text-primary-dark text-sm">🎁 {t('bill.guest')}</span>}
         </h1>
-        <div className="text-sm text-muted">{[where, order.waiterName, `${order.date.split('-').reverse().join('-')} ${order.time.slice(0, 5)}`].filter(Boolean).join(' · ')}</div>
+        <div className="text-sm text-muted">{[where, order.waiterName, `${order.date.split('-').reverse().join('-')} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
       </div>
       {/* Very small phones: icon above the label so the three actions stay one row */}
       <div className="grid grid-cols-3 gap-2 mb-4 max-[380px]:[&>button]:flex-col max-[380px]:[&>button]:!gap-0 max-[380px]:[&>button]:!px-1 max-[380px]:[&>button]:text-sm max-[380px]:[&>button]:leading-tight">
         <button className="btn-ghost bg-white" disabled={cancelled} data-testid="bill-add-item"
-          onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}&hall=${order.priceCategory ?? 'nonac'}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
+          onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}&hall=${order.priceCategory ?? 'nonac'}${order.tableLabel ? `&tl=${encodeURIComponent(order.tableLabel)}` : ''}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
         <button className="btn-ghost bg-white" disabled={!canEdit} onClick={() => setEditing(true)} data-testid="bill-edit"
           title={canEdit ? undefined : t('bill.editLocked')}><span aria-hidden>✏️</span> {t('bill.edit')}</button>
         <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print"><span aria-hidden>✕</span> {t('bill.cancelPrint')}</button>
       </div>
+      {freedUnprinted(order) && <div className="mb-3 rounded-xl border-2 border-error bg-error/10 px-3 py-2 text-sm font-semibold text-error" data-testid="freed-banner">
+        ⚠️ {t('bill.freedInfo', { name: order.freedByName ?? '', time: order.freedAt ? new Date(order.freedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true }) : '' })}</div>}
       {!canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
       {!cancelled && <SettlePanel order={order} onChange={setData} onDiscount={() => (canEdit ? setEditing(true) : setDiscountOnly(true))} />}
       <BillView order={order} onPrinted={() => void reload(true)} />

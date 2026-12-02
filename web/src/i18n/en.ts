@@ -655,6 +655,8 @@ export const en = {
   'parcel.nonacPrice': "Non-AC price",
   'parcel.dropped': "{n} item(s) are not sold at this price and were removed",
   'tables.freeMergedConfirm': "Mark all merged tables {tables} as free? Do this only if the customers left without a bill.",
+  'bill.freedShort': "Table freed · not printed",
+  'bill.freedInfo': "Table was marked free by {name} on {time} — this bill was NOT printed. Check it, then print or cancel it.",
 } as const;
 
 export type Key = keyof typeof en;

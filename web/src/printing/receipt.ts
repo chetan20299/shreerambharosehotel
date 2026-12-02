@@ -1,3 +1,4 @@
+import { ampm } from '../utils/format';
 import type { Order, Settings, ShiftReport } from '../types';
 
 /** Thermal printers use a basic code page: replace characters they cannot print. Bills are always English. */
@@ -55,7 +56,7 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
     ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }, ...(o.guestName ? wrap(ascii(`Guest: ${o.guestName}`), w).map((text) => ({ text, bold: true, align: 'center' as const })) : [])] : []),
     ...(o.parcel ? [{ text: '*** PARCEL ***', bold: true, tall: true, align: 'center' as const }] : []),
     ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : o.parcel ? 'PARCEL' : '', w, { bold: true, tall: true }),
-    ...pair(`${ddmmyyyy(o.date)} ${o.time.slice(0, 5)}`, o.priceCategory ? HALL[o.priceCategory] : '', w),
+    ...pair(`${ddmmyyyy(o.date)} ${ampm(o.time)}`, o.priceCategory ? HALL[o.priceCategory] : '', w),
     hr,
   ];
   for (const it of o.items) {

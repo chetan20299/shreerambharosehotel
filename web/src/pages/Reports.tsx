@@ -11,7 +11,7 @@ import { Pager, usePaged } from '../components/Pager';
 import { saveReport } from '../utils/saveFolder';
 import { reportName } from '../utils/shift';
 import { api } from '../services/api';
-import { inr, istToday } from '../utils/format';
+import { inr, istToday, ampm } from '../utils/format';
 import type { Expense, Order, Summary } from '../types';
 
 export const rangeLabel = (f: Pick<FilterState, 'from' | 'to' | 'fromTime' | 'toTime'>) =>
@@ -137,7 +137,7 @@ export default function ReportsPage() {
                   <th key={k} className={`th ${['common.qty', 'common.amount', 'common.total'].includes(k) ? 'text-right' : ''}`}>{t(k)}</th>)}</tr></thead>
                 <tbody>{billsPg.rows.flatMap((o) => o.items.map((i, k) => (
                   <tr key={`${o.id}-${k}`} className={o.status === 'cancelled' ? 'line-through text-muted' : ''}>
-                    <td className="td">{k ? '' : o.billNo}</td><td className="td">{k ? '' : o.date}</td><td className="td">{k ? '' : o.time.slice(0, 5)}</td>
+                    <td className="td">{k ? '' : o.billNo}</td><td className="td">{k ? '' : o.date}</td><td className="td">{k ? '' : ampm(o.time)}</td>
                     <td className="td">{k ? '' : o.priceCategory ? t(`hall.${o.priceCategory}`) : ''}</td><td className="td">{k ? '' : o.tableLabel}</td>
                     <td className="td">{i.name}{i.description ? ` (${i.description})` : ''}</td>
                     <td className="td text-right tabular-nums">{i.quantity}</td><td className="td text-right tabular-nums">{inr(i.amount)}</td>

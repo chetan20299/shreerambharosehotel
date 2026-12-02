@@ -1,6 +1,8 @@
 // Amounts always use Latin digits + Indian grouping so bills/reports are identical in every UI language.
 const inrFmt = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const inr = (n: number) => `₹${inrFmt.format(n)}`;
+/** "13:05:00" → "1:05 PM" (bill times are stored 24-hour, shown 12-hour). */
+export const ampm = (t: string) => { const [h = 0, m = 0] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 export const money2 = (n: number) => n.toFixed(2);
 
 const istFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });

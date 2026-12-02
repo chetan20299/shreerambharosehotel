@@ -142,7 +142,7 @@ const pendingJobs = () => liveOf('jobs:pending', (set, err) =>
 // ---------------- orders ----------------
 const toOrder = (d: DocumentSnapshot): Order => {
   const x = d.data()!;
-  return { ...(x as Order), id: d.id, createdAt: iso(x.createdAt) ?? '', items: (x.items ?? []).map((i: Order['items'][number]) => ({ ...i, description: i.description ?? '' })) };
+  return { ...(x as Order), id: d.id, createdAt: iso(x.createdAt) ?? '', ...(x.freedAt ? { freedAt: iso(x.freedAt) } : {}), items: (x.items ?? []).map((i: Order['items'][number]) => ({ ...i, description: i.description ?? '' })) };
 };
 const compactItems = (items: Order['items']) => items.map(({ description, ...i }) => (description ? { ...i, description } : i));
 
@@ -909,7 +909,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     return lay;
   }
   // Manual free: with the bill's id → every table of that bill (a merged bill frees all its tables; a split part only itself).
-  if ((x = m(/^\/tables\/([\w-]+)\/free$/)) && method === 'POST') { await me(); await freeTable(x[1]!, ID.test(String(b.orderId ?? '')) ? String(b.orderId) : undefined); return { ok: true }; }
+  // The bill stays (not printed): it is marked "table freed without printing" with who/when, so the admin can check it.
+  if ((x = m(/^\/tables\/([\w-]+)\/free$/)) && method === 'POST') {
+    const u = await me(), orderId = ID.test(String(b.orderId ?? '')) ? String(b.orderId) : undefined;
+    await freeTable(x[1]!, orderId);
+    // Rules allow it only while the bill is open and unprinted; a printed bill needs no mark.
+    if (orderId) await updateDoc(orderRef(orderId), { freedAt: serverTimestamp(), freedBy: u.id, freedByName: u.displayName }).catch(() => undefined);
+    return { ok: true };
+  }
 
   // ===== opening cash at the counter =====
   if (key === 'GET /opening-cash') {

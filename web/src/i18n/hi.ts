@@ -657,4 +657,6 @@ export const hi: Record<Key, string> = {
   'parcel.nonacPrice': "Non-AC भाव",
   'parcel.dropped': "{n} आइटम इस भाव में नहीं मिलते, हटा दिए",
   'tables.freeMergedConfirm': "जुड़ी सभी टेबल {tables} खाली करें? ग्राहक बिना बिल चले गए हों तभी करें.",
+  'bill.freedShort': "टेबल खाली · छपा नहीं",
+  'bill.freedInfo': "{name} ने {time} पर टेबल खाली की — यह बिल छपा नहीं. जाँचें, फिर छापें या रद्द करें.",
 };
