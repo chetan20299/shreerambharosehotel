@@ -130,7 +130,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
 
       <Modal open={!!busy && !!slots.length} onClose={() => setBusy(null)}
         title={busy ? <span className="flex flex-wrap items-baseline gap-x-2">{t('common.table')} {busy.label}<span className="text-sm font-semibold text-muted">{t('tables.seats', { n: busy.seats })}{slots.length > 1 ? ` · ✂ ${t('tables.splitInto', { n: slots.length })}` : ''}{persons ? ` · 👥 ${persons}/${busy.seats}` : ''}</span></span> : ''}
-        footer={busy && sel && <div className="grid w-full gap-2">
+        footer={busy && sel && <div className="grid w-full gap-2.5 px-0.5 pb-1">
           {/* Actions for the selected bill: pinned at the bottom (like Merge), so nothing needs scrolling */}
           <div className="grid grid-cols-4 gap-1.5" data-testid="part-actions">
             {(() => {
@@ -138,13 +138,13 @@ function TableStep({ hall }: { hall: PriceCategory }) {
               return <>
                 <button className={`${act} border-primary bg-primary text-white`} disabled={!own} onClick={() => nav(`/new?add=${sel.orderId}&bill=${sel.orderNo}&hall=${hall}`)} data-testid="busy-add"><span aria-hidden className="text-base">＋</span>{t('tables.addShort')}</button>
                 <button className={`${act} border-line bg-white`} disabled={!own} onClick={() => nav(`/orders/${sel.orderId}`)} data-testid="busy-open-bill"><span aria-hidden className="text-base">🧾</span>{t('tables.viewBillShort')}</button>
-                <button className={`${act} border-line bg-white`} style={{ color: MERGE_COLOR }} disabled={!own} onClick={() => setMergeFrom(sel)} data-testid="busy-merge"><span aria-hidden className="text-base">🔗</span>{t('tables.mergeShort')}</button>
+                <button className={`${act} text-white`} style={{ background: MERGE_COLOR, borderColor: MERGE_COLOR }} disabled={!own} onClick={() => setMergeFrom(sel)} data-testid="busy-merge"><span aria-hidden className="text-base">🔗</span>{t('tables.mergeShort')}</button>
                 <button className={`${act} border-line bg-white`} onClick={() => free(sel)} data-testid="busy-free"><span aria-hidden className="text-base">✅</span>{t('tables.freeShort')}</button>
               </>;
             })()}
           </div>
           {/* Split table: another group at the same table gets its own bill */}
-          <button className="btn-ghost w-full !min-h-11 border-2 border-dashed border-primary bg-primary-soft/40 text-primary font-bold" disabled={!nextPart}
+          <button className="btn w-full !min-h-12 rounded-xl border-2 border-primary-dark bg-primary-dark text-white font-bold shadow-sm active:scale-[.98] disabled:border-line disabled:bg-bg disabled:text-muted disabled:shadow-none" disabled={!nextPart}
             onClick={() => nav(`/new?hall=${hall}&table=${busy.id}&split=1`)} data-testid="split-new">
             ✂ {nextPart ? t('tables.splitNew', { part: `${busy.label}-${nextPart}` }) : t('tables.splitFull')}</button>
         </div>}>
@@ -258,7 +258,9 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   const [seatName, setSeatName] = useState('');
   const [catId, setCatId] = useState('');
   const [q, setQ] = useState('');
-  const draftKey = addTo ? `srbh.draft.add.${addTo}` : `srbh.draft.${hall}.${tableId || NO_TABLE}${split ? '.split' : ''}`;
+  // Parcel: the waiter picks which menu price to bill (AC or Non-AC); one draft for both, so switching keeps the cart.
+  const parcel = !!hall && !tableId && !addTo;
+  const draftKey = addTo ? `srbh.draft.add.${addTo}` : parcel ? 'srbh.draft.parcel' : `srbh.draft.${hall}.${tableId || NO_TABLE}${split ? '.split' : ''}`;
   // Items carried over when the chosen table was taken by someone else meanwhile.
   const [lines, setLines] = useState<Line[]>(() => {
     try {
@@ -287,6 +289,19 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   const active = allActive.filter((m) => (!catId || m.categoryId === catId) &&
     (!q.trim() || norm(`${m.name} ${m.description} ${catName(m.categoryId)}`).includes(norm(q))));
   const total = cartTotal(lines);
+  /** Cart re-priced for a hall's menu (items not sold there are dropped). */
+  const repriced = (ls: Line[], h: PriceCategory) => ls.flatMap((l) => {
+    const m = menu.data?.items.find((x) => x.id === l.menuItemId);
+    if (!m || !inHall(m, h)) return [];
+    return [l.type === 'fixed' ? { ...l, unitPrice: priceFor(m, h) } : l];
+  });
+  const switchPrice = (h: PriceCategory) => {
+    if (h === priceHall) return;
+    const next = repriced(lines, h);
+    if (next.length < lines.length) toast(t('parcel.dropped', { n: lines.length - next.length }), 'info');
+    setLines(next);
+    nav(`/new?hall=${h}&table=${NO_TABLE}`, { replace: true });
+  };
   const qtyOf = (id: string) => lines.find((l) => l.menuItemId === id && l.type === 'fixed')?.quantity ?? 0;
 
   /** Sets an item's quantity (typed or via −/+). 0 removes it. */
@@ -339,7 +354,7 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   if (menu.loading && !menu.data) return <Loader label={t('loader.menu')} />;
   if (menu.error && !menu.data) return <div className="card p-6 text-center"><p className="mb-3">{errorText(menu.error)}</p><button className="btn-primary" onClick={() => menu.reload()}>{t('common.retry')}</button></div>;
 
-  const where = hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}${split ? ` · ✂ ${t('tables.splitOrder')}` : ''}` : `🥡 ${t('parcel.title')}`].join(' · ')
+  const where = parcel ? `🥡 ${t('parcel.title')} · ${t(`parcel.${priceHall}Price`)}` : hall ? [t(`hall.${hall}`), tableId ? `${t('common.table')} ${tableLabel}${split ? ` · ✂ ${t('tables.splitOrder')}` : ''}` : `🥡 ${t('parcel.title')}`].join(' · ')
     : addTo ? [t(`hall.${priceHall}`), prev.data?.tableLabel ? `${t('common.table')} ${prev.data.tableLabel}` : ''].filter(Boolean).join(' · ') : '';
   return (
     <div className="pb-24 md:pb-28">
@@ -351,6 +366,24 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
         </div>
       </div>
 
+      {/* Parcel: which menu price to bill — each button shows this parcel's total at that price */}
+      {parcel && (
+        <div className="card p-2 mb-3" data-testid="parcel-price">
+          <div className="text-xs font-bold text-muted px-1 mb-1">🥡 {t('parcel.pickPrice')}</div>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('parcel.pickPrice')}>
+            {(['nonac', 'ac'] as const).map((h) => {
+              const on = priceHall === h;
+              return (
+                <button key={h} type="button" role="radio" aria-checked={on} onClick={() => switchPrice(h)} data-testid={`parcel-price-${h}`}
+                  className={`flex min-h-14 flex-col items-center justify-center rounded-xl border-2 px-2 py-1 leading-tight transition active:scale-95 ${on ? (h === 'ac' ? 'border-secondary bg-secondary text-white' : 'border-primary bg-primary text-white') : 'border-line bg-white text-ink'}`}>
+                  <span className="text-sm font-bold">{h === 'ac' ? '❄️' : '🌀'} {t(`parcel.${h}Price`)}{on ? ' ✓' : ''}</span>
+                  {lines.length > 0 && <span className={`text-base font-extrabold tabular-nums ${on ? '' : 'text-muted'}`}>{inr(cartTotal(repriced(lines, h)))}</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <div className="flex gap-2 overflow-x-auto pb-2 mb-3 -mx-1 px-1" role="tablist">
         {[{ id: '', name: t('common.all') }, ...cats].map((c) => (
           <button key={c.id} role="tab" aria-selected={catId === c.id} onClick={() => setCatId(c.id)} data-testid={`cat-${c.id || 'all'}`}
@@ -370,6 +403,12 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
             <div className="flex-1 min-w-0">
               <div className="font-bold text-lg">{m.name}</div>
               <div className="text-primary font-bold text-lg tabular-nums">{inr(priceFor(m, priceHall))}</div>
+              {/* Parcel: the other hall's price too, so the waiter can compare */}
+              {parcel && priceFor(m, 'ac') !== priceFor(m, 'nonac') && (
+                <div className="text-xs font-semibold text-muted tabular-nums" data-testid={`both-prices-${m.id}`}>
+                  {(['nonac', 'ac'] as const).map((h) => <span key={h} className={h === priceHall ? 'text-ink' : ''}>{h === 'ac' ? '❄️' : '🌀'} {inr(priceFor(m, h))}{h === 'nonac' ? ' · ' : ''}</span>)}
+                </div>
+              )}
               {m.description && <div className="text-sm text-muted">{m.description}</div>}
             </div>
             <div className="flex items-center gap-1.5 sm:self-end">

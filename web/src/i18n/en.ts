@@ -646,10 +646,14 @@ export const en = {
   'tables.addShort': "Add item",
   'parcel.title': "Parcel",
   'parcel.order': "Parcel order",
-  'parcel.hint': "Take-away: menu items + extras, printed as PARCEL",
+  'parcel.hint': "Take-away: menu items + extras, AC or Non-AC price, printed as PARCEL",
   'parcel.count': "Parcels",
   'parcel.countHint': "{amount} billed (included in income)",
   'tables.pickPart': "Tap a bill, then choose what to do",
+  'parcel.pickPrice': "Bill this parcel at",
+  'parcel.acPrice': "AC price",
+  'parcel.nonacPrice': "Non-AC price",
+  'parcel.dropped': "{n} item(s) are not sold at this price and were removed",
 } as const;
 
 export type Key = keyof typeof en;

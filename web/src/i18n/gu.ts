@@ -648,8 +648,12 @@ export const gu: Record<Key, string> = {
   'tables.addShort': "વસ્તુ ઉમેરો",
   'parcel.title': "પાર્સલ",
   'parcel.order': "પાર્સલ ઓર્ડર",
-  'parcel.hint': "લઈ જવા માટે: મેનુ + એક્સ્ટ્રા, PARCEL તરીકે છપાશે",
+  'parcel.hint': "લઈ જવા માટે: મેનુ + એક્સ્ટ્રા, AC કે Non-AC ભાવ, PARCEL તરીકે છપાશે",
   'parcel.count': "પાર્સલ",
   'parcel.countHint': "{amount} બિલ (આવકમાં સામેલ)",
   'tables.pickPart': "બિલ પર ટૅપ કરો, પછી શું કરવું તે પસંદ કરો",
+  'parcel.pickPrice': "આ પાર્સલનો ભાવ",
+  'parcel.acPrice': "AC ભાવ",
+  'parcel.nonacPrice': "Non-AC ભાવ",
+  'parcel.dropped': "{n} વસ્તુ આ ભાવમાં મળતી નથી, કાઢી નાખી",
 };

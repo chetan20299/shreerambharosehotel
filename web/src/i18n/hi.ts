@@ -648,8 +648,12 @@ export const hi: Record<Key, string> = {
   'tables.addShort': "आइटम जोड़ें",
   'parcel.title': "पार्सल",
   'parcel.order': "पार्सल ऑर्डर",
-  'parcel.hint': "ले जाने के लिए: मेनू + एक्स्ट्रा, PARCEL के रूप में छपेगा",
+  'parcel.hint': "ले जाने के लिए: मेनू + एक्स्ट्रा, AC या Non-AC भाव, PARCEL के रूप में छपेगा",
   'parcel.count': "पार्सल",
   'parcel.countHint': "{amount} बिल (आय में शामिल)",
   'tables.pickPart': "बिल पर टैप करें, फिर क्या करना है चुनें",
+  'parcel.pickPrice': "इस पार्सल का भाव",
+  'parcel.acPrice': "AC भाव",
+  'parcel.nonacPrice': "Non-AC भाव",
+  'parcel.dropped': "{n} आइटम इस भाव में नहीं मिलते, हटा दिए",
 };
