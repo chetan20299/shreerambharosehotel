@@ -668,8 +668,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const priceCategory: PriceCategory = b.hall === 'ac' ? 'ac' : 'nonac';
     // Table: must exist in that hall's layout (an offline order whose table was removed meanwhile keeps no table).
     let tableId = '', tableLabel = '', seats = 0;
+    const hallTables = b.tableId ? asLayout(await liveDoc('config/layout')).halls[priceCategory].tables : [];
     if (b.tableId) {
-      const tb = asLayout(await liveDoc('config/layout')).halls[priceCategory].tables.find((t) => t.id === String(b.tableId));
+      const tb = hallTables.find((t) => t.id === String(b.tableId));
       if (tb) { tableId = tb.id; tableLabel = tb.label; seats = tb.seats; } else if (!offline) fail(400, 'Table not found. Refresh the table layout.');
     }
     // Split table: a separate order for another group at the same table (part B, C …), with persons + name.
@@ -677,6 +678,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const persons = tableId ? Math.max(0, Math.min(20, Math.round(Number(b.persons) || 0))) : 0;
     const seatName = tableId ? text(b.seatName, 30) : '';
     const parcel = !tableId && !!b.parcel; // take-away: printed as PARCEL, counted separately on the dashboard
+    // Merge before ordering: more free tables of the same hall join this bill (one big group).
+    const joinWanted = tableId && !split ? [...new Set((Array.isArray(b.joinTables) ? b.joinTables : []).map(String).filter((i) => ID.test(i) && i !== tableId))].slice(0, 20) : [];
+    const joinTables = joinWanted.map((i) => hallTables.find((t) => t.id === i)).filter((t): t is NonNullable<typeof t> => !!t);
+    if (!offline && joinTables.length < joinWanted.length) fail(400, 'Table not found. Refresh the table layout.');
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
@@ -700,17 +705,25 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const partA = split && taken.length && st[tableId] && !st[tableId].group && (u.role === 'admin' || st[tableId].waiterId === u.id)
         ? await tx.get(orderRef(st[tableId].orderId)) : null;
       if (split && taken.length) tableLabel = `${tableLabel}-${seat}`;
+      // Joined tables must be free (online: refuse; offline: keep only the ones still free).
+      const joined = joinTables.filter((jt) => { const k = keysOf(st, jt.id); if (k.length && !offline) fail(409, `Table ${jt.label} is occupied (Order No ${st[k[0]!]!.orderNo}). Choose another table.`); return !k.length; });
+      const tableIds = joined.length ? [tableId, ...joined.map((jt) => jt.id)] : [];
+      if (joined.length) tableLabel = [tableLabel, ...joined.map((jt) => jt.label)].join('+');
       const seq = (day?.seq ?? 0) + 1;
       const order = {
         billNo: billNumber(seq), orderNo: seq, date, time, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
         items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
         offline, conflict: !!busy, priceCategory, ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}), ...(parcel ? { parcel } : {}),
+        ...(tableIds.length ? { tableIds } : {}),
       };
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
       // A late (offline) bill for an already closed day keeps that day closed (its totals are adjusted, not recounted).
       tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, seq, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
-      if (tableId && !busy) tx.set(TABLES(), { t: { [slotKey(tableId, seat)]: busyEntry({ orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at), persons, seatName }) } }, { merge: true });
+      if (tableId && !busy) {
+        const entry = busyEntry({ orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at), persons, seatName, group: tableIds.length ? tableLabel : undefined });
+        tx.set(TABLES(), { t: Object.fromEntries([slotKey(tableId, seat), ...joined.map((jt) => jt.id)].map((k) => [k, entry])) }, { merge: true });
+      }
       if (partA?.exists() && partA.data().tableLabel === baseLabel) tx.update(partA.ref, { tableLabel: `${baseLabel}-A` });
       return { order: asOrder, duplicate: false };
     }).then((r) => { if (!r.duplicate && Number((r.order as unknown as { orderNo?: number }).orderNo) === 1) compactSoon(u, true); return r; }); // first bill of a new day → close earlier days

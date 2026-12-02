@@ -37,6 +37,13 @@ export interface TableBusy {
 export interface TableSlot extends TableBusy { key: string; seat: string }
 /** Split parts are lettered A, B, C … (at most one per seat). */
 export const PARTS = 'ABCDEFGH';
+/** One colour per merged group (not the free / mine / busy table colours). */
+export const MERGE_COLORS = ['#4F46E5', '#DB2777', '#0D9488', '#7C3AED', '#0284C7', '#65A30D', '#C026D3', '#475569'];
+/** Merged groups (one bill over several tables) numbered 1, 2, … by order no, each with its own colour. */
+export const mergeGroups = (status: Record<string, TableBusy>) => {
+  const bills = [...new Map(Object.values(status).filter((v) => v.group).map((v) => [v.orderId, v])).values()].sort((a, b) => a.orderNo - b.orderNo);
+  return new Map(bills.map((v, i) => [v.orderId, { n: i + 1, color: MERGE_COLORS[i % MERGE_COLORS.length]!, label: v.group! }]));
+};
 export const slotKey = (tableId: string, seat: string) => (seat === 'A' ? tableId : `${tableId}__${seat}`);
 /** Open orders on one table, part A first. */
 export const slotsAt = (status: Record<string, TableBusy>, tableId: string): TableSlot[] => Object.entries(status)

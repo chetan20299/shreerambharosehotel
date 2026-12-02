@@ -657,6 +657,10 @@ export const en = {
   'tables.freeMergedConfirm': "Mark all merged tables {tables} as free? Do this only if the customers left without a bill.",
   'bill.freedShort': "Table freed · not printed",
   'bill.freedInfo': "Table was marked free by {name} on {time} — this bill was NOT printed. Check it, then print or cancel it.",
+  'tables.joinHint': "Tap the free tables to seat one group together, then Start order.",
+  'tables.joinPicked': "{n} tables picked",
+  'tables.joinStart': "Start order",
+  'tables.joinBusy': "Table {table} is busy. Pick free tables (to add an occupied table, open its bill → Merge).",
 } as const;
 
 export type Key = keyof typeof en;

@@ -7,7 +7,7 @@ import { FixtureIcon, TableIcon, type TableLook } from './FloorIcons';
 
 /** Merged bills (one bill over several tables) are marked in this colour everywhere. */
 export const MERGE_COLOR = '#4F46E5';
-import { FIXTURE_TYPES, slotsAt, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
+import { FIXTURE_TYPES, mergeGroups, slotsAt, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
 
 const SEATS = [2, 4, 6, 8] as const;
 const ZOOMS = [2.25, 2.75, 3.25, 3.75, 4.25, 5, 5.75, 6.5]; // block size in rem (manual zoom, finer steps)
@@ -52,10 +52,13 @@ export function nextTableLabel(labels: string[]) {
  * toilet, stairs, …, or a custom named element) and tap empty blocks to place it; the Select tool moves, renames
  * or removes items. Every element shows its name. Saved with one request.
  */
-export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
+export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved, picked = [] }: {
   hall: PriceCategory; data: TablesData; isAdmin: boolean; userId: string;
   onTable: (t: LayoutTable) => void; onSaved: () => void;
+  /** Tables picked to merge before ordering (highlighted with a tick). */
+  picked?: string[];
 }) {
+  const groups = useMemo(() => mergeGroups(data.status), [data.status]);
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const [edit, setEdit] = useState(false);
@@ -231,16 +234,19 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
     const style = { gridColumn: x + 1, gridRow: y + 1 };
     if (hit?.kind === 'table') {
       const tb = hit.item, look = lookOf(tb), slots = edit ? [] : slotsAt(data.status, tb.id), busy = slots[0];
-      const split = slots.length > 1, group = busy?.group;
+      const split = slots.length > 1, group = busy?.group, g = group ? groups.get(busy!.orderId) : undefined, color = g?.color ?? MERGE_COLOR;
+      const isPicked = picked.includes(tb.id);
       cells.push(
-        <button key={`t${tb.id}`} style={{ ...style, ...(group ? { outline: `2px dashed ${MERGE_COLOR}`, outlineOffset: -1 } : {}) }} data-testid={`table-${tb.label}`} onClick={() => (edit ? tapCell(x, y) : onTable(tb))}
+        <button key={`t${tb.id}`} style={{ ...style, ...(group ? { outline: `3px solid ${color}`, outlineOffset: -1 } : isPicked ? { outline: `3px dashed ${MERGE_COLOR}`, outlineOffset: -1 } : {}) }} data-testid={`table-${tb.label}`} onClick={() => (edit ? tapCell(x, y) : onTable(tb))}
           aria-label={`${t('common.table')} ${tb.label} · ${t('tables.seats', { n: tb.seats })} · ${busy ? `${t('tables.occupied')} · ${busy.waiterName}` : t('tables.available')}${split ? ` · ${t('tables.splitInto', { n: slots.length })}` : ''}${group ? ` · ${t('tables.mergedWith', { tables: group })}` : ''}`}
           className={`relative rounded-xl p-0.5 ${roomy ? 'pb-2.5' : ''} transition active:scale-95 ${sel?.id === tb.id ? 'ring-4 ring-primary bg-primary-soft' : 'hover:bg-white/80'}`}>
           <span className="plan-shadow block h-full w-full"><TableIcon look={edit ? 'free' : look} label={tb.label} seats={tb.seats} /></span>
           {/* Split table: its part letters; merged bill: link badge */}
           {split && <span className="absolute -top-1 -right-1 z-10 whitespace-nowrap rounded-full bg-ink px-1 text-[10px] font-extrabold leading-4 text-white shadow" title={slots.map((p) => p.seat).join(' · ')} data-testid="split-badge">✂{slots.length}</span>}
-          {group && <span className="absolute -top-1 -left-1 z-10 grid h-5 w-5 place-items-center rounded-full text-[11px] text-white shadow" style={{ background: MERGE_COLOR }} data-testid="merge-badge">🔗</span>}
-          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold truncate px-0.5" style={{ color: group ? MERGE_COLOR : undefined }}>
+          {/* Merged group: its own colour + number (🔗1, 🔗2 …) on every table of the group */}
+          {group && <span className="absolute -top-1.5 -left-1.5 z-10 whitespace-nowrap rounded-full px-1 text-[10px] font-extrabold leading-4 text-white shadow ring-1 ring-white" style={{ background: color }} data-testid="merge-badge">🔗{g?.n ?? ''}</span>}
+          {isPicked && <span className="absolute -top-1.5 -left-1.5 z-10 grid h-5 w-5 place-items-center rounded-full text-xs font-extrabold text-white shadow ring-1 ring-white" style={{ background: MERGE_COLOR }} data-testid="picked-badge">✓</span>}
+          {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[10px] leading-none font-semibold truncate px-0.5" style={{ color: group ? color : undefined }}>
             {edit ? t('tables.seats', { n: tb.seats }) : group ? `🔗 ${group}` : split ? t('tables.splitInto', { n: slots.length }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : <span className="text-muted">{t('tables.available')}</span>}</span>}
         </button>,
       );
@@ -369,7 +375,11 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved }: {
         <div className="mt-2 flex flex-wrap gap-1.5 text-xs sm:text-sm [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-white [&>span]:py-0.5 [&>span]:pl-1 [&>span]:pr-2.5">
           {(['free', 'mine', 'busy'] as const).map((s) => <span key={s} className="flex items-center gap-1.5"><span className="h-6 w-6"><TableIcon look={s} label="" seats={4} /></span>{t(`tables.look.${s}`)}</span>)}
           <span className="flex items-center gap-1.5"><span className="rounded-full bg-ink px-1 text-[10px] font-extrabold leading-4 text-white">✂2</span>{t('tables.look.split')}</span>
-          <span className="flex items-center gap-1.5"><span className="grid h-5 w-5 place-items-center rounded-full text-[11px] text-white" style={{ background: MERGE_COLOR }}>🔗</span>{t('tables.look.merged')}</span>
+          {groups.size === 0 && <span className="flex items-center gap-1.5"><span className="grid h-5 w-5 place-items-center rounded-full text-[11px] text-white" style={{ background: MERGE_COLOR }}>🔗</span>{t('tables.look.merged')}</span>}
+          {/* Each merged group: number + its tables, in its colour → which tables belong together */}
+          {[...groups.values()].map((g) => (
+            <span key={g.n} className="flex items-center gap-1.5 font-semibold" style={{ borderColor: g.color, color: g.color }} data-testid={`legend-group-${g.n}`}>
+              <span className="rounded-full px-1 text-[10px] font-extrabold leading-4 text-white" style={{ background: g.color }}>🔗{g.n}</span>{g.label}</span>))}
           {[...new Set(saved.fixtures.filter((f) => f.type !== 'wall').map((f) => f.type))].map((ft) => (
             <span key={ft} className="flex items-center gap-1.5"><span className="h-6 w-6"><FixtureIcon type={ft} /></span>{t(`fixture.${ft}`)}</span>))}
         </div>

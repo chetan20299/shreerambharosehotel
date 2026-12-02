@@ -659,4 +659,8 @@ export const gu: Record<Key, string> = {
   'tables.freeMergedConfirm': "જોડેલા બધા ટેબલ {tables} ખાલી કરવા? ગ્રાહક બિલ વગર ગયા હોય ત્યારે જ કરો.",
   'bill.freedShort': "ટેબલ ખાલી · છપાયું નથી",
   'bill.freedInfo': "{name} એ {time} એ ટેબલ ખાલી કર્યું — આ બિલ છપાયું નથી. તપાસો, પછી છાપો અથવા રદ કરો.",
+  'tables.joinHint': "એક જૂથ માટે ખાલી ટેબલ પર ટૅપ કરો, પછી ઓર્ડર શરૂ કરો.",
+  'tables.joinPicked': "{n} ટેબલ પસંદ",
+  'tables.joinStart': "ઓર્ડર શરૂ કરો",
+  'tables.joinBusy': "ટેબલ {table} વ્યસ્ત છે. ખાલી ટેબલ પસંદ કરો (વ્યસ્ત ટેબલ જોડવા: તેનું બિલ → જોડો).",
 };

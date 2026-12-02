@@ -165,12 +165,14 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const seat = b.split && tb ? [...'ABCDEFGH'.slice(0, tb.seats)].find((l) => !taken.includes(l === 'A' ? tb.id : `${tb.id}__${l}`)) ?? fail(409, 'All parts in use') : 'A';
     if (tb && !b.split && taken.length) fail(409, `Table ${tb.label} is occupied. Choose another table.`);
     const slot = tb ? (seat === 'A' ? tb.id : `${tb.id}__${seat}`) : '';
+    const join = tb && !b.split ? ((b.joinTables as string[] | undefined) ?? []).map((id) => db.layout.halls[hall].tables.find((t) => t.id === id)!).filter(Boolean) : [];
+    for (const j of join) if (Object.keys(db.status).some((k) => k === j.id || k.startsWith(`${j.id}__`))) fail(409, `Table ${j.label} is occupied.`);
     const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined, description: l.description as string | undefined })), mm(), hall);
     const seq = (db.seq[d] = (db.seq[d] ?? 0) + 1);
-    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : tb.label) : '',
+    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : [tb.label, ...join.map((j) => j.label)].join('+')) : '', tableIds: join.length ? [tb!.id, ...join.map((j) => j.id)] : undefined,
       persons: Number(b.persons) || undefined, seatName: (b.seatName as string) || undefined, parcel: !tb && !!b.parcel ? true : undefined, items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
     db.orders.unshift(o);
-    if (tb) db.status[slot] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString(), persons: o.persons, seatName: o.seatName };
+    if (tb) for (const k of [slot, ...join.map((j) => j.id)]) db.status[k] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString(), persons: o.persons, seatName: o.seatName, group: join.length ? o.tableLabel : undefined };
     return { order: o };
   }
   if ((x = path.match(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle|merge))?$/))) {

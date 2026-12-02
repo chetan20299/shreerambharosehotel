@@ -659,4 +659,8 @@ export const hi: Record<Key, string> = {
   'tables.freeMergedConfirm': "जुड़ी सभी टेबल {tables} खाली करें? ग्राहक बिना बिल चले गए हों तभी करें.",
   'bill.freedShort': "टेबल खाली · छपा नहीं",
   'bill.freedInfo': "{name} ने {time} पर टेबल खाली की — यह बिल छपा नहीं. जाँचें, फिर छापें या रद्द करें.",
+  'tables.joinHint': "एक ग्रुप के लिए खाली टेबल पर टैप करें, फिर ऑर्डर शुरू करें.",
+  'tables.joinPicked': "{n} टेबल चुनी",
+  'tables.joinStart': "ऑर्डर शुरू करें",
+  'tables.joinBusy': "टेबल {table} व्यस्त है. खाली टेबल चुनें (व्यस्त टेबल जोड़ने के लिए: उसका बिल → जोड़ें).",
 };

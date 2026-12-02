@@ -16,6 +16,8 @@ export interface PendingOrder {
   split?: boolean; persons?: number; seatName?: string;
   /** Parcel / take-away (no table). */
   parcel?: boolean;
+  /** Merge before ordering: more free tables joined to this bill. */
+  joinTables?: string[];
 }
 const KEY = 'srbh.pendingOrders';
 const listeners = new Set<() => void>();
@@ -35,8 +37,8 @@ export const markPendingPrinted = (key: string) => {
 };
 export const removePending = (key: string) => save(getPending().filter((x) => x.idempotencyKey !== key));
 
-export const toOrderBody = (p: Pick<PendingOrder, 'idempotencyKey' | 'items' | 'split' | 'persons' | 'seatName' | 'parcel'> & { hall?: 'ac' | 'nonac'; tableId?: string }, offline?: { createdAt: string }) => ({
-  idempotencyKey: p.idempotencyKey, ...(p.hall ? { hall: p.hall } : {}), ...(p.tableId ? { tableId: p.tableId, split: p.split || undefined, persons: p.persons || undefined, seatName: p.seatName || undefined } : p.parcel ? { parcel: true } : {}),
+export const toOrderBody = (p: Pick<PendingOrder, 'idempotencyKey' | 'items' | 'split' | 'persons' | 'seatName' | 'parcel' | 'joinTables'> & { hall?: 'ac' | 'nonac'; tableId?: string }, offline?: { createdAt: string }) => ({
+  idempotencyKey: p.idempotencyKey, ...(p.hall ? { hall: p.hall } : {}), ...(p.tableId ? { tableId: p.tableId, split: p.split || undefined, persons: p.persons || undefined, seatName: p.seatName || undefined, joinTables: p.joinTables?.length ? p.joinTables : undefined } : p.parcel ? { parcel: true } : {}),
   items: p.items.map((i) => ({ menuItemId: i.menuItemId, quantity: i.quantity, unitPrice: i.type === 'custom' ? i.unitPrice : undefined, description: i.description || undefined })),
   ...(offline ? { offline: true, clientCreatedAt: offline.createdAt } : {}),
 });
