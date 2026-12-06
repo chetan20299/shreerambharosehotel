@@ -8,7 +8,7 @@ import { removePending, type PendingOrder } from '../services/offlineQueue';
 import { Filters, filterQuery, initialFilters } from '../components/Filters';
 import { Pager, usePaged } from '../components/Pager';
 import { BillView } from '../components/BillView';
-import { Empty, Modal, PageHeader, SkeletonList, useUi } from '../components/ui';
+import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { PROVISIONAL } from '../printing/receipt';
 import { inr, ampm } from '../utils/format';
 import type { Order, Summary } from '../types';
@@ -18,6 +18,7 @@ type PayFilter = 'all' | 'unpaid' | 'cash' | 'online' | 'guest';
 const PAY_FILTERS: PayFilter[] = ['all', 'unpaid', 'cash', 'online', 'guest'];
 const payMatch = (o: Order, k: PayFilter) => k === 'all' || (o.status !== 'cancelled' && (
   k === 'guest' ? !!o.guest : k === 'unpaid' ? !o.guest && !o.payment && o.total > 0 : !o.guest && o.payment === k));
+const PAGE = 50; // bills read per page (each bill read counts against the free daily reads)
 
 const STATUS_CHIP: Record<Order['status'], string> = {
   confirmed: 'bg-primary-soft text-primary', billed: 'bg-[#1F5F4A] text-white font-bold', cancelled: 'bg-error/10 text-error',
@@ -40,7 +41,22 @@ export function OrdersPage() {
   const { toast, confirm, errorText } = useUi();
   const isAdmin = user?.role === 'admin';
   const [f, setF] = useState(initialFilters());
-  const { data, loading, error, reload } = useApi<{ orders: Order[]; summary: Summary }>('/orders', filterQuery(f));
+  const { data, loading, error, reload } = useApi<{ orders: Order[]; summary: Summary; more?: boolean }>('/orders', { ...filterQuery(f), limit: String(PAGE) });
+  // "Load more": next pages, appended (cleared whenever the first page reloads).
+  const [extra, setExtra] = useState<{ orders: Order[]; more: boolean } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  useEffect(() => setExtra(null), [data]);
+  const loaded = [...(data?.orders ?? []), ...(extra?.orders ?? [])];
+  const hasMore = extra ? extra.more : !!data?.more;
+  const loadMore = async () => {
+    const last = loaded.at(-1);
+    if (!last) return;
+    setLoadingMore(true);
+    try {
+      const r = await api<{ orders: Order[]; more: boolean }>('/orders', { query: { ...filterQuery(f), limit: String(PAGE), before: last.createdAt } });
+      setExtra((x) => ({ orders: [...(x?.orders ?? []), ...r.orders], more: r.more }));
+    } catch (e) { toast(errorText(e), 'error'); } finally { setLoadingMore(false); }
+  };
   const pending = usePending().filter((p) => p.waiterId === user?.id || isAdmin);
   const [provisional, setProvisional] = useState<Order | null>(null);
   const [params, setParams] = useSearchParams();
@@ -54,7 +70,11 @@ export function OrdersPage() {
   const [q, setQ] = useState('');
   const [pay, setPay] = useState<PayFilter>('all');
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const shown = (data?.orders ?? []).filter((o) => payMatch(o, pay) && (!q.trim() ||
+  // A bill number typed in the search: asked from the server directly (1 read), even if its page is not loaded.
+  const num = /^\d{1,6}$/.test(q.trim()) ? q.trim() : '';
+  const byNo = useApi<{ orders: Order[] }>(num ? '/orders' : null, { from: f.from, to: f.from, waiterId: f.waiterId || undefined, orderNo: num });
+  const pool = [...(byNo.data?.orders ?? []).filter((o) => num && !loaded.some((x) => x.id === o.id)), ...loaded];
+  const shown = pool.filter((o) => payMatch(o, pay) && (!q.trim() ||
     norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
   const pg = usePaged(shown, 10, `${JSON.stringify(f)}|${q}|${pay}`); // 10 bills per page, newest first
 
@@ -118,11 +138,11 @@ export function OrdersPage() {
         {PAY_FILTERS.map((k) => (
           <button key={k} role="tab" aria-selected={pay === k} onClick={() => setPay(k)} data-testid={`pay-filter-${k}`}
             className={`chip whitespace-nowrap border !min-h-10 ${pay === k ? 'bg-ink text-white border-ink' : 'bg-white border-line'}`}>
-            {t(`pay.filter.${k}`)}{data ? ` (${data.orders.filter((o) => payMatch(o, k)).length})` : ''}</button>
+            {t(`pay.filter.${k}`)}{data ? ` (${loaded.filter((o) => payMatch(o, k)).length}${hasMore ? '+' : ''})` : ''}</button>
         ))}
       </div>
 
-      {loading && !data ? <SkeletonList rows={5} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : !data?.orders.length ? <Empty text={t('orders.none')} /> : !shown.length ? <Empty text={t('search.none', { q })} /> : (
+      {loading && !data ? <SkeletonList rows={5} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : !pool.length ? <Empty text={t('orders.none')} /> : !shown.length ? <Empty text={t('search.none', { q })} /> : (
         <>
           {isAdmin && (
             <label className="card px-3 py-2 mb-2 flex items-center gap-3 font-semibold cursor-pointer select-none" data-testid="orders-select-all">
@@ -132,7 +152,7 @@ export function OrdersPage() {
               {selected.size > 0 && <button type="button" className="ml-auto text-sm text-primary" onClick={(e) => { e.preventDefault(); setSelected(new Set()); }}>{t('orders.clearSel')}</button>}
             </label>
           )}
-          <div className="mb-3 text-sm font-semibold text-muted">{t('common.orders')}: {data.summary.orderCount} · {t('common.total')}: <span className="text-ink">{inr(data.summary.totalAmount)}</span></div>
+          <div className="mb-3 text-sm font-semibold text-muted">{t('common.orders')}: {data?.summary.orderCount ?? 0} · {t('common.total')}: <span className="text-ink">{inr(data?.summary.totalAmount ?? 0)}</span></div>
           <div className="grid gap-2">
             {pg.rows.map((o) => (
               <div key={o.id} className="card p-3 flex items-center gap-3">
@@ -161,6 +181,10 @@ export function OrdersPage() {
             ))}
           </div>
           <Pager p={pg} />
+          {hasMore && (
+            <button className="btn-ghost bg-white w-full mt-3 !min-h-12" disabled={loadingMore} onClick={loadMore} data-testid="orders-load-more">
+              {loadingMore ? <Spinner /> : '⬇️'} {t('orders.loadMore')}</button>
+          )}
         </>
       )}
 

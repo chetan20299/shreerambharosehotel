@@ -72,19 +72,19 @@ const MENU = () => doc(db, 'config/menu');
 const TABLES = () => doc(db, 'tableStatus/main');
 
 // ---------------- session ----------------
-let meCache: { at: number; u: Me } | null = null;
-async function me(force = false): Promise<Me> {
+// The profile is a live listener: 1 read when the app opens, then only when it changes (disabled, new password …).
+let meCache: { u: Me } | null = null; // kept so login/logout code can reset it; the listener is the source of truth
+async function me(_force = false): Promise<Me> {
   await authReady;
   const fu = auth.currentUser;
   if (!fu) fail(401, 'Please log in');
-  if (!force && meCache && meCache.u.uid === fu!.uid && Date.now() - meCache.at < 60_000) return meCache.u;
   const id = usernameOf(fu!.email);
-  const u = (await getDoc(users(id))).data();
+  const u = await liveDoc(`users/${id}`);
   if (!u || u.uid !== fu!.uid || !u.active) {
     meCache = null; stopLive(); await signOut(auth);
     fail(401, 'Session expired. Please log in again.');
   }
-  meCache = { at: Date.now(), u: { ...(u as Me), id } };
+  meCache = { u: { ...(u as Me), id } };
   return meCache.u;
 }
 const adminOnly = async () => { const u = await me(); if (u.role !== 'admin') fail(403, 'You do not have permission for this action'); return u; };
@@ -136,8 +136,12 @@ function liveOf(key: string, start: (set: (v: unknown) => void, err: (e: unknown
 }
 function stopLive() { lives.forEach((l) => l.unsub()); lives.clear(); }
 
-const pendingJobs = () => liveOf('jobs:pending', (set, err) =>
-  onSnapshot(query(col('printJobs'), where('status', 'in', ['queued', 'printing'])), (s) => set(s.size), err)) as Promise<number>;
+// The station's live queue: claiming a job uses these copies (no extra reads); only changed jobs are billed.
+const pendingDocs = () => liveOf('jobs:pending', (set, err) =>
+  onSnapshot(query(col('printJobs'), where('status', 'in', ['queued', 'printing'])), (s) => set(s.docs), err)) as Promise<DocumentSnapshot[]>;
+const pendingJobs = async () => (await pendingDocs()).length;
+/** Jobs this station claimed (job id → what the result step needs), so reporting the result needs no read. */
+const claimed = new Map<string, { orderId: string; tableId: string; attempts: number }>();
 
 // ---------------- orders ----------------
 const toOrder = (d: DocumentSnapshot): Order => {
@@ -170,12 +174,24 @@ async function queryOrders(u: Me, q: Record<string, string>) {
   if (u.role === 'waiter' && from < addDays(today, -30)) from = addDays(today, -30); // waiters: last 30 days only
   const { start, end } = istRange(from, to, q.fromTime || undefined, q.toTime || undefined);
   const waiterId = u.role === 'waiter' ? u.id : q.waiterId; // waiters only ever see their own orders (rules enforce it too)
+  // Order number search (shift closing, Orders page): equality filters only → 1 read per match, no extra index.
+  // Online bills of a day (shift closing) work the same way.
+  if (q.orderNo || q.payment === 'online') {
+    if (q.orderNo) need(/^\d{1,6}$/.test(q.orderNo), 'Invalid order number');
+    const eq: QueryConstraint[] = [where('date', '==', from), q.orderNo ? where('orderNo', '==', Number(q.orderNo)) : where('payment', '==', 'online')];
+    if (waiterId) eq.push(where('waiterId', '==', waiterId));
+    return { orders: (await getDocs(query(col('orders'), ...eq))).docs.map(toOrder), from, to, more: false };
+  }
   const cs: QueryConstraint[] = [where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end))];
   if (waiterId) cs.push(where('waiterId', '==', waiterId));
+  // Pages: `limit` newest bills, then the next page `before` the last one shown (each bill read is billed).
+  const max = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 0;
+  if (q.before) cs.push(where('createdAt', '<', Timestamp.fromDate(new Date(q.before))));
   // ponytail: in-memory filtering; fine for one hotel's 30-day volume.
-  const orders = (await getDocs(query(col('orders'), ...cs, orderBy('createdAt', 'desc')))).docs.map(toOrder).filter((o) =>
+  const docs = (await getDocs(query(col('orders'), ...cs, orderBy('createdAt', 'desc'), ...(max ? [limit(max)] : [])))).docs;
+  const orders = docs.map(toOrder).filter((o) =>
     (!q.tableId || o.tableId === q.tableId) && (!q.status || o.status === q.status) && (!q.menuItemId || o.items.some((i) => i.menuItemId === q.menuItemId)));
-  return { orders, from, to };
+  return { orders, from, to, more: !!max && docs.length === max };
 }
 
 /** Expenses in a date range: admin sees everyone's, a waiter only their own (rules enforce it too). */
@@ -205,6 +221,13 @@ async function recomputeDay(date: string) {
 /** Frees every table (and split part) held by `orderId`; without an order: exactly that status key. */
 async function freeTable(tableId: string, orderId?: string) {
   if (!tableId) return;
+  // The bill's own entries, seen in the live table status on this phone: no read needed. A bill's entries are never
+  // reused by another bill while it holds them, so removing exactly those fields needs no transaction.
+  if (orderId && lives.has('tableStatus/main')) {
+    const t = ((await liveDoc('tableStatus/main').catch(() => undefined))?.t ?? {}) as Record<string, DocumentData>;
+    const keys = keysToFree(t, tableId, orderId);
+    if (keys.length) { await updateDoc(TABLES(), Object.fromEntries(keys.map((k) => [`t.${k}`, deleteField()]))); return; }
+  }
   await runTransaction(db, async (tx) => {
     const t = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
     const keys = keysToFree(t, tableId, orderId);
@@ -278,10 +301,12 @@ type Range = { summary: Summary; halls: PeriodSummary['halls']; wholeMonths: boo
  * counted whole (`wholeMonths` tells the screen when the range cut one in half).
  */
 async function rangeSummary(from: string, to: string): Promise<Range> {
+  // Month / year records exist only for ended months / years: skip those queries (1 read each) when none can match.
+  const today = istToday(), none = { docs: [] as DocumentSnapshot[] };
   const [days, months, years, exps, cash] = await Promise.all([
     getDocs(query(col('dailyStats'), where('date', '>=', from), where('date', '<=', to))),
-    getDocs(query(col('monthlySummaries'), where('month', '>=', from.slice(0, 7)), where('month', '<=', to.slice(0, 7)))),
-    getDocs(query(col('yearlySummaries'), where('year', '>=', from.slice(0, 4)), where('year', '<=', to.slice(0, 4)))),
+    from.slice(0, 7) < today.slice(0, 7) ? getDocs(query(col('monthlySummaries'), where('month', '>=', from.slice(0, 7)), where('month', '<=', to.slice(0, 7)))) : none,
+    from.slice(0, 4) < today.slice(0, 4) ? getDocs(query(col('yearlySummaries'), where('year', '>=', from.slice(0, 4)), where('year', '<=', to.slice(0, 4)))) : none,
     getDocs(query(col('expenses'), where('date', '>=', from), where('date', '<=', to))),
     getDocs(query(col('openingCash'), where('date', '>=', from), where('date', '<=', to))),
   ]);
@@ -389,16 +414,30 @@ async function compactPeriods(today: string) {
 async function runCompaction() {
   const today = istToday();
   const dates = new Set<string>();
-  const before = (c: string) => getDocs(query(col(c), where('date', '<', today), limit(500)));
-  for (const c of ['orders', 'expenses', 'openingCash']) (await before(c)).docs.forEach((d) => dates.add(String(d.data().date)));
-  (await getDocs(query(col('dailyStats'), where('date', '<', today)))).docs.forEach((d) => { if (!d.data().closed) dates.add(String(d.data().date)); });
+  // Oldest leftover date per collection: 1 read each (was up to 500 docs read just to learn the dates).
+  const oldest = async (c: string) => (await getDocs(query(col(c), where('date', '<', today), orderBy('date'), limit(1)))).docs[0]?.data().date as string | undefined;
+  // Full check (day records + month/year roll-up) once per day on this device; later runs only look for late bills.
+  const FULL = 'srbh.compactFull';
+  let full = true;
+  try { full = localStorage.getItem(FULL) !== today; } catch { /* no storage: always full */ }
+  if (full) (await getDocs(query(col('dailyStats'), where('date', '<', today)))).docs.forEach((d) => { if (!d.data().closed) dates.add(String(d.data().date)); });
   let bills = 0;
-  for (const d of [...dates].sort()) bills += await compactDay(d);
-  await compactPeriods(today);
+  const done = new Set<string>();
+  for (let round = 0; round < 60; round++) { // one date per round, oldest first, until nothing is left
+    const found = (await Promise.all(['orders', 'expenses', 'openingCash'].map(oldest))).filter((d): d is string => !!d);
+    const next = [...new Set([...found, ...dates])].filter((d) => !done.has(d)).sort()[0];
+    if (!next) break; // (a date that could not be emptied is not retried until the next run)
+    done.add(next); dates.delete(next);
+    bills += await compactDay(next);
+  }
+  if (full) {
+    await compactPeriods(today);
+    try { localStorage.setItem(FULL, today); } catch { /* ignore */ }
+  }
   // Old print jobs (TTL policies need billing, so the free plan cleans them here).
   const oldJobs = await getDocs(query(col('printJobs'), where('expiresAt', '<', Timestamp.now()), limit(400)));
   await Promise.all(oldJobs.docs.map((d) => deleteDoc(d.ref)));
-  return { daysClosed: dates.size, billsRemoved: bills, rolled: {} as Record<string, number> };
+  return { daysClosed: done.size, billsRemoved: bills, rolled: {} as Record<string, number> };
 }
 /** Admin device: at app start, on the first bill of a new day and at most every 30 minutes otherwise. */
 let compacting: Promise<unknown> | null = null;
@@ -425,7 +464,8 @@ const DEFAULT_SETTINGS = { hotelName: HOTEL_NAME, address: '', phone: '', gstin:
 const loadSettings = async () => ({ ...DEFAULT_SETTINGS, ...(await liveDoc('hotelSettings/main')), updatedAt: undefined });
 
 // ---------------- print station ----------------
-const STATION_ONLINE_MS = 45_000, LEASE_MS = 60_000, MAX_ATTEMPTS = 3;
+// Station heartbeat saved every 2 min (each save = 1 write + 1 read on every phone watching): online = seen in 5 min.
+const STATION_ONLINE_MS = 5 * 60_000, HEARTBEAT_SAVE_MS = 2 * 60_000, MAX_ATTEMPTS = 3;
 let lastPersist = 0;
 const stationView = (d: DocumentData | undefined) => {
   if (!d) return null;
@@ -444,6 +484,8 @@ function mapError(e: unknown): HttpError {
   const code = (e as { code?: string }).code ?? '';
   if (['unavailable', 'auth/network-request-failed', 'deadline-exceeded'].includes(code)) return new HttpError(0, 'offline');
   if (code === 'permission-denied') return new HttpError(403, 'You do not have permission for this action');
+  // Free plan: today's Firestore reads / writes are used up (they come back at the daily reset).
+  if (code === 'resource-exhausted') return new HttpError(509, 'quota');
   if (code === 'auth/too-many-requests') return new HttpError(429, 'Too many attempts. Please wait a few minutes and try again.');
   if (code === 'failed-precondition') return new HttpError(503, 'The database is still preparing an index. Try again in a few minutes.');
   console.error(e);
@@ -485,7 +527,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   if (key === 'GET /auth/me') {
     const u = await me(true);
     if (!u.lastSeenAt || Date.now() - u.lastSeenAt.toMillis() > 3600_000) void updateDoc(users(u.id), { lastSeenAt: serverTimestamp() }).catch(() => undefined);
-    compactSoon(u, true);
+    compactSoon(u); // at most every 30 min (each app open used to run it)
     return { user: publicUser(u.id, u), csrfToken: '' };
   }
   if (key === 'POST /auth/change-password') {
@@ -682,10 +724,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const joinWanted = tableId && !split ? [...new Set((Array.isArray(b.joinTables) ? b.joinTables : []).map(String).filter((i) => ID.test(i) && i !== tableId))].slice(0, 20) : [];
     const joinTables = joinWanted.map((i) => hallTables.find((t) => t.id === i)).filter((t): t is NonNullable<typeof t> => !!t);
     if (!offline && joinTables.length < joinWanted.length) fail(400, 'Table not found. Refresh the table layout.');
+    // Menu from the live listener (already on this phone, kept fresh): saves 1 read per order.
+    const md = asMenu(await liveDoc('config/menu'));
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
-      const md = asMenu((await tx.get(MENU())).data());
       const { items } = buildItems(lines, menuMap(md), priceCategory);
       const nowMs = Date.now();
       const client = offline && b.clientCreatedAt ? Date.parse(String(b.clientCreatedAt)) : NaN;
@@ -729,7 +772,20 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     }).then((r) => { if (!r.duplicate && Number((r.order as unknown as { orderNo?: number }).orderNo) === 1) compactSoon(u, true); return r; }); // first bill of a new day → close earlier days
   }
   if (key === 'GET /orders') {
-    const r = await queryOrders(await me(), q);
+    const u = await me();
+    const r = await queryOrders(u, q);
+    // One page of bills: the count/total line comes from today's day record (1 read) instead of every bill
+    // (earlier days are closed every night, so today's bills are the only ones a page can show).
+    const plain = !q.waiterId && !q.tableId && !q.status && !q.menuItemId && !q.fromTime && !q.toTime && !q.payment && !q.orderNo;
+    const today = istToday();
+    if (q.limit && plain && r.from <= today && today <= r.to) {
+      const day = (await getDoc(dayRef(today))).data() as Summary | undefined;
+      const mine = u.role === 'waiter' ? day?.byWaiter?.find((w) => w.key === u.id) : null;
+      const s = summarize([]);
+      if (u.role === 'waiter') Object.assign(s, { orderCount: mine?.orders ?? 0, totalAmount: mine?.amount ?? 0 });
+      else if (day) Object.assign(s, mergeSummaries(summarize([]), day));
+      return { ...r, summary: s };
+    }
     return { ...r, summary: summarize(r.orders) };
   }
   // Shift closing: mark the ticked bills Online and the rest Cash, all at once (waiters: only their own bills).
@@ -739,19 +795,38 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const online = new Set(ids(b.online)), cash = ids(b.cash).filter((i) => !online.has(i));
     need(online.size + cash.length > 0, 'No bills selected');
     let done = 0, skipped = 0;
-    for (const [id, payment] of [...[...online].map((i) => [i, 'online'] as const), ...cash.map((i) => [i, 'cash'] as const)]) {
-      const ok = await runTransaction(db, async (tx) => {
-        const snap = await tx.get(orderRef(id)).catch(() => null);
-        if (!snap?.exists()) return false;
-        const cur = toOrder(snap);
-        if ((u.role === 'waiter' && cur.waiterId !== u.id) || cur.status === 'cancelled' || cur.guest || cur.payment === payment) return false;
-        const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
-        const next = { ...cur, payment };
-        tx.update(orderRef(id), { payment, paidAt: serverTimestamp() });
-        tx.set(dayRef(cur.date), { ...applyToDay(day, cur, next), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
-        return true;
-      }).catch(() => false);
-      if (ok) done++; else skipped++;
+    const all = [...[...online].map((i) => [i, 'online'] as const), ...cash.map((i) => [i, 'cash'] as const)];
+    /** One bill on its own (fallback): its own transaction with the day record. */
+    const one = (id: string, payment: 'online' | 'cash') => runTransaction(db, async (tx) => {
+      const snap = await tx.get(orderRef(id)).catch(() => null);
+      if (!snap?.exists()) return false;
+      const cur = toOrder(snap);
+      if ((u.role === 'waiter' && cur.waiterId !== u.id) || cur.status === 'cancelled' || cur.guest || cur.payment === payment) return false;
+      const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
+      tx.update(orderRef(id), { payment, paidAt: serverTimestamp() });
+      tx.set(dayRef(cur.date), { ...applyToDay(day, cur, { ...cur, payment }), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
+      return true;
+    }).catch(() => false);
+    // Groups of 50 bills per transaction: the day record is read and written ONCE per group instead of once per bill
+    // (shift closing used to cost 2 reads + 2 writes per bill; now about 1 + 1). Same result, same checks.
+    for (let k = 0; k < all.length; k += 50) {
+      const group = all.slice(k, k + 50);
+      const r = await runTransaction(db, async (tx) => {
+        const snaps = await Promise.all(group.map(([id]) => tx.get(orderRef(id)).catch(() => null)));
+        const todo = group.map(([, payment], n) => ({ payment, snap: snaps[n] }))
+          .filter((x) => x.snap?.exists()).map((x) => ({ payment: x.payment, cur: toOrder(x.snap!) }))
+          .filter(({ cur, payment }) => !((u.role === 'waiter' && cur.waiterId !== u.id) || cur.status === 'cancelled' || cur.guest || cur.payment === payment));
+        const days = new Map<string, DaySummary | undefined>();
+        for (const d of new Set(todo.map((x) => x.cur.date))) days.set(d, (await tx.get(dayRef(d))).data() as DaySummary | undefined);
+        for (const { cur, payment } of todo) {
+          days.set(cur.date, applyToDay(days.get(cur.date), cur, { ...cur, payment }));
+          tx.update(orderRef(cur.id), { payment, paidAt: serverTimestamp() });
+        }
+        for (const [d, day] of days) tx.set(dayRef(d), { ...day, date: d, updatedAt: serverTimestamp() }, { merge: true });
+        return todo.length;
+      }).catch(() => null);
+      if (r !== null) { done += r; skipped += group.length - r; continue; }
+      for (const [id, payment] of group) { if (await one(id, payment)) done++; else skipped++; } // group refused: bill by bill
     }
     return { done, skipped };
   }
@@ -796,20 +871,27 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       if (u.role === 'waiter' && o.waiterId !== u.id) fail(404, 'Order not found');
       return o;
     };
-    /** Saves a changed order and adjusts the day totals by the difference, in one transaction. */
-    const change = (fn: (cur: Order, menu: Map<string, MenuItem>) => { next: Order; patch: Json }) => runTransaction(db, async (tx) => {
-      const cur = toOrder(await tx.get(orderRef(id)));
+    /**
+     * Saves a changed order and adjusts the day totals by the difference, in one transaction.
+     * The checks of load() run here on the transaction's own copy (no separate read); the menu comes from the live listener.
+     */
+    const change = async (fn: (cur: Order, menu: Map<string, MenuItem>) => { next: Order; patch: Json }) => {
+      const md = asMenu(await liveDoc('config/menu'));
+      return runTransaction(db, async (tx) => {
+      const snap = await tx.get(orderRef(id)).catch((e) => { if ((e as { code?: string }).code === 'permission-denied') fail(404, 'Order not found'); throw e; });
+      if (!snap.exists()) fail(404, 'Order not found');
+      const cur = toOrder(snap);
+      if (u.role === 'waiter' && cur.waiterId !== u.id) fail(404, 'Order not found');
       if (cur.status === 'cancelled') fail(409, 'Order is cancelled');
-      const md = asMenu((await tx.get(MENU())).data());
       const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
       const { next, patch } = fn(cur, menuMap(md));
       tx.update(orderRef(id), patch);
       tx.set(dayRef(cur.date), { ...applyToDay(day, cur, next), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
       return next;
-    });
+      });
+    };
     if (!x[2] && method === 'GET') return load();
     if (x[2] === 'items' && method === 'POST') {
-      await load();
       const lines = readLines(b.items);
       return change((cur, menu) => {
         const { items } = mergeItems(cur.items, buildItems(lines, menu, cur.priceCategory ?? 'nonac').items);
@@ -819,11 +901,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     }
     // Edit bill: quantities, rates, removed lines, discount. Waiters: only before the first print; admin: any time.
     if (!x[2] && method === 'PUT') {
-      const o = await load();
-      if (u.role !== 'admin' && (o.printCount ?? 0) > 0) fail(409, 'This bill is already printed. Ask the admin to change it.');
       const lines = readLines(b.items);
       const discount = b.discount === undefined ? undefined : Number(b.discount);
       return change((cur, menu) => {
+        if (u.role !== 'admin' && (cur.printCount ?? 0) > 0) fail(409, 'This bill is already printed. Ask the admin to change it.');
         // Lines already on the bill stay editable even if the item was removed from the menu since.
         for (const i of cur.items) if (!menu.has(i.menuItemId)) menu.set(i.menuItemId, { id: i.menuItemId, name: i.name, price: i.unitPrice, type: i.type, isThali: i.isThali, active: true });
         const { items } = buildItems(lines, menu, cur.priceCategory ?? 'nonac', { override: true, allowInactive: true });
@@ -833,7 +914,6 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     }
     // Payment (cash / online / not yet), guest bill on/off and discount: before or after printing (a wrong tap can be undone).
     if (x[2] === 'settle' && method === 'POST') {
-      await load();
       const payment = b.payment === undefined ? undefined : b.payment === 'cash' || b.payment === 'online' ? b.payment : null;
       return change((cur) => {
         const guest = b.guest === undefined ? !!cur.guest : !!b.guest;
@@ -892,6 +972,16 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       });
     }
     if (x[2] === 'printed' && method === 'POST') {
+      // No pre-read: the rules refuse a cancelled bill; the table comes from the bill on screen (only this bill's
+      // own table entries are ever freed, so a wrong hint cannot free someone else's table).
+      if (typeof b.tableId === 'string') {
+        await updateDoc(orderRef(id), { status: 'billed', printCount: increment(1), lastPrintedAt: serverTimestamp() }).catch((e) => {
+          if ((e as { code?: string }).code === 'permission-denied' || (e as { code?: string }).code === 'not-found') fail(409, 'Order is cancelled');
+          throw e;
+        });
+        await freeTable(b.tableId, id).catch(() => undefined);
+        return { ok: true };
+      }
       const o = await load();
       if (o.status === 'cancelled') fail(409, 'Order is cancelled');
       await markPrinted(o.id, o.tableId);
@@ -960,17 +1050,17 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       getDoc(cashRef(date, shift)),
       admin ? queryExpenses(u, date, date).then((xs) => xs.filter((e) => shiftOf(e.time) === shift)) : Promise.resolve(null),
     ]);
-    // Admin + open day: count the bills themselves; otherwise the day record (all a closed day has left).
-    const summary = admin && !day?.closed
-      ? summarize((await queryOrders(u, { from: date, to: date })).orders.filter((o) => shiftOf(o.time) === shift))
-      : day?.shifts?.[sk] ?? summarize([]);
+    // The day record keeps each shift's totals up to date with every bill (same transaction), so nobody needs to
+    // read the bills themselves (that was up to 2,000 reads per open on a busy day).
+    const summary = day?.shifts?.[sk] ?? summarize([]);
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
     const spent = expenses ? Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100 : null;
     return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent };
   }
 
   // ===== shared Bluetooth printer: one print station + a queue =====
-  if (key === 'GET /print-station') { await me(); return { station: stationView(await liveDoc('printStation/main')), pending: await pendingJobs() }; }
+  // Other phones only need to know if the station is online: they do not watch the queue (that costs reads).
+  if (key === 'GET /print-station') { await me(); return { station: stationView(await liveDoc('printStation/main')), pending: lives.has('jobs:pending') ? await pendingJobs() : 0 }; }
   if (key === 'POST /print-station/heartbeat') {
     const u = await me();
     deviceOk(b.deviceId);
@@ -978,7 +1068,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const cur = stationView(await liveDoc('printStation/main'));
     if (cur && cur.deviceId !== b.deviceId && cur.online && !b.takeover) fail(409, `${cur.userName}'s device is already the print station`);
     const changed = !cur || cur.deviceId !== b.deviceId || cur.printerName !== printerName;
-    if (changed || Date.now() - lastPersist > 25_000) {
+    if (changed || Date.now() - lastPersist > HEARTBEAT_SAVE_MS) {
       lastPersist = Date.now();
       await setDoc(doc(db, 'printStation/main'), { deviceId: b.deviceId, userId: u.id, userName: u.displayName, printerName, lastSeen: Timestamp.now() });
     }
@@ -1007,10 +1097,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       // The job carries a copy of the bill, so the station can print any waiter's order.
       tx.set(ref, {
         orderId: o.id, billNo: o.billNo, tableLabel: o.tableLabel, order: clean(o), copy, requestedBy: u.id, requestedByName: u.displayName,
-        status: 'queued', attempts: 0, error: null, leaseUntil: null, createdAt: Timestamp.now(), expiresAt: Timestamp.fromMillis(Date.now() + 7 * 86_400_000),
+        status: 'queued', attempts: 0, error: null, leaseUntil: null, createdAt: Timestamp.now(), expiresAt: Timestamp.fromMillis(Date.now() + 86_400_000),
       });
     });
-    return { job: jobView(await getDoc(ref)), station: stationView(await liveDoc('printStation/main')) };
+    return { job: { id: ref.id, orderId: o.id, billNo: o.billNo, tableLabel: o.tableLabel, status: 'queued', attempts: 0, error: null, requestedByName: u.displayName, createdAt: new Date().toISOString(), printedAt: null }, station: stationView(await liveDoc('printStation/main')) };
   }
   if (key === 'GET /print-jobs') {
     await me();
@@ -1020,21 +1110,16 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     await me();
     deviceOk(b.deviceId);
     if ((await liveDoc('printStation/main'))?.deviceId !== b.deviceId) fail(409, 'This device is not the print station');
-    if ((await pendingJobs()) === 0) return { job: null }; // empty queue costs no reads
-    const snap = await getDocs(query(col('printJobs'), where('status', 'in', ['queued', 'printing']), orderBy('createdAt'), limit(5)));
-    for (const c of snap.docs) {
-      const claimed = await runTransaction(db, async (tx) => {
-        const j = (await tx.get(c.ref)).data();
-        if (!j) return false;
-        const free = j.status === 'queued' || (j.status === 'printing' && (!j.leaseUntil || j.leaseUntil.toMillis() < Date.now()));
-        if (!free) return false;
-        if (j.attempts >= MAX_ATTEMPTS) { tx.update(c.ref, { status: 'failed', error: j.error ?? 'Printer did not confirm the bill' }); return false; }
-        tx.update(c.ref, { status: 'printing', claimedBy: b.deviceId, leaseUntil: Timestamp.fromMillis(Date.now() + LEASE_MS), attempts: j.attempts + 1 });
-        return true;
-      });
-      if (!claimed) continue;
-      const fresh = await getDoc(c.ref);
-      return { job: jobView(fresh), order: fresh.data()!.order, copy: fresh.data()!.copy ?? 'desk', settings: await loadSettings() };
+    // Only one station exists (checked above) and it prints one job at a time, so a job is taken straight from the
+    // live copy: no query, no transaction, no "printing" write. Printed → the job is deleted (deletes have room to spare).
+    const jobs = (await pendingDocs()).filter((d) => d.exists()).sort((p, r) => (p.data()!.createdAt?.toMillis?.() ?? 0) - (r.data()!.createdAt?.toMillis?.() ?? 0));
+    for (const c of jobs.slice(0, 5)) {
+      const j = c.data()!;
+      const free = j.status === 'queued' || (j.status === 'printing' && (!j.leaseUntil || j.leaseUntil.toMillis() < Date.now()));
+      if (!free) continue;
+      if (j.attempts >= MAX_ATTEMPTS) { await updateDoc(c.ref, { status: 'failed', error: j.error ?? 'Printer did not confirm the bill' }); continue; }
+      claimed.set(c.id, { orderId: j.orderId, tableId: (j.order?.tableId as string) ?? '', attempts: j.attempts + 1 });
+      return { job: { ...jobView(c), status: 'printing', attempts: j.attempts + 1 }, order: j.order, copy: j.copy ?? 'desk', settings: await loadSettings() };
     }
     return { job: null };
   }
@@ -1042,7 +1127,15 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     await me();
     deviceOk(b.deviceId);
     const ref = doc(db, 'printJobs', x[1]!);
-    const out = await runTransaction(db, async (tx) => {
+    const mine = claimed.get(x[1]!);
+    claimed.delete(x[1]!);
+    // Claimed by this phone just now: write the result straight away (no read).
+    const out = mine ? await (async () => {
+      if (b.ok) { await deleteDoc(ref); return { status: 'done', orderId: mine.orderId, tableId: mine.tableId }; }
+      const failed = mine.attempts >= MAX_ATTEMPTS;
+      await updateDoc(ref, { status: failed ? 'failed' : 'queued', attempts: mine.attempts, error: text(b.error, 200) || 'Print failed', leaseUntil: null });
+      return { status: failed ? 'failed' : 'retry', orderId: mine.orderId, tableId: '' };
+    })() : await runTransaction(db, async (tx) => {
       const j = (await tx.get(ref)).data() ?? fail(404, 'Print job not found');
       if (j.status !== 'printing' || j.claimedBy !== b.deviceId) fail(409, 'This print job is no longer assigned to this device');
       if (b.ok) { tx.update(ref, { status: 'done', printedAt: Timestamp.now(), error: null, leaseUntil: null }); return { status: 'done', orderId: j.orderId as string, tableId: (j.order?.tableId as string) ?? '' }; }

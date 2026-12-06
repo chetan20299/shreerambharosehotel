@@ -44,7 +44,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
     if (!ok) return;
     setSaving(true);
     try {
-      const r = await api<{ done: number }>('/orders/payments', { method: 'POST', noQueue: true, body: { online: onl.map((o) => o.id), cash: cash.map((o) => o.id) } });
+      const r = await api<{ done: number }>('/orders/payments', { method: 'POST', noQueue: true, body: { online: onl.filter((o) => o.payment !== 'online').map((o) => o.id), cash: cash.filter((o) => o.payment !== 'cash').map((o) => o.id) } }); // only changed bills: unchanged ones cost a read each for nothing
       toast(t('close.saved', { n: r.done }), 'success');
       void reload(true); onSaved();
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }

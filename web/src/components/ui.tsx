@@ -61,6 +61,14 @@ export function UiProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), kind === 'error' ? 6000 : 3500);
   }, []);
   const confirm = useCallback((o: ConfirmOpts) => new Promise<boolean>((resolve) => { setTyped(''); setDlg({ ...o, resolve }); }), []);
+  // Daily free-plan limit reached: one clear popup (not again while it is open, nor within 2 minutes of closing it).
+  const [quotaOpen, setQuotaOpen] = useState(false);
+  const quotaClosedAt = useRef(0);
+  useEffect(() => {
+    const onQuota = () => { if (Date.now() - quotaClosedAt.current > 120_000) setQuotaOpen(true); };
+    addEventListener('srbh:quota', onQuota);
+    return () => removeEventListener('srbh:quota', onQuota);
+  }, []);
   useEffect(() => {
     const onQueued = () => toast(t('net.queued'), 'info');
     addEventListener('srbh:queued', onQueued);
@@ -74,6 +82,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       if (e.status === 401) return t('err.session');
       if (e.status === 403) return t('err.forbidden');
       if (e.status === 429) return t('err.tooMany');
+      if (e.status === 509) return t('quota.short', { time: quotaResetText() });
       if (e.status >= 500) return `${t('err.server')}${e.requestId ? ` (ref ${e.requestId})` : ''}`;
       return e.message;
     }
@@ -104,6 +113,17 @@ export function UiProvider({ children }: { children: ReactNode }) {
           <label className="block mt-3"><span className="label">{t('settings.typeDelete')}</span>
             <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoCapitalize="characters" /></label>
         )}
+      </Modal>
+      <Modal open={quotaOpen} onClose={() => { quotaClosedAt.current = Date.now(); setQuotaOpen(false); }} title={`⛔ ${t('quota.title')}`}
+        footer={<button className="btn-primary w-full" onClick={() => { quotaClosedAt.current = Date.now(); setQuotaOpen(false); }}>{t('quota.ok')}</button>}>
+        <div className="space-y-3 text-ink" data-testid="quota-popup">
+          <p>{t('quota.what')}</p>
+          <p className="rounded-xl bg-primary-soft px-3 py-2 font-bold">🕐 {t('quota.reset', { time: quotaResetText() })}</p>
+          <div><b>❌ {t('quota.notWorking')}</b><p className="text-sm">{t('quota.notWorkingList')}</p></div>
+          <div><b>✅ {t('quota.working')}</b><p className="text-sm">{t('quota.workingList')}</p></div>
+          <div><b>📝 {t('quota.todo')}</b><p className="text-sm">{t('quota.todoList')}</p></div>
+          <p className="text-xs text-muted">{t('quota.safe')}</p>
+        </div>
       </Modal>
       {/* Phones: toasts at the top (never over the bottom bar, cart bar or a bottom-sheet dialog); larger screens: bottom */}
       <div className="fixed z-50 left-0 right-0 top-[calc(env(safe-area-inset-top)+4.25rem)] md:top-auto md:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
@@ -196,4 +216,16 @@ export function SkeletonList(_: { rows?: number; tall?: boolean }) {
 export function SkeletonGrid(_: { count?: number; className?: string; h?: string }) {
   const { t } = useI18n();
   return <div className="min-h-[40dvh]" data-testid="loader-area"><Loader label={t('loader.loading')} /></div>;
+}
+
+/**
+ * When the free Firestore limits come back: midnight US Pacific time (Google's daily reset), shown in IST,
+ * e.g. "1:30 PM, 7 Dec". Pacific summer time moves it to 12:30 PM IST; Intl handles that.
+ */
+export function quotaResetText(now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' })
+    .formatToParts(now).map((x) => [x.type, Number(x.value)]));
+  const left = 86_400 - ((p.hour ?? 0) * 3600 + (p.minute ?? 0) * 60 + (p.second ?? 0)); // seconds to Pacific midnight
+  const at = new Date(Math.round((now.getTime() + left * 1000) / 60_000) * 60_000); // drop the leftover milliseconds
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true, day: 'numeric', month: 'short' }).format(at);
 }

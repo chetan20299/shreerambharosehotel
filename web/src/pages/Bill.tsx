@@ -22,7 +22,7 @@ export function BillPage() {
   const { t } = useI18n();
   const { errorText } = useUi();
   const nav = useNavigate();
-  const { data: order, loading, error, reload, setData } = useApi<Order>(`/orders/${id}`);
+  const { data: order, loading, error, setData } = useApi<Order>(`/orders/${id}`);
   const [editing, setEditing] = useState(false);
   const [discountOnly, setDiscountOnly] = useState(false);
 
@@ -59,7 +59,7 @@ export function BillPage() {
         ⚠️ {t('bill.freedInfo', { name: order.freedByName ?? '', time: order.freedAt ? new Date(order.freedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true }) : '' })}</div>}
       {!canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
       {!cancelled && <SettlePanel order={order} onChange={setData} onDiscount={() => (canEdit ? setEditing(true) : setDiscountOnly(true))} />}
-      <BillView order={order} onPrinted={() => void reload(true)} />
+      <BillView order={order} onPrinted={() => setData({ ...order, status: 'billed', printCount: (order.printCount ?? 0) + 1 })} />
       {editing && <EditBill order={order} onClose={() => setEditing(false)} onSaved={(o) => { setData(o); setEditing(false); }} />}
       {/* Printed bill (waiter): items are locked, the discount can still be corrected */}
       {discountOnly && <EditBill discountOnly order={order} onClose={() => setDiscountOnly(false)} onSaved={(o) => { setData(o); setDiscountOnly(false); }} />}

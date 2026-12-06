@@ -225,3 +225,15 @@ describe('manual Free button', () => {
     free('t1__C', 'c'); expect(slotsAt(st as never, 't1')).toEqual([]);
   });
 });
+
+describe('free-plan daily reset time (midnight US Pacific, shown in IST)', async () => {
+  const { quotaResetText } = await import('../components/ui');
+  it('winter: 1:30 PM IST the next day', () => {
+    const s = quotaResetText(new Date('2026-12-06T16:00:00.789Z')); // 9:30 PM IST (milliseconds must not push it to 1:31)
+    expect(s).toMatch(/1:30\s?pm/i); expect(s).toMatch(/7 Dec/);
+  });
+  it('US summer time: 12:30 PM IST', () => {
+    const s = quotaResetText(new Date('2026-07-01T10:00:00Z')); // 3:30 PM IST
+    expect(s).toMatch(/12:30\s?pm/i); expect(s).toMatch(/2 Jul/);
+  });
+});

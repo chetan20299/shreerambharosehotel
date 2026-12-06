@@ -16,7 +16,7 @@ export default function DashboardPage() {
   const { t } = useI18n();
   const { errorText } = useUi();
   const [f, setF] = useState(initialFilters('today'));
-  const { data, loading, error, reload } = useApi<Dash>('/dashboard', filterQuery(f), { poll: 120_000 });
+  const { data, loading, error, reload } = useApi<Dash>('/dashboard', filterQuery(f), { poll: 300_000 }); // every 5 min (≈15 reads each)
   const s = data?.summary;
   const avg = s && s.orderCount ? Math.round(s.totalAmount / s.orderCount) : 0;
   const spent = data?.expensesTotal ?? 0;

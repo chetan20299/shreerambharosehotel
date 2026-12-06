@@ -36,7 +36,9 @@ export default function ReportsPage() {
   const hasToday = f.to >= istToday();
   // Admin: fast totals for any period (unless filtered by time/waiter/item → computed from the bills).
   const report = useApi<ReportRes>(isAdmin && !timed ? '/report' : null, { from: f.from, to: f.to });
-  const orders = useApi<OrdersRes>(!isAdmin || timed || hasToday ? '/orders' : null, filterQuery(f));
+  // Admin: today's bill-by-bill list reads every bill (up to ~2,000 reads), so it loads only on "Show today's bills".
+  const [showBills, setShowBills] = useState(false);
+  const orders = useApi<OrdersRes>(!isAdmin || timed || (hasToday && showBills) ? '/orders' : null, filterQuery(f));
   const summary = isAdmin && !timed ? report.data?.summary : orders.data?.summary;
   const range = isAdmin && !timed ? report.data : orders.data;
   const loading = (isAdmin && !timed ? report.loading && !report.data : orders.loading && !orders.data);
@@ -130,7 +132,12 @@ export default function ReportsPage() {
           <Pager p={itemsPg} testId="items-pager" />
 
           <h2 className="font-bold mb-2">{t('reports.detailed')}</h2>
-          {!orders.data ? <Empty text={t('reports.detailMonthOnly')} /> : !orders.data.orders.length ? <Empty text={t('orders.none')} /> : (
+          {isAdmin && !timed && hasToday && !showBills ? (
+            <div className="card p-4 text-center">
+              <button className="btn-secondary" onClick={() => setShowBills(true)} data-testid="show-bills">📋 {t('reports.showBills')}</button>
+              <p className="text-xs text-muted mt-2">{t('reports.billsHint')}</p>
+            </div>
+          ) : !orders.data ? <Empty text={t('reports.detailMonthOnly')} /> : !orders.data.orders.length ? <Empty text={t('orders.none')} /> : (
             <>
             {/* Phones: one card per bill (no sideways scrolling); tablets/laptops: the full table */}
             <div className="grid gap-2 sm:hidden" data-testid="bills-cards">

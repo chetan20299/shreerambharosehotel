@@ -87,6 +87,8 @@ const save = (d: DB) => localStorage.setItem('mock.db', JSON.stringify(d));
 
 export async function handle(method: string, path: string, q: Record<string, string>, b: Json = {}): Promise<unknown> {
   await new Promise((r) => setTimeout(r, Number(localStorage.getItem('mock.delay') ?? 30))); // 'mock.delay' = slow network for loader screenshots
+  // 'mock.quota' = pretend today's free Firestore limit is used up (same error the real backend maps: 509)
+  if (localStorage.getItem('mock.quota') && !path.startsWith('/auth/')) fail(509, 'quota');
   const db = load();
   try { return route(db, method, path, q, b); } finally { save(db); }
 }

@@ -41,6 +41,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
       dispatchEvent(new Event('srbh:queued'));
       return { queued: true } as T;
     }
+    if (status === 509) { dispatchEvent(new Event('srbh:quota')); throw new ApiError(509, 'quota', 'QUOTA'); } // daily free limit → popup
     throw status === 0 ? new ApiError(0, 'offline', 'OFFLINE') : new ApiError(status, err.message ?? 'Error');
   } finally { if (!opts.silent) bump(-1); }
 }

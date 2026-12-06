@@ -98,7 +98,7 @@ export function syncPending(userId: string) {
       try {
         const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody(p, { createdAt: p.createdAt }) });
         removePending(p.idempotencyKey);
-        if (p.printed) await api(`/orders/${r.order.id}/printed`, { method: 'POST', noQueue: true }).catch(() => undefined);
+        if (p.printed) await api(`/orders/${r.order.id}/printed`, { method: 'POST', noQueue: true, body: { tableId: r.order.tableId ?? '' } }).catch(() => undefined);
         saved.push(r.order);
       } catch (e) {
         if (retryLater(e)) return { saved, failed, ops: 0, failedOps: [] }; // retry later

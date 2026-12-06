@@ -40,7 +40,7 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
 
   const markPrinted = async () => {
     if (provisional) { markPendingPrinted(order.id); return; } // marked on the server once the order syncs
-    try { await api(`/orders/${order.id}/printed`, { method: 'POST' }); onPrinted?.(); } catch { /* offline: print still happened */ }
+    try { await api(`/orders/${order.id}/printed`, { method: 'POST', body: { tableId: order.tableId ?? '' } }); onPrinted?.(); } catch { /* offline: print still happened */ }
   };
   /** Prints on this phone's connected printer, with the printing -> done animation and a clear result. */
   const doPrint = async (copy: Copy) => {
