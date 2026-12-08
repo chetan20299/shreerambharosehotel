@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { api } from '../services/api';
-import { Modal, Spinner, useUi } from './ui';
+import { Spinner, useUi } from './ui';
 import { ActionOverlay, pause } from './ActionOverlay';
 import { printerErrorKey } from './PrinterStatus';
 import { SlipPreview } from './SlipPreview';
@@ -135,28 +136,19 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
         <p className="text-xs text-muted">{t('bill.copyHelp')}</p>
       </div>
 
-      <Modal open={!!needConnect} onClose={() => !connecting && setNeedConnect(null)} title={t('printer.connectTitle')}
-        footer={<><button className="btn-ghost" disabled={connecting} onClick={() => setNeedConnect(null)}>{t('common.cancel')}</button>
-          <button className="btn-primary" disabled={connecting} onClick={connectThenPrint} data-testid="connect-then-print">
-            {connecting ? <Spinner /> : '🔗'} {connecting ? t('printer.connecting') : t('printer.connectAndPrint')}</button></>}>
-        <div className="flex flex-col items-center text-center gap-3" data-testid="connect-printer-dialog">
-          <svg viewBox="0 0 160 110" className="h-28 w-40" aria-hidden>
-            <rect x="22" y="40" width="76" height="40" rx="10" fill="#B4441B" />
-            <rect x="34" y="22" width="52" height="22" rx="4" fill="#fff" stroke="#EADFCB" />
-            <rect x="34" y="72" width="52" height="26" rx="3" fill="#fff" stroke="#EADFCB" className="anim-paper-peek" />
-            <circle cx="86" cy="52" r="4" fill="#F6E3D8" className="anim-blink" />
-            <path className="bt-pulse" d="M120 42 l14 12 -14 12 v-30 l14 12 -14 12" stroke="#1D4E89" strokeWidth="4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-            <g fill="none" stroke="#1D4E89" strokeWidth="3" strokeLinecap="round">
-              <path className="bt-wave" d="M108 52 q6 8 0 16" /><path className="bt-wave bt-w2" d="M102 46 q12 14 0 28" />
-            </g>
-          </svg>
-          <p className="font-semibold">{t('printer.connectFirst')}</p>
-          <ol className="text-left text-sm text-muted space-y-1 list-decimal pl-5 self-stretch">
-            <li>{t('printer.step1')}</li><li>{t('printer.step2')}</li><li>{t('printer.step3')}</li>
-          </ol>
-          {connectError && <p role="alert" className="w-full rounded-xl bg-error/10 text-error font-semibold px-3 py-2 text-sm">{connectError}</p>}
+      {needConnect && <HeaderNotice>
+        <div role="status" className="bg-[#FFF4E5] border-t border-warning px-3 sm:px-4 py-2 flex items-center gap-2 sm:gap-3 anim-fade" data-testid="connect-printer-dialog">
+          <span className="relative shrink-0 text-xl leading-none" aria-hidden>🖨️<span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-error ring-2 ring-[#FFF4E5]" /></span>
+          <div className="min-w-0 flex-1 leading-snug">
+            <div className="text-sm font-bold">{t('printer.notConnected')}</div>
+            <div className="hidden sm:block text-xs text-muted">{t('printer.noticeHint')}</div>
+            {connectError && <div role="alert" className="text-xs text-error font-semibold">{connectError}</div>}
+          </div>
+          <button className="btn-primary !min-h-10 !px-3 text-sm shrink-0" disabled={connecting} onClick={connectThenPrint} data-testid="connect-then-print">
+            {connecting ? <Spinner /> : '🔗'} <span className="max-[359px]:sr-only">{connecting ? t('printer.connecting') : t('printer.connectAndPrint')}</span></button>
+          <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-xl text-muted hover:bg-white" disabled={connecting} onClick={() => setNeedConnect(null)} aria-label={t('common.close')} data-testid="connect-dismiss">×</button>
         </div>
-      </Modal>
+      </HeaderNotice>}
       <ActionOverlay kind={printedMsg ? 'done' : printing ? 'printing' : null} label={printedMsg || t('anim.printing')} />
       {/* Receipt preview — this element is also what Android print outputs. */}
       <div className="order-1 md:order-2">
@@ -170,4 +162,10 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
       </div>
     </div>
   );
+}
+
+/** Shows `children` in the app header's notice slot (below the top bar, never covering the page); inline if there is no header. */
+function HeaderNotice({ children }: { children: ReactNode }) {
+  const slot = document.getElementById('header-notice');
+  return slot ? createPortal(children, slot) : <>{children}</>;
 }

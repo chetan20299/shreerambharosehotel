@@ -13,7 +13,10 @@ import { download, toJson, reportFileName } from '../exports';
 import { folderName, folderSupported, forgetFolder, pickFolder } from '../utils/saveFolder';
 import { reportName } from '../utils/shift';
 import { addDays, addMonths, inr, istToday } from '../utils/format';
-import type { Order, Settings } from '../types';
+import { SlipPreview } from '../components/SlipPreview';
+import { DevCredit } from '../components/DevCredit';
+import { DEFAULT_PRINT_FONT, printFont, receiptLines } from '../printing/receipt';
+import type { Order, PrintFont, PrintSize, Settings } from '../types';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section className="card p-4"><h2 className="text-lg font-bold mb-3">{title}</h2>{children}</section>;
@@ -32,7 +35,8 @@ export function SettingsPage() {
       <ReportFolder />
       <Section title={t('update.title')}><AppUpdateCard /></Section>
       <ChangePassword />
-      {isAdmin && <><HotelSettings /><Retention /><DataManagement /><Logs /></>}
+      {isAdmin && <><HotelSettings /><BillFont /><Retention /><DataManagement /><Logs /></>}
+      <Section title={t('dev.about')}><DevCredit /></Section>
     </div>
   );
 }
@@ -111,6 +115,62 @@ function HotelSettings() {
         </Field>
       </div>
       <button className="btn-primary w-full" disabled={!s.hotelName.trim()} onClick={save}>{t('common.save')}</button>
+    </Section>
+  );
+}
+
+/** Sample bill for the print-size preview (never saved). */
+const SAMPLE: Order = {
+  id: 'sample', billNo: '125', date: istToday(), time: '13:05:00', waiterId: '', waiterName: '', tableId: '', tableLabel: 'T4',
+  status: 'confirmed', createdAt: '', priceCategory: 'ac', total: 340, payment: 'cash',
+  items: [
+    { menuItemId: 'a', name: 'Gujarati Thali - Full', type: 'fixed', isThali: true, quantity: 2, unitPrice: 150, amount: 300, description: '' },
+    { menuItemId: 'b', name: 'Water Bottle (1L)', type: 'fixed', isThali: false, quantity: 2, unitPrice: 20, amount: 40, description: '' },
+  ],
+};
+const SIZE_KEYS = ['name', 'order', 'items', 'total'] as const;
+
+/** Admin: printed text size for each part of the bill (− / +), with a live preview of the slip. */
+function BillFont() {
+  const { t } = useI18n();
+  const { toast, errorText } = useUi();
+  const { data, reload } = useApi<Settings>('/settings', undefined, { cache: true });
+  const [f, setF] = useState<PrintFont>(DEFAULT_PRINT_FONT);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (data) setF(printFont(data)); }, [data]);
+  const s = { ...DEFAULT_SETTINGS, ...data, printFont: f };
+  const step = (k: keyof PrintFont, d: number) => setF({ ...f, [k]: Math.min(3, Math.max(1, f[k] + d)) as PrintSize });
+  const save = async () => {
+    setSaving(true);
+    try { await api('/settings', { method: 'PUT', body: s }); toast(t('common.saved'), 'success'); void reload(true); }
+    catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+  };
+  return (
+    <Section title={`🖨️ ${t('font.title')}`}>
+      <p className="text-sm text-muted mb-3">{t('font.help')}</p>
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] items-start">
+        <div className="space-y-2" data-testid="bill-font">
+          {SIZE_KEYS.map((k) => (
+            <div key={k} className="flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2">
+              <div className="flex-1 min-w-0">
+                <div className="font-semibold">{t(`font.${k}`)}</div>
+                <div className="text-xs text-muted">{t(`font.l${f[k]}`)}</div>
+              </div>
+              <button type="button" className="btn-ghost !min-h-11 !min-w-11 !px-0 text-xl" disabled={f[k] <= 1} onClick={() => step(k, -1)} aria-label={`${t(`font.${k}`)} −`} data-testid={`font-${k}-minus`}>−</button>
+              <span className="w-6 text-center font-bold tabular-nums" data-testid={`font-${k}-value`}>{f[k]}</span>
+              <button type="button" className="btn-ghost !min-h-11 !min-w-11 !px-0 text-xl" disabled={f[k] >= 3} onClick={() => step(k, 1)} aria-label={`${t(`font.${k}`)} +`} data-testid={`font-${k}-plus`}>+</button>
+            </div>
+          ))}
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button type="button" className="btn-ghost bg-white" onClick={() => setF(DEFAULT_PRINT_FONT)}>↺ {t('font.reset')}</button>
+            <button type="button" className="btn-primary" disabled={saving} onClick={save} data-testid="font-save">💾 {t('common.save')}</button>
+          </div>
+        </div>
+        <div>
+          <div className="label text-center">👁️ {t('font.preview')}</div>
+          <SlipPreview lines={receiptLines(SAMPLE, s, 'desk', 1)} paperWidth={s.paperWidth} />
+        </div>
+      </div>
     </Section>
   );
 }

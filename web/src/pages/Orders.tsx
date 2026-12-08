@@ -130,8 +130,9 @@ export function OrdersPage() {
       {!isAdmin && <p className="text-sm text-muted mb-2">{t('orders.mine')}</p>}
       <div className="relative mb-3">
         <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">🔍</span>
-        <input type="search" className="input pl-10" placeholder={t('search.orders')} value={q} onChange={(e) => setQ(e.target.value)}
+        <input type="search" className="input pl-10 pr-10" placeholder={t('search.orders')} value={q} onChange={(e) => setQ(e.target.value)}
           aria-label={t('search.orders')} lang="en" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-testid="orders-search" />
+        {q && <button type="button" onClick={() => setQ('')} aria-label={t('common.close')} className="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center h-10 w-10 text-muted">✕</button>}
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-2 mb-2 -mx-1 px-1" role="tablist" aria-label={t('pay.title')}>
@@ -155,27 +156,39 @@ export function OrdersPage() {
           <div className="mb-3 text-sm font-semibold text-muted">{t('common.orders')}: {data?.summary.orderCount ?? 0} · {t('common.total')}: <span className="text-ink">{inr(data?.summary.totalAmount ?? 0)}</span></div>
           <div className="grid gap-2">
             {pg.rows.map((o) => (
-              <div key={o.id} className="card p-3 flex items-center gap-3">
-                {isAdmin && <input type="checkbox" className="h-5 w-5 accent-primary" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={o.billNo} />}
-                <Link to={`/orders/${o.id}`} className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-                  <div className="min-w-0">
-                    <div className="font-bold flex flex-wrap items-center gap-1.5">{t('bill.billNo')} {o.billNo}
-                      {o.tableLabel && <span className="chip bg-bg border border-line text-xs !py-0">{t('common.table')} {o.tableLabel}</span>}
-                      {freedUnprinted(o) && <span className="chip bg-error text-white text-xs !py-0 font-bold" data-testid="freed-unprinted">⚠️ {t('bill.freedShort')}</span>}
-                      {o.parcel && <span className="chip bg-accent-soft text-primary-dark text-xs !py-0">🥡 {t('parcel.title')}</span>}
-                      {o.seatName && <span className="chip bg-bg border border-line text-xs !py-0">{o.persons ? `👥 ${o.persons} · ` : ''}{o.seatName}</span>}
-                      {o.priceCategory && <span className="text-xs text-muted font-semibold">{o.priceCategory === 'ac' ? '❄️' : '🌀'} {t(`hall.${o.priceCategory}`)}</span>}</div>
-                    <div className="text-sm text-muted">{o.date} {ampm(o.time)} · {o.waiterName} · {o.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')}</div>
-                    {o.conflict && <div className="text-xs font-semibold text-warning">⚠️ {t('orders.conflict')}</div>}
-                  </div>
-                  <div className="text-right">
-                    <div className="font-bold text-lg tabular-nums">{inr(o.total)}{o.discount && !o.guest ? <span className="block text-xs text-error font-semibold">−{inr(o.discount)}</span> : null}</div>
-                    <div className="mt-1 flex flex-col items-end gap-1">
-                      <span className={`chip text-xs whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? `✓ ${t('bill.printed', { n: o.printCount ?? 1 })}` : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
-                      {o.status !== 'cancelled' && <span className={`chip text-xs whitespace-nowrap ${o.guest ? 'bg-accent-soft text-primary-dark' : o.payment === 'cash' ? 'bg-success/15 text-success' : o.payment === 'online' ? 'bg-secondary-soft text-secondary' : 'bg-error/10 text-error'}`}>
+              // Big, glanceable card: left = order no + table + hall, right = amount + print + paid; then date/time; then items.
+              <div key={o.id} className={`card p-3 sm:p-4 flex items-start gap-3 ${o.status === 'cancelled' ? 'opacity-70' : ''}`} data-testid="order-card">
+                {isAdmin && <input type="checkbox" className="h-6 w-6 mt-1.5 shrink-0 accent-primary" checked={selected.has(o.id)} onChange={() => toggle(o.id)} aria-label={o.billNo} />}
+                <Link to={`/orders/${o.id}`} className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className={`text-xl sm:text-2xl font-extrabold leading-tight ${o.status === 'cancelled' ? 'line-through' : ''}`}>{t('bill.billNo')} {o.billNo}</div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {o.tableLabel && <span className="chip bg-ink text-white text-base sm:text-lg font-extrabold !px-3 !py-0.5" data-testid="order-table">{t('common.table')} {o.tableLabel}</span>}
+                        {o.parcel && <span className="chip bg-accent-soft text-primary-dark text-base font-bold !py-0.5">🥡 {t('parcel.title')}</span>}
+                        {o.priceCategory && <span data-testid="order-hall" className={`chip text-base sm:text-lg font-extrabold !px-3 !py-0.5 border ${o.priceCategory === 'ac' ? 'bg-[#E3F0FB] text-[#1D4E89] border-[#9CC3EA]' : 'bg-accent-soft text-primary-dark border-accent/60'}`}>
+                          {o.priceCategory === 'ac' ? '❄️' : '🌀'} {t(`hall.${o.priceCategory}`)}</span>}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 flex flex-col items-end gap-1">
+                      <div className="text-2xl font-extrabold tabular-nums leading-tight">{inr(o.total)}</div>
+                      {o.discount && !o.guest ? <span className="text-sm text-error font-bold tabular-nums">−{inr(o.discount)}</span> : null}
+                      <span className={`chip text-sm whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? `✓ ${t('bill.stampPrinted')}${(o.printCount ?? 1) > 1 ? ` ×${o.printCount}` : ''}` : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
+                      {o.status !== 'cancelled' && <span className={`chip text-sm whitespace-nowrap ${o.guest ? 'bg-accent-soft text-primary-dark' : o.payment === 'cash' ? 'bg-success/15 text-success' : o.payment === 'online' ? 'bg-secondary-soft text-secondary' : 'bg-error/10 text-error'}`}>
                         {o.guest ? `🎁 ${o.guestName || t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
                     </div>
                   </div>
+                  <div className="mt-2 text-sm sm:text-base font-semibold text-muted tabular-nums" data-testid="order-when">🕒 {o.date.split('-').reverse().join('-')} · {ampm(o.time)}</div>
+                  {(freedUnprinted(o) || o.seatName || o.conflict) && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {freedUnprinted(o) && <span className="chip bg-error text-white text-sm font-bold !py-0.5" data-testid="freed-unprinted">⚠️ {t('bill.freedShort')}</span>}
+                      {o.seatName && <span className="chip bg-bg border border-line text-sm !py-0.5">{o.persons ? `👥 ${o.persons} · ` : ''}{o.seatName}</span>}
+                      {o.conflict && <span className="text-sm font-semibold text-warning">⚠️ {t('orders.conflict')}</span>}
+                    </div>
+                  )}
+                  <ul className="mt-2 border-t border-line pt-2 text-base space-y-1">
+                    {o.items.map((i, k) => <li key={k} className="flex justify-between gap-2"><span className="min-w-0">{i.name}{i.description ? ` (${i.description})` : ''} <span className="text-muted font-semibold">×{i.quantity}</span></span><span className="tabular-nums shrink-0">{inr(i.amount)}</span></li>)}
+                  </ul>
                 </Link>
               </div>
             ))}

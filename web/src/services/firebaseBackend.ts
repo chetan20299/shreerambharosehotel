@@ -25,7 +25,9 @@ import {
   applyToDay, daySummary, shiftOf, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istParts, istToday, istRange, istToUtc, addDays } from '../../../functions/src/time';
-import { PARTS, keysToFree, keysToMerge, slotKey, type Expense } from '../types';
+import { PARTS, keysToFree, keysToMerge, slotKey, type Expense, type Settings } from '../types';
+import { printFont } from '../printing/receipt';
+import { DEFAULT_EXPENSE_ITEMS } from '../utils/expenseItems';
 
 // ---------------- setup ----------------
 const env = import.meta.env;
@@ -204,11 +206,6 @@ async function queryExpenses(u: Me, from: string, to: string): Promise<Expense[]
     .map((d) => { const e = d.data(); return { id: d.id, description: e.description, amount: e.amount, date: e.date, time: e.time, addedBy: e.addedBy, addedByName: e.addedByName }; })
     .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
 }
-export const DEFAULT_EXPENSE_ITEMS = [
-  'Vegetables', 'Milk', 'Curd / Buttermilk', 'Gas cylinder', 'Groceries (Kirana)', 'Oil / Ghee', 'Flour (Atta)', 'Rice', 'Dal / Pulses',
-  'Spices / Masala', 'Sugar / Jaggery', 'Fruits', 'Paneer', 'Drinking water', 'Cold drinks stock', 'Electricity bill', 'Water bill',
-  'Staff salary / Wages', 'Rent', 'Cleaning supplies', 'Disposables / Packing', 'Repair / Maintenance', 'Transport / Fuel', 'Other',
-];
 const sumOf = (xs: { amount: number }[]) => xs.reduce((s, e) => s + Math.round(e.amount * 100), 0) / 100;
 
 /** Admin only (reads all of that day's orders). */
@@ -1245,6 +1242,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const s = {
       hotelName: text(b.hotelName, 60), address: text(b.address, 160), phone: text(b.phone, 40), gstin: text(b.gstin, 20),
       footer: text(b.footer, 120), paperWidth: Number(b.paperWidth) === 80 ? 80 : 58,
+      printFont: printFont(b as Pick<Settings, 'printFont'>),
     };
     need(s.hotelName, 'Hotel name is required');
     await setDoc(doc(db, 'hotelSettings/main'), { ...s, updatedAt: serverTimestamp() });

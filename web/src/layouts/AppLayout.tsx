@@ -10,6 +10,7 @@ import { LogoMark } from '../components/Brand';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { useUi } from '../components/ui';
 import { PrinterStatus } from '../components/PrinterStatus';
+import { DevCredit } from '../components/DevCredit';
 import { usePrinter } from '../printing/printer';
 import { applyUpdate, useUpdateReady } from '../utils/appUpdate';
 import { InstallApp } from '../components/InstallApp';
@@ -211,6 +212,7 @@ export function AppLayout() {
           <button onClick={toggleSidebar} className="btn-ghost w-full" aria-label={expanded ? t('nav.collapse') : t('nav.expand')} title={expanded ? t('nav.collapse') : t('nav.expand')} data-testid="sidebar-toggle">
             <Icon name={expanded ? 'collapse' : 'expand'} className="h-5 w-5" />{expanded && <span className="text-sm">{t('nav.collapse')}</span>}
           </button>
+          {expanded && <DevCredit compact />}
         </div>
       </aside>
 
@@ -232,6 +234,8 @@ export function AppLayout() {
           </div>
         </div>
         <UpdateBanner />
+        {/* Page notices (e.g. "Printer not connected") show here: in the header, never over the page. */}
+        <div id="header-notice" />
         {!online && <div className="bg-warning text-white px-4 py-2 text-sm font-semibold">{t('net.offline')}</div>}
         {waiting > 0 && (
           <div className="bg-accent-soft border-t border-accent px-4 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="sync-banner">
@@ -286,6 +290,7 @@ export function AppLayout() {
               <LanguagePicker />
               <button className="btn-ghost w-full text-error" onClick={doLogout}><Icon name="logout" className="h-5 w-5" /> {t('nav.logout')}</button>
               <p className="text-center text-xs text-muted tabular-nums">{t('update.installed')}: {versionText()}</p>
+              <DevCredit compact />
             </div>
           </div>
         </div>

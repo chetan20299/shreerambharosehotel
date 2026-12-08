@@ -5,6 +5,7 @@
  */
 import { HttpError, buildItems, summarize, mergeItems, priceOrder, applyToDay, shiftOf, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, istToday, addDays } from '../../../functions/src/time';
+import { DEFAULT_EXPENSE_ITEMS } from '../../src/utils/expenseItems';
 
 type Json = Record<string, unknown>;
 type User = { id: string; username: string; displayName: string; role: 'admin' | 'waiter'; active: boolean; language: string; createdAt: string; lastLoginAt: string | null };
@@ -119,7 +120,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { const oid = db.status[x[1]!]?.orderId; for (const k of Object.keys(db.status)) if (k === x[1] || (b.orderId && db.status[k]!.orderId === b.orderId && oid === b.orderId)) delete db.status[k]; const fo = db.orders.find((v) => v.id === b.orderId && v.status === 'confirmed' && !v.printCount); if (fo) { fo.freedAt = new Date().toISOString(); fo.freedByName = me().displayName; } return { ok: true }; }
   if (key === 'GET /opening-cash') { const f = q.from ?? istToday(), t = q.to ?? f; const e = db.cash.filter((c) => inRange(c, f, t)); return { entries: e, total: e.reduce((s, c) => s + c.amount, 0) }; }
   if (key === 'PUT /opening-cash') { const u = me(); const d = String(b.date ?? istToday()), sh = Number(b.shift ?? 1); db.cash = db.cash.filter((c) => !(c.date === d && c.shift === sh)); db.cash.push({ date: d, shift: sh, amount: Number(b.amount), byName: u.displayName }); return { ok: true }; }
-  if (key === 'GET /expense-items') return { items: ['Vegetables', 'Milk', 'Gas cylinder', 'Groceries (Kirana)', 'Oil / Ghee', 'Staff salary / Wages', 'Other'], defaults: [] };
+  if (key === 'GET /expense-items') return { items: (db.settings.expenseItems as string[] | undefined) ?? DEFAULT_EXPENSE_ITEMS, defaults: DEFAULT_EXPENSE_ITEMS };
   if (key === 'GET /expenses') { const u = me(); const f = q.from ?? istToday(), t = q.to ?? f; const e = db.expenses.filter((v) => inRange(v, f, t) && (u.role === 'admin' || v.addedBy === u.id)); return { from: f, to: t, expenses: e, total: e.reduce((s, v) => s + v.amount, 0) }; }
   if (key === 'POST /expenses') { const u = me(); const e = { id: id('e'), description: String(b.description), amount: Number(b.amount), date: String(b.date), time: String(b.time), addedBy: u.id, addedByName: u.displayName }; db.expenses.push(e); return e; }
   if (key === 'GET /orders') {

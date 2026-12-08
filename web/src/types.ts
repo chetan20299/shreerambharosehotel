@@ -93,8 +93,12 @@ export interface Summary {
   byDay: Bucket[]; byWaiter: Bucket[]; byTable: Bucket[]; byCategory?: Bucket[]; byHour?: Bucket[]; byShift?: Bucket[];
 }
 export interface ShiftReport { date: string; shift: 1 | 2; summary: Summary; openingCash: number; expensesTotal: number | null }
+/** Printed text size per part of the bill: 1 normal, 2 tall (2× height), 3 large (2× width and height). */
+export type PrintSize = 1 | 2 | 3;
+export interface PrintFont { name: PrintSize; order: PrintSize; items: PrintSize; total: PrintSize }
 export interface Settings {
   hotelName: string; address: string; phone: string; gstin: string; footer: string; paperWidth: 58 | 80;
+  printFont?: PrintFont;
 }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 

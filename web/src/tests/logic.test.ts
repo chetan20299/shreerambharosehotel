@@ -62,6 +62,17 @@ describe('receipt', () => {
     expect(lines.map((l) => l.text).join()).not.toContain('Highway');
     expect(lines.find((l) => l.text.includes('Gujarati Thali'))?.tall).toBe(true);
   });
+  it('admin print sizes: normal / tall / large; large lines fit half the width', () => {
+    for (const w of [58, 80] as const) for (const lvl of [1, 2, 3] as const) {
+      const lines = receiptLines(order, { ...settings, paperWidth: w, printFont: { name: lvl, order: lvl, items: lvl, total: lvl } });
+      for (const l of lines) expect(l.text.length).toBeLessThanOrEqual(l.big ? columns(w) / 2 : columns(w));
+      const item = lines.find((l) => l.text.includes('Gujarati'))!;
+      expect([!!item.tall, !!item.big]).toEqual([lvl === 2, lvl === 3]);
+      expect(lines.find((l) => l.text.startsWith('TOTAL'))?.big ?? false).toBe(lvl === 3);
+    }
+    // bad saved values fall back to the default (tall)
+    expect(receiptLines(order, { ...settings, printFont: { name: 9, order: 0 } as never })[0]).toMatchObject({ tall: true });
+  });
   it('discount, guest, payment, copy and print number are printed', () => {
     const text = (o: Order, copy?: 'desk' | 'customer') => receiptLines(o, settings, copy).map((l) => l.text).join('\n');
     const d = text({ ...order, subtotal: 285, discount: 35, total: 250, payment: 'cash' }, 'customer');

@@ -125,10 +125,14 @@ export function UiProvider({ children }: { children: ReactNode }) {
           <p className="text-xs text-muted">{t('quota.safe')}</p>
         </div>
       </Modal>
-      {/* Phones: toasts at the top (never over the bottom bar, cart bar or a bottom-sheet dialog); larger screens: bottom */}
-      <div className="fixed z-50 left-0 right-0 top-[calc(env(safe-area-inset-top)+4.25rem)] md:top-auto md:bottom-4 flex flex-col items-center gap-2 px-4 pointer-events-none" aria-live="assertive">
+      {/* Notifications: small cards just under the header (right side on tablets/laptops). Taps pass through them, so
+          they never block the page, the bottom bar or a dialog. */}
+      <div className="fixed z-50 inset-x-0 top-[calc(env(safe-area-inset-top)+4.25rem)] md:left-auto md:right-4 md:w-96 flex flex-col items-center md:items-end gap-1.5 px-3 md:px-0 pointer-events-none" aria-live="assertive">
         {toasts.map((x) => (
-          <div key={x.id} role="alert" className={`pointer-events-none max-w-md w-full rounded-xl px-4 py-3 font-semibold text-white shadow-lg ${x.kind === 'success' ? 'bg-success' : x.kind === 'error' ? 'bg-error' : 'bg-ink'}`}>{x.msg}</div>
+          <div key={x.id} role="alert" className={`anim-fade pointer-events-none w-full max-w-sm flex items-start gap-2 rounded-xl border-l-4 bg-card px-3 py-2 text-sm font-semibold text-ink shadow-lg ring-1 ring-line ${x.kind === 'success' ? 'border-success' : x.kind === 'error' ? 'border-error' : 'border-ink'}`}>
+            <span aria-hidden className="leading-snug">{x.kind === 'success' ? '✅' : x.kind === 'error' ? '⚠️' : 'ℹ️'}</span>
+            <span className="min-w-0 leading-snug line-clamp-3">{x.msg}</span>
+          </div>
         ))}
       </div>
     </Ctx.Provider>

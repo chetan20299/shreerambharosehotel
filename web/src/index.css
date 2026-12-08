@@ -70,11 +70,27 @@ button.plan-item:disabled { opacity: 1; cursor: default; }
 @utility th { @apply text-left text-xs font-bold uppercase tracking-wide text-muted px-2 sm:px-3 py-2 bg-bg whitespace-nowrap; overflow-wrap: normal; }
 @utility td { @apply px-2 sm:px-3 py-2 border-t border-line; overflow-wrap: break-word; }
 
-/* Date/time inputs: value centered (Android/iOS/desktop Chrome render it top-left by default). */
-.input-dt { -webkit-appearance: none; appearance: none; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; line-height: normal; position: relative; }
-.input-dt::-webkit-date-and-time-value { text-align: center; margin: 0; }
-.input-dt::-webkit-datetime-edit { display: flex; justify-content: center; align-items: center; height: 100%; padding: 0; }
-.input-dt::-webkit-calendar-picker-indicator { position: absolute; right: .75rem; opacity: .7; cursor: pointer; }
+/* Dropdowns: same look on every phone/browser — own chevron, roomy padding, text vertically centred like the
+   other inputs (Android Chrome otherwise draws a cramped grey native box). */
+select.input {
+  -webkit-appearance: none; appearance: none; padding: 0 2.75rem 0 1rem; line-height: 1.3; font-weight: 500; cursor: pointer;
+  text-overflow: ellipsis; white-space: nowrap;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B5A4E' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right .9rem center; background-size: 1.15rem;
+}
+select.input option { font-size: 1rem; padding: .5rem; }
+
+/* Date/time inputs: value on the left, vertically centred, same padding + font as the text inputs; picker icon on
+   the right (Android/iOS/desktop Chrome otherwise place the value top-left or let it collapse). */
+input[type='date'].input, input[type='time'].input {
+  -webkit-appearance: none; appearance: none; display: flex; align-items: center; position: relative;
+  padding: 0 2.75rem 0 1rem; line-height: 1.3; font-weight: 500; font-variant-numeric: tabular-nums; text-align: left;
+}
+input[type='date'].input::-webkit-date-and-time-value, input[type='time'].input::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type='date'].input::-webkit-datetime-edit, input[type='time'].input::-webkit-datetime-edit { display: flex; align-items: center; height: 100%; padding: 0; }
+input[type='date'].input::-webkit-calendar-picker-indicator, input[type='time'].input::-webkit-calendar-picker-indicator {
+  position: absolute; right: .8rem; top: 50%; transform: translateY(-50%); opacity: .65; cursor: pointer; padding: 4px; margin: 0;
+}
 
 /* Letter-spacing breaks Gujarati/Devanagari conjuncts & matras: always 0 for Indic UI text. */
 :lang(gu) *, :lang(hi) * { letter-spacing: 0 !important; }
@@ -148,9 +164,7 @@ button.plan-item:disabled { opacity: 1; cursor: default; }
 /* no-zoom inputs: phones zoom into any input under 16px, which breaks the layout. */
 @media (max-width: 1023px) { input, select, textarea { font-size: max(16px, 1rem) !important; } }
 /* Native date/time pickers: fill their column, never overflow it. */
-input[type='date'], input[type='time'] { min-width: 0; max-width: 100%; display: block; -webkit-appearance: none; appearance: none; }
-input[type='date']::-webkit-date-and-time-value, input[type='time']::-webkit-date-and-time-value { text-align: left; margin: 0; }
-input[type='date']::-webkit-calendar-picker-indicator, input[type='time']::-webkit-calendar-picker-indicator { opacity: .7; padding: 4px; cursor: pointer; }
+input[type='date'], input[type='time'] { min-width: 0; max-width: 100%; }
 
 /* ===== Hotel loader (ThaliLoader): katoris pop in one by one, steam rises, plate bobs ===== */
 @keyframes tl-pop { 0%, 8% { transform: scale(0); opacity: 0; } 18%, 80% { transform: scale(1); opacity: 1; } 92%, 100% { transform: scale(0); opacity: 0; } }
@@ -163,3 +177,6 @@ input[type='date']::-webkit-calendar-picker-indicator, input[type='time']::-webk
 @keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75%, 100% { content: '...'; } }
 .loader-dots::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(1) infinite; }
 @media (prefers-reduced-motion: reduce) { .thali-loader *, .loader-dots::after { animation: none !important; } .loader-dots::after { content: '...'; } }
+
+/* Search boxes: the app draws its own ✕ (Chrome's blue one appeared next to it). */
+input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }

@@ -679,6 +679,21 @@ export const en = {
   'tables.splitShort': "New bill {part}",
   'tables.splitFullShort': "Full",
   'tables.orderNo': "Order No {n}",
+  'printer.noticeHint': "Turn on the printer and Bluetooth, then tap Connect.",
+  'font.title': "Bill print text size",
+  'font.help': "Make each part of the printed bill bigger (+) or smaller (−). The preview shows exactly how it will print. Tap Save to use it on every phone.",
+  'font.name': "Hotel name",
+  'font.order': "Order No + Table",
+  'font.items': "Items",
+  'font.total': "Total",
+  'font.l1': "Normal",
+  'font.l2': "Tall (2× height)",
+  'font.l3': "Large (2× width + height)",
+  'font.reset': "Default sizes",
+  'font.preview': "Bill preview",
+  'dev.about': "About this app",
+  'dev.by': "App developed by",
+  'dev.contact': "Contact",
 } as const;
 
 export type Key = keyof typeof en;

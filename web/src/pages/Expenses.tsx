@@ -9,18 +9,18 @@ import { Pager, usePaged } from '../components/Pager';
 import { Empty, Field, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { inr, istToday } from '../utils/format';
 import type { Expense } from '../types';
+import { canonicalExpense, expenseLabel, expenseSearchText, normText as norm } from '../utils/expenseItems';
 
 /** Current time in India as HH:mm (default for a new expense; the user can change it). */
 const istNow = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
 export const validAmount = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0 && Number(v) <= 1_000_000;
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /**
  * Searchable multi-select over the expense list. Typing filters; tap to tick/untick; a name that is not in the
  * list can be added just for this entry. Selected items show as chips.
  */
 function ItemPicker({ options, selected, onChange }: { options: string[]; selected: string[]; onChange: (v: string[]) => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -35,9 +35,11 @@ function ItemPicker({ options, selected, onChange }: { options: string[]; select
     addEventListener('mousedown', close);
     return () => removeEventListener('mousedown', close);
   }, [open]);
-  const shown = options.filter((o) => !q.trim() || norm(o).includes(norm(q)));
+  // Search in any language (English, Gujarati or Hindi name of the item).
+  const shown = options.filter((o) => !q.trim() || norm(expenseSearchText(o)).includes(norm(q)));
   const toggle = (o: string) => onChange(selected.includes(o) ? selected.filter((x) => x !== o) : [...selected, o]);
-  const custom = q.trim() && !options.some((o) => norm(o) === norm(q)) && !selected.some((o) => norm(o) === norm(q)) ? q.trim().slice(0, 40) : '';
+  const typed = canonicalExpense(q.trim().slice(0, 40)); // a known item typed in Gujarati/Hindi is saved by its English name
+  const custom = q.trim() && !options.some((o) => norm(o) === norm(typed)) && !selected.some((o) => norm(o) === norm(typed)) ? typed : '';
 
   return (
     <div ref={box} className="relative">
@@ -45,8 +47,8 @@ function ItemPicker({ options, selected, onChange }: { options: string[]; select
         <div className="flex flex-wrap gap-2 mb-2" data-testid="picked">
           {selected.map((s) => (
             <span key={s} className="chip bg-primary-soft text-primary-dark border border-primary/30 gap-1 !pr-1">
-              {s}
-              <button type="button" onClick={() => toggle(s)} className="grid place-items-center h-7 w-7 rounded-full hover:bg-white/70" aria-label={`${t('order.remove')} ${s}`}>×</button>
+              {expenseLabel(s, lang)}
+              <button type="button" onClick={() => toggle(s)} className="grid place-items-center h-7 w-7 rounded-full hover:bg-white/70" aria-label={`${t('order.remove')} ${expenseLabel(s, lang)}`}>×</button>
             </span>
           ))}
         </div>
@@ -71,7 +73,7 @@ function ItemPicker({ options, selected, onChange }: { options: string[]; select
           className="absolute z-30 mt-1 left-0 right-0 max-h-[min(18rem,45dvh)] overflow-y-auto overscroll-contain card shadow-xl p-1 scroll-pb-14">
           {custom && (
             <li><button type="button" className="w-full text-left rounded-lg px-3 min-h-11 font-semibold text-primary hover:bg-primary-soft"
-              onClick={() => { toggle(custom); setQ(''); }} data-testid="expense-custom">＋ {t('exp.useCustom', { name: custom })}</button></li>
+              onClick={() => { toggle(custom); setQ(''); }} data-testid="expense-custom">＋ {t('exp.useCustom', { name: expenseLabel(custom, lang) })}</button></li>
           )}
           {shown.map((o) => {
             const on = selected.includes(o);
@@ -80,7 +82,7 @@ function ItemPicker({ options, selected, onChange }: { options: string[]; select
                 <button type="button" onClick={() => toggle(o)} data-testid={`opt-${o}`}
                   className={`w-full flex items-center gap-3 rounded-lg px-3 min-h-12 text-left text-base ${on ? 'bg-primary-soft font-semibold' : 'hover:bg-bg'}`}>
                   <span aria-hidden className={`grid place-items-center h-5 w-5 shrink-0 rounded border-2 text-xs text-white ${on ? 'bg-primary border-primary' : 'border-line bg-white'}`}>{on ? '✓' : ''}</span>
-                  <span className="min-w-0 truncate">{o}</span>
+                  <span className="min-w-0 truncate">{expenseLabel(o, lang)}</span>
                 </button>
               </li>
             );
@@ -96,14 +98,14 @@ function ItemPicker({ options, selected, onChange }: { options: string[]; select
 
 /** Admin: add / remove / reset the items that appear in the expense list. */
 function ManageItems({ open, onClose, items, defaults, onSaved }: { open: boolean; onClose: () => void; items: string[]; defaults: string[]; onSaved: () => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast, errorText } = useUi();
   const [list, setList] = useState(items);
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   useEffect(() => { if (open) setList(items); }, [open, items]);
   const add = () => {
-    const v = name.trim().slice(0, 40);
+    const v = canonicalExpense(name.trim().slice(0, 40));
     if (v && !list.some((x) => norm(x) === norm(v))) setList([...list, v]);
     setName('');
   };
@@ -125,8 +127,8 @@ function ManageItems({ open, onClose, items, defaults, onSaved }: { open: boolea
       <ul className="divide-y divide-line border border-line rounded-xl bg-white">
         {list.map((x) => (
           <li key={x} className="flex items-center justify-between gap-2 px-3 min-h-12">
-            <span className="min-w-0 truncate">{x}</span>
-            <button type="button" className="btn-ghost !min-h-9 !px-3 text-error shrink-0" onClick={() => setList(list.filter((y) => y !== x))} aria-label={`${t('common.delete')} ${x}`}>🗑️</button>
+            <span className="min-w-0 truncate">{expenseLabel(x, lang)}</span>
+            <button type="button" className="btn-ghost !min-h-9 !px-3 text-error shrink-0" onClick={() => setList(list.filter((y) => y !== x))} aria-label={`${t('common.delete')} ${expenseLabel(x, lang)}`}>🗑️</button>
           </li>
         ))}
         {!list.length && <li className="px-3 py-3 text-sm text-muted">{t('common.noData')}</li>}
@@ -138,7 +140,7 @@ function ManageItems({ open, onClose, items, defaults, onSaved }: { open: boolea
 /** Daily hotel expenses. Admin and waiters both add; admin sees everyone's and manages the item list. */
 export default function ExpensesPage() {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const isAdmin = user?.role === 'admin';
   const [f, setF] = useState(initialFilters('today'));
@@ -167,7 +169,7 @@ export default function ExpensesPage() {
     } catch (err) { toast(errorText(err), 'error'); void reload(true); } finally { setSaving(false); }
   };
   const remove = async (x: Expense) => {
-    if (!(await confirm({ title: t('exp.deleteConfirm', { name: x.description, amount: inr(x.amount) }), danger: true, confirmText: t('common.delete') }))) return;
+    if (!(await confirm({ title: t('exp.deleteConfirm', { name: expenseLabel(x.description, lang), amount: inr(x.amount) }), danger: true, confirmText: t('common.delete') }))) return;
     try { await api(`/expenses/${x.id}`, { method: 'DELETE' }); void reload(true); } catch (err) { toast(errorText(err), 'error'); }
   };
 
@@ -186,11 +188,11 @@ export default function ExpensesPage() {
           <div className="rounded-xl border border-line bg-bg p-2 space-y-2" data-testid="expense-amounts">
             {picked.map((p) => (
               <label key={p} className="flex items-center gap-2">
-                <span className="flex-1 min-w-0 truncate font-semibold text-sm sm:text-base">{p}</span>
+                <span className="flex-1 min-w-0 truncate font-semibold text-sm sm:text-base">{expenseLabel(p, lang)}</span>
                 <span className="relative w-32 sm:w-40 shrink-0">
                   <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">₹</span>
                   <input className={`input pl-7 text-right tabular-nums ${amounts[p] && !validAmount(amounts[p]!) ? '!border-error' : ''}`} inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" placeholder="0"
-                    value={amounts[p] ?? ''} aria-label={`${p} ${t('exp.amount')}`} data-testid={`amount-${p}`}
+                    value={amounts[p] ?? ''} aria-label={`${expenseLabel(p, lang)} ${t('exp.amount')}`} data-testid={`amount-${p}`}
                     onChange={(e) => setAmounts({ ...amounts, [p]: e.target.value.replace(/[^\d.]/g, '') })} />
                 </span>
               </label>
@@ -203,10 +205,10 @@ export default function ExpensesPage() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1" data-testid="expense-when">
           <Field label={`📅 ${t('common.date')}`}>
-            <input type="date" className="input input-dt w-full min-w-0" max={istToday()} value={when.date} onChange={(e) => setWhen({ ...when, date: e.target.value })} data-testid="expense-date" />
+            <input type="date" className="input w-full min-w-0" max={istToday()} value={when.date} onChange={(e) => setWhen({ ...when, date: e.target.value })} data-testid="expense-date" />
           </Field>
           <Field label={`🕒 ${t('common.time')}`}>
-            <input type="time" className="input input-dt w-full min-w-0" value={when.time} onChange={(e) => setWhen({ ...when, time: e.target.value })} data-testid="expense-time" />
+            <input type="time" className="input w-full min-w-0" value={when.time} onChange={(e) => setWhen({ ...when, time: e.target.value })} data-testid="expense-time" />
           </Field>
         </div>
         <button className="btn-primary w-full sm:w-auto" disabled={!valid || saving} data-testid="expense-save">
@@ -224,12 +226,12 @@ export default function ExpensesPage() {
               return (
                 <li key={x.key} className="flex items-center gap-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <div className="font-semibold truncate">{b.description} <span className="chip bg-warning text-white text-xs ml-1">{t('net.pendingBadge')}</span></div>
+                    <div className="font-semibold truncate">{expenseLabel(b.description, lang)} <span className="chip bg-warning text-white text-xs ml-1">{t('net.pendingBadge')}</span></div>
                     <div className="text-xs text-muted">{b.date} · {b.time}</div>
                   </div>
                   <b className="tabular-nums shrink-0">{inr(b.amount)}</b>
                   <button className="btn-ghost !min-h-10 !px-3 text-error shrink-0" aria-label={t('net.discard')}
-                    onClick={async () => { if (await confirm({ title: t('net.discard'), message: `${b.description} · ${inr(b.amount)}`, danger: true, confirmText: t('net.discard') })) removePendingOp(x.key); }}>🗑️</button>
+                    onClick={async () => { if (await confirm({ title: t('net.discard'), message: `${expenseLabel(b.description, lang)} · ${inr(b.amount)}`, danger: true, confirmText: t('net.discard') })) removePendingOp(x.key); }}>🗑️</button>
                 </li>
               );
             })}
@@ -247,7 +249,7 @@ export default function ExpensesPage() {
             {expPg.rows.map((x) => (
               <li key={x.id} className="flex items-center gap-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold truncate">{x.description}</div>
+                  <div className="font-semibold truncate">{expenseLabel(x.description, lang)}</div>
                   <div className="text-xs text-muted">{x.date} · {x.time}{isAdmin ? ` · ${x.addedByName}` : ''}</div>
                 </div>
                 <b className="tabular-nums shrink-0">{inr(x.amount)}</b>
