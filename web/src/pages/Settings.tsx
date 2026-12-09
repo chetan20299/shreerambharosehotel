@@ -11,7 +11,8 @@ import { DEFAULT_SETTINGS } from '../components/BillView';
 import { Field, PageHeader, useUi } from '../components/ui';
 import { download, toJson, reportFileName } from '../exports';
 import { folderName, folderSupported, forgetFolder, pickFolder } from '../utils/saveFolder';
-import { reportName } from '../utils/shift';
+import { reportName, shiftHours } from '../utils/shift';
+import { checkShiftTimes, DEFAULT_SHIFT_TIMES, setShiftTimes, type ShiftTimes } from '../../../functions/src/orders';
 import { addDays, addMonths, inr, istToday } from '../utils/format';
 import { SlipPreview } from '../components/SlipPreview';
 import { DevCredit } from '../components/DevCredit';
@@ -35,7 +36,7 @@ export function SettingsPage() {
       <ReportFolder />
       <Section title={t('update.title')}><AppUpdateCard /></Section>
       <ChangePassword />
-      {isAdmin && <><HotelSettings /><BillFont /><Retention /><DataManagement /><Logs /></>}
+      {isAdmin && <><HotelSettings /><ShiftTimesCard /><BillFont /><Retention /><DataManagement /><Logs /></>}
       <Section title={t('dev.about')}><DevCredit /></Section>
     </div>
   );
@@ -97,7 +98,8 @@ function HotelSettings() {
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
   useEffect(() => { if (data) setS(data); }, [data]);
   const save = async () => {
-    try { await api('/settings', { method: 'PUT', body: s }); toast(t('common.saved'), 'success'); } catch (e) { toast(errorText(e), 'error'); }
+    const { printFont: _f, shiftTimes: _t, ...hotel } = s; // other sections save their own parts
+    try { await api('/settings', { method: 'PUT', body: hotel }); toast(t('common.saved'), 'success'); } catch (e) { toast(errorText(e), 'error'); }
   };
   const text = (k: keyof Settings, label: string, max: number) => (
     <Field label={label}><input className="input" maxLength={max} value={String(s[k])} onChange={(e) => setS({ ...s, [k]: e.target.value })} /></Field>
@@ -115,6 +117,43 @@ function HotelSettings() {
         </Field>
       </div>
       <button className="btn-primary w-full" disabled={!s.hotelName.trim()} onClick={save}>{t('common.save')}</button>
+    </Section>
+  );
+}
+
+/** Admin: start / end of Shift 1 and Shift 2. Shift 2 may end after midnight (still counted in that day). */
+function ShiftTimesCard() {
+  const { t } = useI18n();
+  const { toast, errorText } = useUi();
+  const { data, reload } = useApi<Settings>('/settings', undefined, { cache: true });
+  const [v, setV] = useState<ShiftTimes>(DEFAULT_SHIFT_TIMES);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (data) setV(checkShiftTimes(data.shiftTimes) ?? DEFAULT_SHIFT_TIMES); }, [data]);
+  const ok = checkShiftTimes(v);
+  const set = (s: 's1' | 's2', i: 0 | 1, x: string) => setV({ ...v, [s]: (i ? [v[s][0], x] : [x, v[s][1]]) as [string, string] });
+  const save = async () => {
+    setSaving(true);
+    try { await api('/settings', { method: 'PUT', body: { shiftTimes: v } }); setShiftTimes(v); toast(t('common.saved'), 'success'); void reload(true); }
+    catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+  };
+  return (
+    <Section title={`⏰ ${t('shift.times')}`}>
+      <p className="text-sm text-muted mb-3">{t('shift.timesHelp')}</p>
+      <div className="grid gap-3 sm:grid-cols-2" data-testid="shift-times">
+        {(['s1', 's2'] as const).map((s, n) => (
+          <div key={s} className="rounded-xl border border-line bg-white p-3">
+            <div className="font-bold mb-2">{n ? '🌙' : '☀️'} {t('shift.name', { n: n + 1 })}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label={t('shift.start')}><input type="time" className="input" value={v[s][0]} onChange={(e) => set(s, 0, e.target.value)} data-testid={`${s}-start`} /></Field>
+              <Field label={s === 's2' && v.s2[1] <= v.s2[0] ? `${t('shift.end')} (${t('shift.nextDay')})` : t('shift.end')}>
+                <input type="time" className="input" value={v[s][1]} onChange={(e) => set(s, 1, e.target.value)} data-testid={`${s}-end`} /></Field>
+            </div>
+            {ok && <div className="text-xs text-muted tabular-nums">{shiftHours((n + 1) as 1 | 2, ok)}</div>}
+          </div>
+        ))}
+      </div>
+      {!ok && <p className="text-sm text-error mt-2" data-testid="shift-times-error">{t('shift.timesBad')}</p>}
+      <button className="btn-primary w-full mt-3" disabled={!ok || saving} onClick={save} data-testid="shift-times-save">{t('shift.timesSave')}</button>
     </Section>
   );
 }
@@ -142,7 +181,7 @@ function BillFont() {
   const step = (k: keyof PrintFont, d: number) => setF({ ...f, [k]: Math.min(3, Math.max(1, f[k] + d)) as PrintSize });
   const save = async () => {
     setSaving(true);
-    try { await api('/settings', { method: 'PUT', body: s }); toast(t('common.saved'), 'success'); void reload(true); }
+    try { await api('/settings', { method: 'PUT', body: { printFont: f } }); toast(t('common.saved'), 'success'); void reload(true); }
     catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (

@@ -22,9 +22,11 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, shiftOf, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, shiftOf, bizNow, bizToday, dayStart, shiftTimes, setShiftTimes, checkShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
-import { istParts, istToday, istRange, istToUtc, addDays } from '../../../functions/src/time';
+import { istRange, istToUtc, addDays } from '../../../functions/src/time';
+/** "Today" = the hotel's day (stays yesterday until a Shift 2 that runs past midnight ends). */
+const istToday = () => bizToday();
 import { PARTS, keysToFree, keysToMerge, slotKey, type Expense, type Settings } from '../types';
 import { printFont } from '../printing/receipt';
 import { DEFAULT_EXPENSE_ITEMS } from '../utils/expenseItems';
@@ -174,7 +176,10 @@ async function queryOrders(u: Me, q: Record<string, string>) {
   const to = q.to ?? from;
   need(from <= to, 'Start date is after end date');
   if (u.role === 'waiter' && from < addDays(today, -30)) from = addDays(today, -30); // waiters: last 30 days only
-  const { start, end } = istRange(from, to, q.fromTime || undefined, q.toTime || undefined);
+  const r = istRange(from, to, q.fromTime || undefined, q.toTime || undefined, dayStart());
+  // A bill made after a day ended (before the next Shift 1) may have been put in that day's Shift 2 (asked when
+  // outside shift hours): look until the next Shift 1, then keep bills by their hotel day (`date`).
+  const start = r.start, end = q.toTime ? r.end : istToUtc(addDays(to, 1), shiftTimes().s1[0]);
   const waiterId = u.role === 'waiter' ? u.id : q.waiterId; // waiters only ever see their own orders (rules enforce it too)
   // Order number search (shift closing, Orders page): equality filters only → 1 read per match, no extra index.
   // Online bills of a day (shift closing) work the same way.
@@ -191,7 +196,7 @@ async function queryOrders(u: Me, q: Record<string, string>) {
   if (q.before) cs.push(where('createdAt', '<', Timestamp.fromDate(new Date(q.before))));
   // ponytail: in-memory filtering; fine for one hotel's 30-day volume.
   const docs = (await getDocs(query(col('orders'), ...cs, orderBy('createdAt', 'desc'), ...(max ? [limit(max)] : [])))).docs;
-  const orders = docs.map(toOrder).filter((o) =>
+  const orders = docs.map(toOrder).filter((o) => o.date >= from && o.date <= to &&
     (!q.tableId || o.tableId === q.tableId) && (!q.status || o.status === q.status) && (!q.menuItemId || o.items.some((i) => i.menuItemId === q.menuItemId)));
   return { orders, from, to, more: !!max && docs.length === max };
 }
@@ -409,7 +414,10 @@ async function compactPeriods(today: string) {
 }
 
 async function runCompaction() {
-  const today = istToday();
+  // Days before `today` are closed. Before Shift 1 starts, a bill may still go to yesterday's Shift 2 (asked when
+  // outside shift hours), so yesterday stays open until then.
+  const now = bizNow();
+  const today = now.time < shiftTimes().s1[0] ? addDays(now.date, -1) : now.date;
   const dates = new Set<string>();
   // Oldest leftover date per collection: 1 read each (was up to 500 docs read just to learn the dates).
   const oldest = async (c: string) => (await getDocs(query(col(c), where('date', '<', today), orderBy('date'), limit(1)))).docs[0]?.data().date as string | undefined;
@@ -458,7 +466,11 @@ const SEED_ITEMS = {
   extra: { name: 'Extra', price: 0, acPrice: null, type: 'custom', isThali: false, active: true, categoryId: 'extras', description: 'Custom amount (buttermilk, papad, sweet…)', sort: 90 },
 };
 const DEFAULT_SETTINGS = { hotelName: HOTEL_NAME, address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 };
-const loadSettings = async () => ({ ...DEFAULT_SETTINGS, ...(await liveDoc('hotelSettings/main')), updatedAt: undefined });
+const loadSettings = async () => {
+  const s: DocumentData = { ...DEFAULT_SETTINGS, ...(await liveDoc('hotelSettings/main')), updatedAt: undefined };
+  setShiftTimes(s.shiftTimes); // shift hours are used for every bill's day + shift on this device
+  return { ...s, shiftTimes: shiftTimes() };
+};
 
 // ---------------- print station ----------------
 // Station heartbeat saved every 2 min (each save = 1 write + 1 read on every phone watching): online = seen in 5 min.
@@ -723,6 +735,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     if (!offline && joinTables.length < joinWanted.length) fail(400, 'Table not found. Refresh the table layout.');
     // Menu from the live listener (already on this phone, kept fresh): saves 1 read per order.
     const md = asMenu(await liveDoc('config/menu'));
+    await loadSettings(); // current shift hours (live listener: no read)
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
@@ -731,7 +744,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const client = offline && b.clientCreatedAt ? Date.parse(String(b.clientCreatedAt)) : NaN;
       // Offline sale time is trusted only within [-72h, +5min] (phone clocks drift).
       const at = new Date(client > nowMs - 72 * 3600_000 && client < nowMs + 5 * 60_000 ? Math.min(client, nowMs) : nowMs);
-      const { date, time } = istParts(at);
+      // The hotel's day + shift (a late Shift 2 bill after midnight keeps yesterday). Outside shift hours the
+      // waiter chose one of the offered day + shift pairs (worked out from the sale time, so offline bills agree).
+      const biz = bizNow(at);
+      const picked = biz.inShift ? undefined : biz.choices.find((c) => c.date === String(b.date) && c.shift === Number(b.shift));
+      const { date, shift } = picked ?? biz, time = biz.time;
       const day = (await tx.get(dayRef(date))).data() as (DaySummary & { seq?: number }) | undefined;
       const st = (tableId ? (await tx.get(TABLES())).data()?.t ?? {} : {}) as Record<string, DocumentData>;
       const taken = tableId ? keysOf(st, tableId) : [];
@@ -751,7 +768,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       if (joined.length) tableLabel = [tableLabel, ...joined.map((jt) => jt.label)].join('+');
       const seq = (day?.seq ?? 0) + 1;
       const order = {
-        billNo: billNumber(seq), orderNo: seq, date, time, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
+        billNo: billNumber(seq), orderNo: seq, date, time, shift, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
         items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
         offline, conflict: !!busy, priceCategory, ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}), ...(parcel ? { parcel } : {}),
         ...(tableIds.length ? { tableIds } : {}),
@@ -837,7 +854,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       docs = (await Promise.all(ids.map((i) => getDoc(orderRef(i))))).filter((d) => d.exists());
     } else if (mode === 'range') {
       need(DATE.test(String(b.from ?? '')), 'Date is required');
-      const { start, end } = istRange(String(b.from), String(b.to ?? b.from));
+      const { start, end } = istRange(String(b.from), String(b.to ?? b.from), undefined, undefined, dayStart());
       docs = (await getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), limit(5000)))).docs;
     } else if (mode === 'olderThan') {
       const days = Math.max(1, Math.min(3650, Math.round(Number(b.days ?? 30))));
@@ -1027,7 +1044,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   }
   if (key === 'PUT /opening-cash') {
     const u = await me();
-    const date = String(b.date ?? istToday()), shift = Number(b.shift ?? shiftOf(istParts(new Date()).time)), amount = Number(b.amount);
+    const date = String(b.date ?? istToday()), shift = Number(b.shift ?? bizNow().shift), amount = Number(b.amount);
     need(DATE.test(date) && date <= istToday(), 'Choose a valid date (not in the future)');
     need(shift === 1 || shift === 2, 'Invalid shift');
     need(Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000 && Math.round(amount * 100) === amount * 100, 'Enter an amount between ₹0 and ₹10,00,000');
@@ -1040,7 +1057,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const u = await me();
     const date = q.date ?? istToday();
     need(DATE.test(date), 'Date must be YYYY-MM-DD');
-    const shift = q.shift === '2' ? 2 : q.shift === '1' ? 1 : shiftOf(istParts(new Date()).time);
+    const shift = q.shift === '2' ? 2 : q.shift === '1' ? 1 : bizNow().shift;
     const admin = u.role === 'admin', sk = String(shift) as '1' | '2';
     const [day, cash, expenses] = await Promise.all([
       getDoc(dayRef(date)).then((d) => d.data() as (DaySummary & { closed?: boolean }) | undefined),
@@ -1158,7 +1175,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
     need(from <= to, 'Start date is after end date');
     const filtered = !!(q.waiterId || q.tableId || q.menuItemId || q.fromTime || q.toTime || q.status);
-    const { start, end } = istRange(from, to);
+    const { start, end } = istRange(from, to, undefined, undefined, dayStart());
     const [range, recent] = await Promise.all([
       rangeSummary(from, to),
       getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), orderBy('createdAt', 'desc'), limit(5))), // Dashboard: latest 5 bills
@@ -1239,13 +1256,18 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   if (key === 'GET /settings') { await me(); return loadSettings(); }
   if (key === 'PUT /settings') {
     await adminOnly();
+    // Each Settings section sends only its own fields; the rest stay as saved.
+    const cur = await loadSettings();
+    b = { ...cur, ...b };
     const s = {
       hotelName: text(b.hotelName, 60), address: text(b.address, 160), phone: text(b.phone, 40), gstin: text(b.gstin, 20),
       footer: text(b.footer, 120), paperWidth: Number(b.paperWidth) === 80 ? 80 : 58,
       printFont: printFont(b as Pick<Settings, 'printFont'>),
+      shiftTimes: checkShiftTimes(b.shiftTimes) ?? fail(400, 'Check the shift times: Shift 2 must start after Shift 1 and end before Shift 1 starts.'),
     };
     need(s.hotelName, 'Hotel name is required');
     await setDoc(doc(db, 'hotelSettings/main'), { ...s, updatedAt: serverTimestamp() });
+    setShiftTimes(s.shiftTimes);
     return s;
   }
   if (key === 'GET /backups') {

@@ -1,4 +1,5 @@
 import type { Order, Settings, ShiftReport, Summary } from '../types';
+import { shiftHours } from '../utils/shift';
 import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
 
 // All exported files are English-only, regardless of the UI language.
@@ -163,7 +164,7 @@ export function whatsappText(text: string) {
 export function shiftReportModel(r: ShiftReport): ReportModel {
   const s = r.summary, n = (v: number | undefined) => v ?? 0;
   const counter = Math.round((r.openingCash + n(s.cashAmount) - n(r.expensesTotal ?? 0)) * 100) / 100;
-  const hours = r.shift === 1 ? '10:00 AM - 4:00 PM' : '6:00 PM - 12:00 AM';
+  const hours = shiftHours(r.shift);
   const sections: Section[] = [
     { title: 'Shift totals', tone: 'brand', right: [1], body: [
       ['Bills', s.orderCount], ['Total thalis', s.thaliCount], ['Gross sales (all items)', rs(n(s.grossAmount) || s.totalAmount)],

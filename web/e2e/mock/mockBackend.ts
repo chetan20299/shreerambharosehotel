@@ -3,8 +3,9 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, applyToDay, shiftOf, type MenuItem, type Order } from '../../../functions/src/orders';
-import { istParts, istToday, addDays } from '../../../functions/src/time';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, applyToDay, shiftOf, orderShift, bizNow, bizToday, checkShiftTimes, setShiftTimes, shiftTimes, type MenuItem, type Order } from '../../../functions/src/orders';
+import { istParts, addDays } from '../../../functions/src/time';
+const istToday = () => bizToday();
 import { DEFAULT_EXPENSE_ITEMS } from '../../src/utils/expenseItems';
 
 type Json = Record<string, unknown>;
@@ -113,8 +114,8 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'PUT /auth/preferences') { me().language = String(b.language); return { ok: true }; }
   if (key === 'GET /users') { admin(); return db.users; }
   if (key === 'GET /menu') { const u = me(); return u.role === 'admin' ? db.menu : { categories: db.menu.categories.filter((c) => c.active), items: db.menu.items.filter((i) => db.menu.categories.find((c) => c.id === i.categoryId)?.active) }; }
-  if (key === 'GET /settings') return db.settings;
-  if (key === 'PUT /settings') { admin(); db.settings = b; return b; }
+  if (key === 'GET /settings') { setShiftTimes(db.settings.shiftTimes); return { ...db.settings, shiftTimes: shiftTimes() }; }
+  if (key === 'PUT /settings') { admin(); const n = { ...db.settings, ...b }; if (b.shiftTimes !== undefined) n.shiftTimes = checkShiftTimes(b.shiftTimes) ?? fail(400, 'Check the shift times'); db.settings = n; setShiftTimes(n.shiftTimes); return n; }
   if (key === 'GET /tables') { me(); return { layout: db.layout, status: db.status }; }
   if (key === 'PUT /layout') { admin(); db.layout = b as DB['layout']; return b; }
   if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { const oid = db.status[x[1]!]?.orderId; for (const k of Object.keys(db.status)) if (k === x[1] || (b.orderId && db.status[k]!.orderId === b.orderId && oid === b.orderId)) delete db.status[k]; const fo = db.orders.find((v) => v.id === b.orderId && v.status === 'confirmed' && !v.printCount); if (fo) { fo.freedAt = new Date().toISOString(); fo.freedByName = me().displayName; } return { ok: true }; }
@@ -141,7 +142,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   }
   if (key === 'GET /shift-report') {
     const u = me(); const d = q.date ?? istToday(), sh = q.shift === '2' ? 2 : 1;
-    const os = db.orders.filter((o) => o.date === d && shiftOf(o.time) === sh);
+    const os = db.orders.filter((o) => o.date === d && orderShift(o) === sh);
     return { date: d, shift: sh, summary: summarize(os), openingCash: db.cash.find((c) => c.date === d && c.shift === sh)?.amount ?? 0, expensesTotal: u.role === 'admin' ? db.expenses.filter((e) => e.date === d && shiftOf(e.time) === sh).reduce((s, e) => s + e.amount, 0) : null };
   }
   if (key === 'GET /monthly' || key === 'GET /history') {
@@ -162,7 +163,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /backups') { admin(); return [{ name: 'monthly_2026-10_backup.json', size: 20480, created: new Date().toISOString() }]; }
   if (key === 'GET /print-station') return { station: null, pending: 0 };
   if (key === 'POST /orders') {
-    const u = me(); const hall = b.hall === 'ac' ? 'ac' : 'nonac'; const d = istToday(), { time } = now();
+    const u = me(); const hall = b.hall === 'ac' ? 'ac' : 'nonac'; const biz = bizNow(); const picked = biz.inShift ? undefined : biz.choices.find((c) => c.date === String(b.date) && c.shift === Number(b.shift)); const { date: d, shift } = picked ?? biz, time = biz.time;
     const tb = db.layout.halls[hall].tables.find((t) => t.id === b.tableId);
     const taken = tb ? Object.keys(db.status).filter((k) => k === tb.id || k.startsWith(`${tb.id}__`)) : [];
     const seat = b.split && tb ? [...'ABCDEFGH'.slice(0, tb.seats)].find((l) => !taken.includes(l === 'A' ? tb.id : `${tb.id}__${l}`)) ?? fail(409, 'All parts in use') : 'A';
@@ -172,7 +173,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     for (const j of join) if (Object.keys(db.status).some((k) => k === j.id || k.startsWith(`${j.id}__`))) fail(409, `Table ${j.label} is occupied.`);
     const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined, description: l.description as string | undefined })), mm(), hall);
     const seq = (db.seq[d] = (db.seq[d] ?? 0) + 1);
-    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : [tb.label, ...join.map((j) => j.label)].join('+')) : '', tableIds: join.length ? [tb!.id, ...join.map((j) => j.id)] : undefined,
+    const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, shift, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : [tb.label, ...join.map((j) => j.label)].join('+')) : '', tableIds: join.length ? [tb!.id, ...join.map((j) => j.id)] : undefined,
       persons: Number(b.persons) || undefined, seatName: (b.seatName as string) || undefined, parcel: !tb && !!b.parcel ? true : undefined, items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
     db.orders.unshift(o);
     if (tb) for (const k of [slot, ...join.map((j) => j.id)]) db.status[k] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString(), persons: o.persons, seatName: o.seatName, group: join.length ? o.tableLabel : undefined };

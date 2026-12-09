@@ -5,7 +5,7 @@ import { api } from '../services/api';
 import { Spinner, useUi } from './ui';
 import { Pager, usePaged } from './Pager';
 import { inr, ampm } from '../utils/format';
-import { shiftOf, type Shift } from '../utils/shift';
+import { orderShift, type Shift } from '../utils/shift';
 import type { Order } from '../types';
 
 /**
@@ -22,7 +22,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
   const [online, setOnline] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const bills = useMemo(() => (data?.orders ?? [])
-    .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && (wholeDay || shiftOf(o.time) === shift))
+    .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date && (wholeDay || orderShift(o) === shift))
     .sort((a, b) => Number(a.billNo) - Number(b.billNo) || a.time.localeCompare(b.time)), [data, wholeDay, shift]);
   // Start from what is saved: bills already marked Online are ticked.
   useEffect(() => { setOnline(new Set(bills.filter((o) => o.payment === 'online').map((o) => o.id))); }, [bills]);

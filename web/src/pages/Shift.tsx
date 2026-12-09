@@ -14,7 +14,7 @@ import { linesText, shiftLines } from '../printing/receipt';
 import { reportPdf, shareOrDownload, shiftReportModel, whatsappText, HOTEL, type ReportModel } from '../exports';
 import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
-import { currentShift, reportName, SHIFTS, type Shift } from '../utils/shift';
+import { currentShift, reportName, shiftHours, type Shift } from '../utils/shift';
 import { inr, istToday } from '../utils/format';
 import type { Settings, ShiftReport } from '../types';
 
@@ -73,7 +73,7 @@ export default function ShiftPage() {
             {([1, 2] as const).map((n) => (
               <button key={n} type="button" role="radio" aria-checked={shift === n} onClick={() => setShift(n)} data-testid={`shift-${n}`}
                 className={`btn border !min-h-12 flex-col !gap-0 ${shift === n ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`}>
-                <span>{n === 1 ? '☀️' : '🌙'} {t('shift.name', { n })}</span><span className="text-xs font-normal opacity-80">{SHIFTS[n].hours}</span></button>
+                <span>{n === 1 ? '☀️' : '🌙'} {t('shift.name', { n })}</span><span className="text-xs font-normal opacity-80">{shiftHours(n)}</span></button>
             ))}
           </div>
         </div>

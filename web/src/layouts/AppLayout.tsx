@@ -4,7 +4,7 @@ import { useAuth } from '../auth/AuthContext';
 import { useI18n, type Key } from '../i18n';
 import { useFocusMode, useOnline, usePending, usePendingOps } from '../hooks';
 import { syncPending } from '../services/offlineQueue';
-import { getInFlight, subscribeInFlight } from '../services/api';
+import { api, getInFlight, subscribeInFlight } from '../services/api';
 import { runStation } from '../printing/station';
 import { LogoMark } from '../components/Brand';
 import { LanguagePicker } from '../components/LanguagePicker';
@@ -155,6 +155,8 @@ export function AppLayout() {
   const others = pending.length - mine.length;
 
   useEffect(() => runStation(!!user), [user]);
+  // Shift hours decide "today" + the shift on this device: load them at start (each new bill re-checks them).
+  useEffect(() => { if (user) api('/settings').catch(() => undefined); }, [user]);
   useEffect(() => setDrawer(false), [loc.pathname]);
   const toggleSidebar = () => setExpanded((v) => { try { localStorage.setItem(SIDEBAR_KEY, v ? 'closed' : 'open'); } catch { /* ignore */ } return !v; });
 

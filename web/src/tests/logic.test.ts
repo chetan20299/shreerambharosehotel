@@ -9,7 +9,8 @@ import { toCsv, toJson, reportFileName } from '../exports';
 import { cartTotal, validExtra } from '../pages/OrderEntry';
 import { nextTableLabel, rotPt, unrotPt } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
-import { summarize } from '../../../functions/src/orders';
+import { summarize, bizNow, checkShiftTimes, shiftOf, daySummary, applyToDay, type ShiftTimes } from '../../../functions/src/orders';
+import { istRange } from '../../../functions/src/time';
 import { priceFor, keysToFree, keysToMerge, slotKey, slotsAt, type Order, type Settings, type TableBusy } from '../types';
 
 const order: Order = {
@@ -246,5 +247,45 @@ describe('free-plan daily reset time (midnight US Pacific, shown in IST)', async
   it('US summer time: 12:30 PM IST', () => {
     const s = quotaResetText(new Date('2026-07-01T10:00:00Z')); // 3:30 PM IST
     expect(s).toMatch(/12:30\s?pm/i); expect(s).toMatch(/2 Jul/);
+  });
+});
+
+describe('shift hours (admin): Shift 2 till 1 AM stays on the previous day', () => {
+  const T: ShiftTimes = { s1: ['10:00', '16:00'], s2: ['18:00', '01:00'] };
+  const at = (iso: string) => bizNow(new Date(`${iso}+05:30`), T);
+  it('validates times', () => {
+    expect(checkShiftTimes(T)).toEqual(T);
+    expect(checkShiftTimes({ s1: ['10:00', '16:00'], s2: ['18:00', '00:00'] })).not.toBeNull();
+    expect(checkShiftTimes({ s1: ['10:00', '16:00'], s2: ['15:00', '23:00'] })).toBeNull(); // overlaps Shift 1
+    expect(checkShiftTimes({ s1: ['10:00', '16:00'], s2: ['18:00', '11:00'] })).toBeNull(); // runs into tomorrow's Shift 1
+    expect(checkShiftTimes({ s1: ['10:00'], s2: ['18:00', '01:00'] })).toBeNull();
+  });
+  it('9 Dec 6 PM … 10 Dec 12:59 AM = 9 Dec Shift 2', () => {
+    for (const t of ['2026-12-09T18:00:00', '2026-12-09T23:59:00', '2026-12-10T00:00:00', '2026-12-10T00:59:00']) {
+      expect(at(t)).toMatchObject({ date: '2026-12-09', shift: 2, inShift: true });
+    }
+    expect(at('2026-12-09T12:00:00')).toMatchObject({ date: '2026-12-09', shift: 1, inShift: true });
+  });
+  it('outside the shifts: asks, offering the shift just ended and the next one', () => {
+    expect(at('2026-12-10T01:30:00')).toMatchObject({ date: '2026-12-10', inShift: false, choices: [{ date: '2026-12-09', shift: 2 }, { date: '2026-12-10', shift: 1 }] });
+    expect(at('2026-12-10T17:00:00')).toMatchObject({ inShift: false, choices: [{ date: '2026-12-10', shift: 1 }, { date: '2026-12-10', shift: 2 }] });
+    const early = { s1: ['10:00', '16:00'], s2: ['18:00', '23:00'] } as ShiftTimes; // ends before midnight: tomorrow never offered
+    expect(bizNow(new Date('2026-12-09T23:30:00+05:30'), early).choices).toEqual([{ date: '2026-12-09', shift: 2 }]);
+  });
+  it('old bills without a saved shift: after midnight = Shift 2', () => {
+    expect(shiftOf('00:30', T)).toBe(2); expect(shiftOf('16:59', T)).toBe(1); expect(shiftOf('17:00', T)).toBe(2);
+  });
+  it('a saved shift is what the day totals use (never mixed by the clock time)', () => {
+    const o = { id: 'a', billNo: '1', date: '2026-12-09', time: '00:30:00', shift: 2 as const, waiterId: 'w', waiterName: 'W', tableId: '', tableLabel: '', total: 300, items: [{ menuItemId: 'g', name: 'Thali', type: 'fixed' as const, isThali: true, quantity: 2, unitPrice: 150, amount: 300, description: '' }], status: 'confirmed' as const, createdAt: '' };
+    expect(daySummary([o]).shifts['2']?.thaliCount).toBe(2);
+    expect(daySummary([{ ...o, time: '23:00:00', shift: 1 }]).shifts['1']?.thaliCount).toBe(2);
+    expect(applyToDay(undefined, null, o).shifts['2']?.thaliCount).toBe(2);
+  });
+  it('a day\'s bill list runs from 1 AM to 1 AM', () => {
+    const r = istRange('2026-12-09', '2026-12-09', undefined, undefined, '01:00');
+    expect(r.start.toISOString()).toBe('2026-12-08T19:30:00.000Z'); // 9 Dec 1:00 AM IST
+    expect(r.end.toISOString()).toBe('2026-12-09T19:30:00.000Z'); // 10 Dec 1:00 AM IST
+    const late = istRange('2026-12-09', '2026-12-09', '23:00', '00:30', '01:00');
+    expect(late.end.toISOString()).toBe('2026-12-09T19:01:00.000Z'); // 10 Dec 12:30 AM (+1 min)
   });
 });

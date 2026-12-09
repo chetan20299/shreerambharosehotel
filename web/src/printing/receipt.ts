@@ -1,4 +1,5 @@
 import { ampm } from '../utils/format';
+import { shiftHours } from '../utils/shift';
 import type { Order, PrintFont, PrintSize, Settings, ShiftReport } from '../types';
 
 /** Thermal printers use a basic code page: replace characters they cannot print. Bills are always English. */
@@ -101,7 +102,7 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
   const lines: Line[] = [
     ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
     { text: `SHIFT ${r.shift} REPORT`, bold: true, tall: true, align: 'center' },
-    { text: `${ddmmyyyy(r.date)}  ${r.shift === 1 ? '10:00 AM - 4:00 PM' : '6:00 PM - 12:00 AM'}`, align: 'center' },
+    { text: `${ddmmyyyy(r.date)}  ${shiftHours(r.shift)}`, align: 'center' },
     hr,
     ...row('Bills', m.orderCount, { tall: true }),
     ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),

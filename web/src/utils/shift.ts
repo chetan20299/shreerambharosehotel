@@ -1,9 +1,8 @@
-import { shiftOf, SHIFTS, type Shift } from '../../../functions/src/orders';
+import { bizNow, orderShift, shiftHours, shiftOf, SHIFTS, type Shift } from '../../../functions/src/orders';
 
-export { shiftOf, SHIFTS, type Shift };
-const istTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
-/** Shift 1 (10 AM – 4 PM) before 5 PM, otherwise Shift 2 (6 PM – midnight). */
-export const currentShift = (): Shift => shiftOf(istTime());
+export { bizNow, orderShift, shiftHours, shiftOf, SHIFTS, type Shift };
+/** Shift now, by the admin's shift hours (a Shift 2 running past midnight is still Shift 2). */
+export const currentShift = (): Shift => bizNow().shift;
 
 /** File name for a saved report: DD-MM-YYYY-HH_MM-Shift-N.pdf (time it was made + the shift). */
 export function reportName(shift: Shift = currentShift(), now = new Date()) {

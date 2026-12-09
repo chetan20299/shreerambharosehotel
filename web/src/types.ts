@@ -69,6 +69,8 @@ export interface Order {
   total: number;
   status: 'confirmed' | 'billed' | 'cancelled'; createdAt: string; printCount?: number; cancelReason?: string;
   offline?: boolean; conflict?: boolean; priceCategory?: PriceCategory;
+  /** Shift it counts in; `date` is the hotel's day (a 12:30 AM bill of a late Shift 2 keeps the previous date). */
+  shift?: 1 | 2;
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
   /** Guest bill: guest's name / remark (optional). */
   guestName?: string;
@@ -99,6 +101,8 @@ export interface PrintFont { name: PrintSize; order: PrintSize; items: PrintSize
 export interface Settings {
   hotelName: string; address: string; phone: string; gstin: string; footer: string; paperWidth: 58 | 80;
   printFont?: PrintFont;
+  /** Shift hours [start, end] HH:mm; Shift 2 may end after midnight. */
+  shiftTimes?: { s1: [string, string]; s2: [string, string] };
 }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 
