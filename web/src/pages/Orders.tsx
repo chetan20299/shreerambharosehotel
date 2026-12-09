@@ -5,12 +5,11 @@ import { useI18n } from '../i18n';
 import { useApi, usePending } from '../hooks';
 import { api } from '../services/api';
 import { removePending, type PendingOrder } from '../services/offlineQueue';
-import { Filters, filterQuery, initialFilters } from '../components/Filters';
 import { Pager, usePaged } from '../components/Pager';
 import { BillView } from '../components/BillView';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { PROVISIONAL } from '../printing/receipt';
-import { inr, ampm } from '../utils/format';
+import { inr, ampm, istToday } from '../utils/format';
 import type { Order, Summary } from '../types';
 import { freedUnprinted } from '../types';
 
@@ -40,8 +39,9 @@ export function OrdersPage() {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const isAdmin = user?.role === 'admin';
-  const [f, setF] = useState(initialFilters());
-  const { data, loading, error, reload } = useApi<{ orders: Order[]; summary: Summary; more?: boolean }>('/orders', { ...filterQuery(f), limit: String(PAGE) });
+  // Today's bills only (the hotel's day): earlier days are closed every night and kept as totals (see Reports).
+  const today = istToday();
+  const { data, loading, error, reload } = useApi<{ orders: Order[]; summary: Summary; more?: boolean }>('/orders', { from: today, to: today, limit: String(PAGE) });
   // "Load more": next pages, appended (cleared whenever the first page reloads).
   const [extra, setExtra] = useState<{ orders: Order[]; more: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -53,7 +53,7 @@ export function OrdersPage() {
     if (!last) return;
     setLoadingMore(true);
     try {
-      const r = await api<{ orders: Order[]; more: boolean }>('/orders', { query: { ...filterQuery(f), limit: String(PAGE), before: last.createdAt } });
+      const r = await api<{ orders: Order[]; more: boolean }>('/orders', { query: { from: today, to: today, limit: String(PAGE), before: last.createdAt } });
       setExtra((x) => ({ orders: [...(x?.orders ?? []), ...r.orders], more: r.more }));
     } catch (e) { toast(errorText(e), 'error'); } finally { setLoadingMore(false); }
   };
@@ -72,11 +72,11 @@ export function OrdersPage() {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   // A bill number typed in the search: asked from the server directly (1 read), even if its page is not loaded.
   const num = /^\d{1,6}$/.test(q.trim()) ? q.trim() : '';
-  const byNo = useApi<{ orders: Order[] }>(num ? '/orders' : null, { from: f.from, to: f.from, waiterId: f.waiterId || undefined, orderNo: num });
+  const byNo = useApi<{ orders: Order[] }>(num ? '/orders' : null, { from: today, to: today, orderNo: num });
   const pool = [...(byNo.data?.orders ?? []).filter((o) => num && !loaded.some((x) => x.id === o.id)), ...loaded];
   const shown = pool.filter((o) => payMatch(o, pay) && (!q.trim() ||
     norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
-  const pg = usePaged(shown, 10, `${JSON.stringify(f)}|${q}|${pay}`); // 10 bills per page, newest first
+  const pg = usePaged(shown, 10, `${today}|${q}|${pay}`); // 10 bills per page, newest first
 
   const discard = async (p: PendingOrder) => {
     if (await confirm({ title: t('net.discard'), message: t('net.discardConfirm', { table: p.tableLabel }), danger: true, confirmText: t('net.discard') })) removePending(p.idempotencyKey);
@@ -126,7 +126,6 @@ export function OrdersPage() {
         </section>
       )}
 
-      <Filters value={f} onChange={setF} admin={isAdmin} />
       {!isAdmin && <p className="text-sm text-muted mb-2">{t('orders.mine')}</p>}
       <div className="relative mb-3">
         <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">🔍</span>
