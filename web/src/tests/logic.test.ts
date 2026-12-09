@@ -272,6 +272,17 @@ describe('shift hours (admin): Shift 2 till 1 AM stays on the previous day', () 
     const early = { s1: ['10:00', '16:00'], s2: ['18:00', '23:00'] } as ShiftTimes; // ends before midnight: tomorrow never offered
     expect(bizNow(new Date('2026-12-09T23:30:00+05:30'), early).choices).toEqual([{ date: '2026-12-09', shift: 2 }]);
   });
+  it('Shift 2 till midnight: from 12:00 AM the order asks (yesterday Shift 2 / today Shift 1)', () => {
+    const M = { s1: ['10:00', '16:00'], s2: ['18:00', '00:00'] } as ShiftTimes;
+    const m = (iso: string) => bizNow(new Date(`${iso}+05:30`), M);
+    expect(m('2026-12-09T23:59:00')).toMatchObject({ date: '2026-12-09', shift: 2, inShift: true });
+    for (const t of ['2026-12-10T00:00:00', '2026-12-10T00:30:00', '2026-12-10T09:59:00'])
+      expect(m(t)).toMatchObject({ date: '2026-12-10', inShift: false, choices: [{ date: '2026-12-09', shift: 2 }, { date: '2026-12-10', shift: 1 }] });
+    expect(m('2026-12-10T10:00:00')).toMatchObject({ shift: 1, inShift: true });
+    for (const t of ['2026-12-10T16:00:00', '2026-12-10T17:59:00']) // between the shifts: choose Shift 1 or 2
+      expect(m(t)).toMatchObject({ inShift: false, choices: [{ date: '2026-12-10', shift: 1 }, { date: '2026-12-10', shift: 2 }] });
+    expect(m('2026-12-10T18:00:00')).toMatchObject({ shift: 2, inShift: true });
+  });
   it('old bills without a saved shift: after midnight = Shift 2', () => {
     expect(shiftOf('00:30', T)).toBe(2); expect(shiftOf('16:59', T)).toBe(1); expect(shiftOf('17:00', T)).toBe(2);
   });
