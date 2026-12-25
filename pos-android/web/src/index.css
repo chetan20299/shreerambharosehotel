@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+/* Design system — Shree Ram Bharose Hindu Hotel */
+/* Height of the docked phone bottom bar (0 on tablets/laptops, where the sidebar is used). Everything that must
+   stay clear of it (page padding, cart bar, toasts, floor plan) uses this one value. */
+:root { --bottom-bar: calc(4.25rem + env(safe-area-inset-bottom)); }
+@media (min-width: 768px) { :root { --bottom-bar: 0px; } }
+
+@theme {
+  /* Small print never below 11px, even on 320px phones (root font shrinks there). */
+  --text-xs: max(0.75rem, 11px);
+  --color-primary: #B4441B;       /* Kesar / saffron-terracotta */
+  --color-primary-dark: #8A3214;
+  --color-primary-soft: #F6E3D8;
+  --color-secondary: #1F5F4A;     /* Banana leaf green */
+  --color-secondary-soft: #DCEBE4;
+  --color-accent: #E2A62B;        /* Marigold / brass */
+  --color-accent-soft: #FBEFD3;
+  --color-bg: #FBF6EE;            /* Cream */
+  --color-card: #FFFFFF;
+  --color-line: #EADFCB;
+  --color-success: #2E7D4F;
+  --color-warning: #D98E04;
+  --color-error: #C62828;
+  --color-ink: #2B1D14;           /* Primary text */
+  --color-muted: #6B5A4E;         /* Secondary text */
+
+  /* Hind Vadodara = Latin + Gujarati, Hind = Devanagari (same design family, same metrics). Noto as device fallback. */
+  --font-sans: "Hind Vadodara", "Hind", "Noto Sans Gujarati", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-display: "Rozha One", Georgia, serif;
+}
+
+/* Fluid type scale: every rem-based size (text, spacing, buttons, logo) grows smoothly from small phones (15px)
+   to tablets/desktops (17px). Respects the user's browser font-size setting because it's relative to rem. */
+/* ≈13px at 320px wide, ≈14px at 360–412px phones, max 16.5px on tablets/desktops. */
+html { font-size: clamp(13px, 0.6rem + 1.1vw, 16.5px); -webkit-text-size-adjust: 100%; overscroll-behavior-y: none; /* no pull-to-refresh: a reload drops the printer */ }
+/* Small phones: tighter page and card spacing so content isn't squeezed. */
+@media (max-width: 380px) {
+  main { padding-left: 0.625rem !important; padding-right: 0.625rem !important; }
+  .card.p-4, .card.p-5 { padding: 0.75rem; }
+  h1 { font-size: 1.35rem !important; }
+}
+html, body { background: var(--color-bg); color: var(--color-ink); -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--color-primary) 55%, transparent); outline-offset: 2px; border-radius: 0.75rem; }
+@keyframes progress-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes slide-in { from { transform: translateX(-100%); } to { transform: none; } }
+/* Indic scripts have tall matras/conjuncts: generous line-height, never clip, always allow wrapping. */
+body { font-family: var(--font-sans); overscroll-behavior-y: none; line-height: 1.55; overflow-wrap: anywhere; }
+:lang(gu), :lang(hi) { line-height: 1.7; }
+:lang(gu) button, :lang(hi) button, :lang(gu) .chip, :lang(hi) .chip { line-height: 1.45; }
+h1, h2, h3 { line-height: 1.35; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .55; }
+/* Floor-plan elements are disabled buttons outside edit mode: show them at full colour */
+button.plan-item:disabled { opacity: 1; cursor: default; }
+.plan-shadow { filter: drop-shadow(0 2px 2px rgba(43, 29, 20, .18)); }
+
+/* Component classes as Tailwind v4 utilities (so variants and !overrides work on them). */
+@utility card { @apply rounded-2xl bg-card border border-line shadow-[0_1px_2px_rgba(43,29,20,.06)]; }
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 min-h-[max(3rem,44px)] min-w-[max(3rem,44px)] font-semibold text-base leading-snug text-center transition active:scale-[.98] select-none disabled:active:scale-100; }
+@utility btn-primary { @apply btn bg-primary text-white hover:bg-primary-dark; }
+@utility btn-secondary { @apply btn bg-secondary text-white hover:brightness-110; }
+@utility btn-ghost { @apply btn bg-transparent text-ink border border-line hover:bg-primary-soft; }
+@utility btn-danger { @apply btn bg-error text-white hover:brightness-110; }
+@utility input { @apply w-full rounded-xl border border-line bg-white px-3 min-h-[max(3rem,44px)] text-base text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:bg-bg disabled:text-muted; }
+@utility label { @apply block text-sm font-semibold text-muted mb-1; }
+@utility chip { @apply inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold; }
+/* Table cells never split a word in the middle (body uses overflow-wrap:anywhere); headers stay on one line. */
+@utility th { @apply text-left text-xs font-bold uppercase tracking-wide text-muted px-2 sm:px-3 py-2 bg-bg whitespace-nowrap; overflow-wrap: normal; }
+@utility td { @apply px-2 sm:px-3 py-2 border-t border-line; overflow-wrap: break-word; }
+
+/* Dropdowns: same look on every phone/browser — own chevron, roomy padding, text vertically centred like the
+   other inputs (Android Chrome otherwise draws a cramped grey native box). */
+select.input {
+  -webkit-appearance: none; appearance: none; padding: 0 2.75rem 0 1rem; line-height: 1.3; font-weight: 500; cursor: pointer;
+  text-overflow: ellipsis; white-space: nowrap;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236B5A4E' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right .9rem center; background-size: 1.15rem;
+}
+select.input option { font-size: 1rem; padding: .5rem; }
+
+/* Date/time inputs: value on the left, vertically centred, same padding + font as the text inputs; picker icon on
+   the right (Android/iOS/desktop Chrome otherwise place the value top-left or let it collapse). */
+input[type='date'].input, input[type='time'].input {
+  -webkit-appearance: none; appearance: none; display: flex; align-items: center; position: relative;
+  padding: 0 2.75rem 0 1rem; line-height: 1.3; font-weight: 500; font-variant-numeric: tabular-nums; text-align: left;
+}
+input[type='date'].input::-webkit-date-and-time-value, input[type='time'].input::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type='date'].input::-webkit-datetime-edit, input[type='time'].input::-webkit-datetime-edit { display: flex; align-items: center; height: 100%; padding: 0; }
+input[type='date'].input::-webkit-calendar-picker-indicator, input[type='time'].input::-webkit-calendar-picker-indicator {
+  position: absolute; right: .8rem; top: 50%; transform: translateY(-50%); opacity: .65; cursor: pointer; padding: 4px; margin: 0;
+}
+
+/* Letter-spacing breaks Gujarati/Devanagari conjuncts & matras: always 0 for Indic UI text. */
+:lang(gu) *, :lang(hi) * { letter-spacing: 0 !important; }
+
+/* Branded loader: ring turns, Ram's bow draws itself, steam rises, folded hands nod (namaste) */
+@keyframes rim-spin { to { transform: rotate(360deg); } }
+@keyframes bow-draw { 0% { stroke-dashoffset: 100; } 45%, 75% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
+@keyframes steam-rise { 0% { transform: translateY(14px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(-18px); opacity: 0; } }
+@keyframes namaste { 0%, 60%, 100% { transform: rotate(0); } 30% { transform: rotate(-8deg) translateY(4px); } }
+.logo-anim .logo-ring { transform-origin: 256px 256px; animation: rim-spin 8s linear infinite; }
+/* New round text logo: the lettering ring turns slowly */
+.logo-anim .logo-text { transform-origin: 256px 256px; animation: rim-spin 18s linear infinite; }
+.logo-anim .logo-bow { stroke-dasharray: 100; animation: bow-draw 2.4s ease-in-out infinite; }
+.logo-anim .logo-steam path { animation: steam-rise 1.8s ease-out infinite; }
+.logo-anim .logo-steam path:nth-child(2) { animation-delay: .3s; }
+.logo-anim .logo-steam path:nth-child(3) { animation-delay: .6s; }
+.logo-anim .logo-hands { transform-origin: 256px 370px; animation: namaste 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .logo-anim * { animation: none !important; } }
+
+/* Printing: only the receipt is printed (Android print / Save as PDF fallback). */
+@media print {
+  body * { visibility: hidden; }
+  #print-area, #print-area * { visibility: visible; }
+  /* Keep the paper width + side margins from the preview so the print matches it exactly. */
+  #print-area { position: absolute; inset: 0 auto auto 0; max-width: none !important; border: 0; box-shadow: none; }
+  @page { margin: 0; }
+}
+
+/* Action overlay animations (ActionOverlay.tsx) */
+@keyframes ov-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ov-plate { to { transform: rotate(360deg); } }
+@keyframes ov-drop { 0% { transform: translateY(-40px); opacity: 0; } 30% { transform: translateY(0); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ov-paper { 0% { transform: translateY(0); } 85%, 100% { transform: translateY(46px); } }
+@keyframes ov-blink { 50% { opacity: .2; } }
+@keyframes ov-pop { 0% { transform: scale(0); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes ov-check { to { stroke-dashoffset: 0; } }
+@keyframes ov-dot { 0%, 80%, 100% { transform: scale(.5); opacity: .4; } 40% { transform: scale(1); opacity: 1; } }
+.anim-fade { animation: ov-fade .18s ease-out; }
+.anim-plate { transform-origin: 60px 68px; animation: ov-plate 3s linear infinite; }
+.anim-drop { animation: ov-drop 1.6s ease-out infinite both; }
+.anim-paper { animation: ov-paper 1.4s ease-in-out infinite; }
+.anim-blink { animation: ov-blink .5s steps(2) infinite; }
+.anim-pop { transform-origin: 60px 60px; animation: ov-pop .35s ease-out both; }
+.anim-check { stroke-dasharray: 80; stroke-dashoffset: 80; animation: ov-check .35s .25s ease-out forwards; }
+.anim-dot { animation: ov-dot 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .anim-plate, .anim-drop, .anim-paper, .anim-blink, .anim-dot { animation: none; }
+  .anim-check { stroke-dashoffset: 0; animation: none; }
+}
+
+/* Offline notice (OfflineNotice.tsx) */
+@keyframes off-wave { 0%, 100% { opacity: .15; } 50% { opacity: 1; } }
+@keyframes off-slash { from { stroke-dashoffset: 110; } to { stroke-dashoffset: 0; } }
+@keyframes off-cloud { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(14px); } }
+.off-wave { animation: off-wave 1.6s ease-in-out infinite; }
+.off-w1 { animation-delay: 0s; } .off-w2 { animation-delay: .2s; } .off-w3 { animation-delay: .4s; }
+.off-slash { stroke-dasharray: 110; animation: off-slash .6s .3s ease-out both; }
+.off-cloud { animation: off-cloud 4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .off-wave, .off-cloud { animation: none; } .off-slash { animation: none; stroke-dashoffset: 0; } }
+
+/* Connect-printer dialog + printed stamp (BillView.tsx) */
+@keyframes bt-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@keyframes paper-peek { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6px); } }
+@keyframes stamp-in { 0% { transform: scale(1.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.bt-pulse, .bt-wave { animation: bt-pulse 1.2s ease-in-out infinite; }
+.bt-w2 { animation-delay: .3s; }
+.anim-paper-peek { animation: paper-peek 1.6s ease-in-out infinite; }
+.print-stamp { display: inline-block; animation: stamp-in .35s ease-out both; } /* printed badge: straight, fully readable */
+@media (prefers-reduced-motion: reduce) { .bt-pulse, .bt-wave, .anim-paper-peek, .print-stamp { animation: none; } }
+
+/* no-zoom inputs: phones zoom into any input under 16px, which breaks the layout. */
+@media (max-width: 1023px) { input, select, textarea { font-size: max(16px, 1rem) !important; } }
+/* Native date/time pickers: fill their column, never overflow it. */
+input[type='date'], input[type='time'] { min-width: 0; max-width: 100%; }
+
+/* ===== Hotel loader (ThaliLoader): katoris pop in one by one, steam rises, plate bobs ===== */
+@keyframes tl-pop { 0%, 8% { transform: scale(0); opacity: 0; } 18%, 80% { transform: scale(1); opacity: 1; } 92%, 100% { transform: scale(0); opacity: 0; } }
+@keyframes tl-bob { 50% { transform: translateY(-3px); } }
+.thali-loader .tl-plate { animation: tl-bob 1.6s ease-in-out infinite; }
+.thali-loader .tl-k { transform-box: fill-box; transform-origin: center; animation: tl-pop 2.4s ease-in-out infinite; }
+.thali-loader .tl-k2 { animation-delay: .25s; } .thali-loader .tl-k3 { animation-delay: .5s; } .thali-loader .tl-k4 { animation-delay: .75s; }
+.thali-loader .tl-steam path { animation: steam-rise 1.8s ease-out infinite; }
+.thali-loader .tl-steam path:nth-child(2) { animation-delay: .35s; } .thali-loader .tl-steam path:nth-child(3) { animation-delay: .7s; }
+@keyframes dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75%, 100% { content: '...'; } }
+.loader-dots::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.2s steps(1) infinite; }
+@media (prefers-reduced-motion: reduce) { .thali-loader *, .loader-dots::after { animation: none !important; } .loader-dots::after { content: '...'; } }
+
+/* Search boxes: the app draws its own ✕ (Chrome's blue one appeared next to it). */
+input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }

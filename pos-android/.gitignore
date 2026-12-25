@@ -1,0 +1,19 @@
+# Local-only / generated (same rules as the main app)
+node_modules/
+web/dist/
+web/dev-dist/
+web/test-results/
+.npmrc
+web/.npmrc
+*.local
+*.log
+# Android build output + signing key (keep the key safe, never commit it)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore/
+*.jks
+*.keystore
+android/app/src/main/assets/www/
+release/

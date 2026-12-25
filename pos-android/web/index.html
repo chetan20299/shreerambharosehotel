@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Shree Ram Bharose Hindu Hotel</title>
+    <meta name="description" content="Billing, tables and reports for Shree Ram Bharose Hindu Hotel" />
+    <meta name="theme-color" content="#B4441B" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <!-- "default": iOS reserves the status-bar strip itself (tinted by theme-color), so nothing shows through it.
+         "black-translucent" drew the page under the clock/notch and left a coloured strip on some iPhones. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Ram Bharose" />
+    <meta name="application-name" content="Ram Bharose" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Vadodara:wght@400;500;600;700&family=Hind:wght@400;500;600;700&family=Rozha+One&display=swap" />
+    <style>
+      /* Startup splash: shown before JS loads, removed by React on mount. */
+      #splash { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; background: #FBF6EE; font-family: Georgia, serif; color: #2B1D14; z-index: 100; }
+      #splash .name { font-size: 22px; animation: splash-in .6s ease-out both .2s; }
+      #splash .sub { font: 700 12px sans-serif; letter-spacing: 4px; color: #1F5F4A; animation: splash-in .6s ease-out both .35s; }
+      #splash .bar { width: 120px; height: 4px; border-radius: 2px; background: #EADFCB; overflow: hidden; }
+      #splash .bar::after { content: ''; display: block; width: 40%; height: 100%; background: #B4441B; animation: splash-bar 1s ease-in-out infinite; }
+      
+      @keyframes splash-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
+      @keyframes splash-bar { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+      /* New round text logo: gentle breathing while the app loads */
+      @keyframes logo-breathe { 50% { transform: scale(1.05); } }
+      #splash .logo { animation: splash-in .5s ease-out both, logo-breathe 2.2s ease-in-out .6s infinite; }
+    </style>
+  </head>
+  <body>
+    <div id="splash"><img class="logo" src="/brand/logo-icon.svg" width="160" height="160" alt="Shree Ram Bharose Hindu Hotel" /><div class="bar"></div></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
