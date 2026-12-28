@@ -116,6 +116,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /auth/me') return { user: me(), csrfToken: '' };
   if (key === 'POST /auth/logout') { db.me = null; return { ok: true }; }
   if (key === 'PUT /auth/preferences') { me().language = String(b.language); return { ok: true }; }
+  if (x && method === 'DELETE') { if (admin().id === x[1]) fail(400, 'You cannot delete your own account'); db.users = db.users.filter((v) => v.id !== x![1]); return { ok: true }; }
   if (key === 'GET /users') { admin(); return db.users; }
   if (key === 'GET /menu') { const u = me(); return u.role === 'admin' ? db.menu : { categories: db.menu.categories.filter((c) => c.active), items: db.menu.items.filter((i) => db.menu.categories.find((c) => c.id === i.categoryId)?.active) }; }
   if (key === 'GET /settings') { setShiftTimes(db.settings.shiftTimes); return { ...db.settings, shiftTimes: shiftTimes() }; }

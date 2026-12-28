@@ -158,6 +158,15 @@ await passwords({ owner: 'Owner@1234', ramesh: 'NewPass@123', suresh: 'Waiter@12
 const tables = [1, 2].map((n) => ({ id: `t${n}`, label: `T${n}`, seats: 4, x: n, y: 0 }));
 await must('/layout', { method: 'PUT', body: { halls: { nonac: { cols: 6, rows: 8, tables }, ac: { cols: 6, rows: 8 } } } });
 step('admin sees every password: own login, created, changed by the admin');
+// delete a user: login, profile and password gone; bills stay; the name can be used again; not oneself, not by a waiter
+assert.equal((await api('/users/owner', { method: 'DELETE' })).status, 400);
+await login('mahesh', 'Mahesh@123'); assert.equal((await api('/users/ramesh', { method: 'DELETE' })).status, 403);
+await login('owner', 'Owner@1234'); await must('/users/mahesh', { method: 'DELETE' });
+assert.ok(!(await must('/users')).some((u) => u.username === 'mahesh')); await must('/auth/logout', { method: 'POST' });
+assert.equal((await api('/auth/login', { method: 'POST', body: { username: 'mahesh', password: 'Mahesh@123' } })).status, 401);
+await login('owner', 'Owner@1234'); await must('/users', { method: 'POST', body: { username: 'mahesh', displayName: 'Mahesh', password: 'Mahesh@123', role: 'waiter' } });
+await login('mahesh', 'Mahesh@123'); await login('owner', 'Owner@1234');
+step('admin deletes a user: cannot log in any more, same name can be created again');
 
 // (o1's day + shift are used, so this also works when the clock is outside the shift hours)
 const { date, shift } = o1, other = shift === 1 ? 2 : 1;
@@ -217,8 +226,8 @@ await must('/expenses', { method: 'POST', body: { amount: 12, description: 'Milk
 const next = shift === 1 ? { date, shift: 2 } : { date: new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10), shift: 1 };
 const today0 = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10), tomorrow = new Date(Date.parse(today0) + 86_400_000).toISOString().slice(0, 10);
 assert.equal((await shiftNow()).nextOpening, null);
-await must('/opening-cash', { method: 'PUT', body: { ...next, amount: 400 } });
 await must('/opening-cash', { method: 'PUT', body: { date: tomorrow, shift: 1, amount: 500 } });
+await must('/opening-cash', { method: 'PUT', body: { ...next, amount: 400 } }); // last: in Shift 2 this is the same record as the line above
 await denied('/opening-cash', 'PUT', { date: tomorrow, shift: 2, amount: 500 }, 400);
 const printedAt = new Date().toISOString();
 await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: printedAt } });

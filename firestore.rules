@@ -19,6 +19,7 @@ service cloud.firestore {
       allow read: if admin() || (signedIn() && u == uname());
       allow create, update: if admin()
         || (bootstrapping() && u == uname() && request.resource.data.uid == request.auth.uid && request.resource.data.role == 'admin' && request.resource.data.active == true);
+      allow delete: if admin() && u != uname(); // never your own: one admin always remains
       allow update: if staff() && u == uname() && changes(['language', 'lastSeenAt', 'lastLoginAt']);
     }
     // Staff passwords for the admin's Users page: only an admin can read them (not even the person themselves).

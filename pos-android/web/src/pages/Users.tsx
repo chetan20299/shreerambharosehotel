@@ -14,8 +14,6 @@ export default function UsersPage() {
   const { toast, confirm, errorText } = useUi();
   const { data, loading, error, reload } = useApi<User[]>('/users');
   const [form, setForm] = useState<Form | null>(null);
-  const [visible, setVisible] = useState<Set<string>>(new Set()); // passwords shown (hidden until tapped)
-  const flip = (id: string) => setVisible((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const valid = form && form.displayName.trim() && (form.id || /^[a-z0-9._-]{3,32}$/.test(form.username)) && (form.id ? !form.password || form.password.length >= 8 : form.password.length >= 8);
   const save = async () => {
@@ -31,6 +29,10 @@ export default function UsersPage() {
     if (u.active && !(await confirm({ title: t('users.disable'), message: t('users.disableConfirm', { name: u.displayName }), danger: true, confirmText: t('users.disable') }))) return;
     try { await api(`/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } }); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
   };
+  const remove = async (u: User) => {
+    if (!(await confirm({ title: t('users.delete'), message: t('users.deleteConfirm', { name: `${u.displayName} (${u.username})` }), danger: true, confirmText: t('users.delete') }))) return;
+    try { await api(`/users/${u.id}`, { method: 'DELETE' }); toast(t('users.deleted'), 'success'); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
+  };
   return (
     <div>
       <PageHeader title={t('users.title')} actions={<button className="btn-primary" onClick={() => setForm({ username: '', displayName: '', password: '', role: 'waiter' })} data-testid="add-user">+ {t('users.add')}</button>} />
@@ -40,17 +42,15 @@ export default function UsersPage() {
             <div key={u.id} className={`card p-3 flex flex-wrap items-center gap-2 ${u.active ? '' : 'opacity-60'}`}>
               <div className="flex-1 min-w-[12rem]">
                 <div className="font-bold">{u.displayName} {u.id === me?.id && <span className="chip bg-accent-soft text-xs">{t('users.you')}</span>}</div>
-                <div className="text-sm text-muted">@{u.username} · {u.role === 'admin' ? t('users.admin') : t('users.waiter')} · {t('users.lastLogin')}: {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('en-IN') : t('users.never')}</div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 text-sm" data-testid={`password-${u.username}`}>
-                  <span>🔑 {t('login.password')}:</span>
-                  {u.password ? <>
-                    <b className="select-all font-mono text-base [overflow-wrap:anywhere]">{visible.has(u.id) ? u.password : '••••••••'}</b>
-                    <button type="button" className="grid h-10 w-10 place-items-center rounded-lg text-lg" aria-pressed={visible.has(u.id)} aria-label={visible.has(u.id) ? t('login.hide') : t('login.show')} onClick={() => flip(u.id)} data-testid={`show-password-${u.username}`}>{visible.has(u.id) ? '🙈' : '👁️'}</button>
-                  </> : <span className="text-muted">{t('users.noPassword')}</span>}
-                </div>
+                <div className="text-sm text-muted">{u.role === 'admin' ? t('users.admin') : t('users.waiter')} · {t('users.lastLogin')}: {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString('en-IN') : t('users.never')}</div>
+                <dl className="mt-1 grid grid-cols-[auto_1fr] items-baseline gap-x-2 text-sm" data-testid={`password-${u.username}`}>
+                  <dt>👤 {t('login.username')}:</dt><dd className="select-all font-mono text-base font-bold [overflow-wrap:anywhere]">{u.username}</dd>
+                  <dt>🔑 {t('login.password')}:</dt><dd className={u.password ? 'select-all font-mono text-base font-bold [overflow-wrap:anywhere]' : 'text-muted'}>{u.password || t('users.noPassword')}</dd>
+                </dl>
               </div>
               <button className="btn-ghost !min-h-10" onClick={() => setForm({ id: u.id, username: u.username, displayName: u.displayName, password: '', role: u.role })}>{t('users.editPassword')}</button>
               {u.id !== me?.id && <button className={`btn-ghost !min-h-10 ${u.active ? 'text-error' : 'text-success'}`} onClick={() => setActive(u)}>{u.active ? t('users.disable') : t('users.enable')}</button>}
+              {u.id !== me?.id && <button className="btn-ghost !min-h-10 text-error" onClick={() => remove(u)} data-testid={`delete-user-${u.username}`}>🗑 {t('users.delete')}</button>}
             </div>
           ))}
         </div>

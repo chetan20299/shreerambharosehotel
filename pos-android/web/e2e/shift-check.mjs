@@ -51,7 +51,15 @@ await mark('online', 13).click(); await T('close-save').click(); await yes(); aw
 await overflow('1-payments');
 await T('close-search').fill('7 9 12 99'); assert.equal(await page.locator('[data-testid^=close-bill-]').count(), 3); assert.match(await T('close-missing').innerText(), /99/);
 await T('close-all-online').click(); await yes(); await until(async () => (await pay(12)) === 'online', 'bulk'); assert.deepEqual([await pay(7), await pay(9), await pay(8), await pay(10)], ['online', 'online', null, null]);
-await T('close-all-cash').click(); await yes(); await until(async () => (await pay(12)) === 'cash', 'bulk cash');
+// The popup lists every order under its new mark, in number order, and names those marked otherwise (saved or only ticked)
+const nos = (id) => T(id).locator('li').allInnerTexts();
+await T('close-search').fill('12 7 13 9 10'); await mark('cash', 10).click(); await T('close-all-online').click(); await T('close-confirm').waitFor();
+assert.deepEqual(await nos('confirm-online'), ['7', '9', '10', '12', '13']); assert.equal(await T('confirm-cash').count(), 0); assert.match(await T('confirm-was-cash').innerText(), /: 10$/); await overflow('2b-popup');
+await page.locator('[role=dialog] .btn-ghost').first().click(); await T('close-confirm').waitFor({ state: 'detached' }); await T('close-undo').click();
+await mark('cash', 12).click(); await T('close-search').fill('12'); await T('close-all-online').click(); await until(async () => on('online', 12), 'All Online drops an unsaved Cash tick');
+await T('close-search').fill('7 9 12'); await T('close-all-cash').click(); await T('close-confirm').waitFor(); assert.deepEqual(await nos('confirm-cash'), ['7', '9', '12']); assert.match(await T('confirm-was-online').innerText(), /: 7, 9, 12$/);
+ok('All Online / All Cash popup: right orders in number order, changed ones named');
+await yes(); await until(async () => (await pay(12)) === 'cash', 'bulk cash');
 await T('close-search').fill('9'); await T('close-reset').click(); await yes(); await until(async () => (await pay(9)) === null, 'reset'); assert.equal(await pay(7), 'cash'); ok('several order numbers: Online / Cash / Reset change only those orders');
 await overflow('2-search'); await T('close-search-clear').click();
 
@@ -71,7 +79,7 @@ assert.equal(await page.locator('main select').count(), 0); await overflow('4-ex
 // 5: admin setup
 await go('/settings'); await T('srow-online-plus').click(); await T('srow-extraCash-show').click(); await T('srow-nonacCash-plus').click(); assert.ok(await T('srow-twice').isVisible()); await T('srow-nonacCash-none').click(); assert.equal(await T('srow-twice').count(), 0);
 await overflow('5-settings'); await T('srow-save').click(); await until(async () => (await db()).settings.shiftReport?.rows.online.op === '+', 'setup');
-await go('/shift'); await T('shift-1').click(); await T('cash-table').waitFor(); assert.equal(await T('cash-row-extraCash').count(), 0); assert.equal(await num('cash-final'), (await row('cash')) + (await row('opening')) + (await row('online')) - (await row('expenses')) - 300); ok('admin setup changes rows and calculation');
+await go('/shift'); await T('shift-1').click(); await T('cash-table').waitFor(); assert.equal(await T('cash-row-extraCash').count(), 0); await until(async () => (await num('cash-final')) === (await row('cash')) + (await row('opening')) + (await row('online')) - (await row('expenses')) - 300, 'new setup in the total'); ok('admin setup changes rows and calculation');
 
 // 8: merge started from the higher number keeps the lower one; split
 const idOf = async (n) => (await db()).orders.find((o) => o.billNo === String(n)).id;
@@ -82,9 +90,11 @@ await until(async () => (await db()).orders.some((o) => o.billNo === '21' && o.t
 
 // 11: passwords
 await go('/users'); await login('ramesh'); await login('owner'); await go('/users');
-assert.doesNotMatch(await T('password-ramesh').innerText(), /secret123/); await T('show-password-ramesh').click(); assert.match(await T('password-ramesh').innerText(), /secret123/); assert.doesNotMatch(await T('password-suresh').innerText(), /secret/); await overflow('8-users'); ok('admin sees usernames and passwords');
+assert.match(await T('password-ramesh').innerText(), /ramesh[^]*secret123/); assert.doesNotMatch(await T('password-suresh').innerText(), /secret/); await overflow('8-users'); ok('admin sees usernames and passwords');
 await page.locator('.card', { has: T('password-ramesh') }).last().locator('button.btn-ghost').first().click(); await page.locator('input[name=new-password]').fill('newpass456'); await T('user-save').click();
 await until(async () => (await db()).users.find((u) => u.id === 'ramesh').password === 'newpass456', 'password'); ok('admin updates a password');
+assert.equal(await T('delete-user-owner').count(), 0); const bills = (await db()).orders.length; await T('delete-user-suresh').click(); await overflow('8b-delete'); await page.locator('[role=dialog] button').last().click();
+await until(async () => !(await db()).users.some((u) => u.id === 'suresh') && !(await T('password-suresh').count()), 'delete user'); assert.equal((await db()).orders.length, bills); ok('admin deletes a user; the bills stay, no delete on the own account');
 
 // APK link
 await go('/settings'); await T('srow-save').waitFor();

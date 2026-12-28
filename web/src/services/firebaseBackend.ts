@@ -653,6 +653,18 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     return publicUser(id, { ...u, ...patch });
   }
 
+  // Removes the profile, login name and noted password; their bills stay. The hidden Auth account can only be removed by its
+  // owner or in the console, but without a profile the rules refuse it everything (and a new user of that name gets a new uid).
+  if ((x = m(/^\/users\/([\w.-]+)$/)) && method === 'DELETE') {
+    const a = await adminOnly();
+    const id = x[1]!;
+    need(id !== a.id, 'You cannot delete your own account');
+    const batch = writeBatch(db);
+    for (const ref of [users(id), doc(db, 'logins', id), credentials(id)]) batch.delete(ref);
+    await batch.commit();
+    return { ok: true };
+  }
+
   // ===== menu (one document: config/menu) =====
   if (key === 'GET /menu') {
     const u = await me();

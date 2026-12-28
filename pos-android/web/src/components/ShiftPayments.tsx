@@ -41,7 +41,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
   const nums = orderNumbers(q);
   const found = nums.length ? day.filter((o) => nums.includes(String(Number(o.billNo)))) : scope;
   const missing = nums.filter((n) => !day.some((o) => String(Number(o.billNo)) === n));
-  const shown = found.filter((o) => !only || (savedOf(o) ?? 'unpaid') === only);
+  const shown = found.filter((o) => !only || [savedOf(o) ?? 'unpaid', markOf(o) ?? 'unpaid'].includes(only)); // a bill ticked just now stays in view
   const pg = usePaged(shown, 10, `${q}|${only}|${wholeDay}|${shift}|${date}`);
   const changed = day.filter((o) => markOf(o) !== savedOf(o));
   const unpaid = scope.filter((o) => !markOf(o));
@@ -53,17 +53,25 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
   });
 
   const markName = (m: Mark) => (m ? `${m === 'online' ? '📱' : '💵'} ${t(`pay.${m}`)}` : `⏳ ${t('pay.unpaid')}`);
-  /** Asks, then saves these bills with their new mark. */
+  const dropDraft = (bills: Order[]) => setDraft((d) => Object.fromEntries(Object.entries(d).filter(([id]) => !bills.some((o) => o.id === id))));
+  /** Asks, then saves these bills with their new mark. The popup lists every bill under the mark it will have, and names those that had another one. */
   const send = async (bills: Order[], to: (o: Order) => Mark) => {
     const todo = bills.filter((o) => to(o) !== savedOf(o));
-    if (!todo.length) { toast(t('close.nothing'), 'info'); return; }
+    if (!todo.length) { dropDraft(bills); toast(t('close.nothing'), 'info'); return; }
+    const before = (o: Order): Mark => (markOf(o) === to(o) ? savedOf(o) : markOf(o)); // what the screen shows now, or what was saved
     const ok = await confirm({
       title: t('close.confirmTitle'), confirmText: t('common.save'),
       message: <div className="space-y-2 tabular-nums" data-testid="close-confirm">
         {(['online', 'cash', null] as const).map((m) => {
-          const xs = todo.filter((o) => to(o) === m);
-          return xs.length > 0 && <div key={String(m)}><p>{markName(m)}: <b>{xs.length}</b> · <b>{inr(sum(xs))}</b></p>
-            <p className="text-xs text-muted">{t('bill.billNo')} {xs.slice(0, 40).map((o) => o.billNo).join(', ')}{xs.length > 40 ? ' …' : ''}</p></div>;
+          const xs = bills.filter((o) => to(o) === m);
+          return xs.length > 0 && <div key={String(m)} className="space-y-1.5" data-testid={`confirm-${m ?? 'unpaid'}`}><p>{markName(m)}: <b>{xs.length}</b> · <b>{inr(sum(xs))}</b></p>
+            <ul aria-label={t('bill.billNo')} className="flex max-h-40 flex-wrap gap-1 overflow-y-auto">
+              {xs.map((o) => <li key={o.id} className="min-w-9 rounded-lg border border-line bg-white px-1.5 py-0.5 text-center text-sm font-semibold text-ink">{o.billNo}</li>)}</ul>
+            {(['online', 'cash'] as const).map((w) => {
+              const was = xs.filter((o) => w !== m && before(o) === w);
+              return was.length > 0 && <p key={w} className="max-h-24 overflow-y-auto rounded-lg bg-warning/15 px-2 py-1.5 text-sm text-ink" data-testid={`confirm-was-${w}`}>
+                ⚠️ {t('close.willChange', { from: t(`pay.${w}`), to: t(`pay.${m ?? 'unpaid'}`), n: was.length })} <b>{was.map((o) => o.billNo).join(', ')}</b></p>;
+            })}</div>;
         })}
       </div>,
     });
@@ -76,8 +84,8 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
         const r = await api<{ done: number; skipped?: number }>('/orders/payments', { method: 'POST', noQueue: true, body: { online: ids('online'), cash: ids('cash'), clear: ids(null) } });
         done += r.done; skipped += r.skipped ?? 0;
         setSaved((s) => ({ ...s, ...Object.fromEntries(part.map((o) => [o.id, to(o)])) }));
-        setDraft((d) => Object.fromEntries(Object.entries(d).filter(([id]) => !part.some((o) => o.id === id))));
       }
+      dropDraft(bills);
       toast(t('close.saved', { n: done }), 'success');
     } catch (e) { toast(errorText(e), 'error'); skipped++; } finally { setSaving(false); }
     if (skipped) void reload(true); // changed by someone else meanwhile, or failed: show what is really saved
@@ -164,8 +172,12 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
             <button className="btn-ghost bg-white !min-h-12" disabled={saving || !changed.length} onClick={() => setDraft({})} data-testid="close-undo">↺ {t('close.undo')}</button>
           </div>
           {unpaid.length > 0 && !nums.length && (
-            <button className="btn w-full border border-success bg-white text-success !min-h-12" disabled={saving || changed.length > 0} onClick={() => send(unpaid, () => 'cash')} data-testid="close-rest-cash">
-              💵 {t('close.restCash', { n: unpaid.length })}</button>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button className="btn border border-secondary bg-white text-secondary !min-h-12" disabled={saving || changed.length > 0} onClick={() => send(unpaid, () => 'online')} data-testid="close-rest-online">
+                📱 {t('close.restOnline', { n: unpaid.length })}</button>
+              <button className="btn border border-success bg-white text-success !min-h-12" disabled={saving || changed.length > 0} onClick={() => send(unpaid, () => 'cash')} data-testid="close-rest-cash">
+                💵 {t('close.restCash', { n: unpaid.length })}</button>
+            </div>
           )}
         </>
       )}
