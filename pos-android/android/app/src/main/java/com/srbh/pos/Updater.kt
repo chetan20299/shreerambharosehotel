@@ -33,10 +33,13 @@ class Updater(private val a: Activity) {
         "ok"
     } catch (e: Exception) { e.message ?: "error" }
 
+    /** The next status() call opens the installer again. */
+    fun openAgain() = prefs.edit().putBoolean("launched", false).apply()
+
     fun status(): JSONObject {
         val id = prefs.getLong("id", -1L)
         // Nothing started, or the update already installed (the app restarted on a newer version).
-        if (id < 0 || prefs.getInt("from", 0) != BuildConfig.VERSION_CODE) { prefs.edit().clear().apply(); return state("idle") }
+        if (id < 0 || prefs.getInt("from", 0) != BuildConfig.VERSION_CODE) { if (id >= 0) file.delete(); prefs.edit().clear().apply(); return state("idle") }
         try {
             dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
                 if (!c.moveToFirst()) return state("idle")

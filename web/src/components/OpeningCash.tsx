@@ -10,11 +10,11 @@ type Cash = { entries: { date: string; shift: number; amount: number; byName: st
 export const validMoney = (v: string, min = 0) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= min && Number(v) <= 1_000_000;
 
 /** Morning / shift start: cash kept at the counter for giving change. Counted in "Cash in counter", never as income. */
-/** Opening cash of one shift (default: today, current shift). Shown at the top of the Shift report. */
-export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, title, testId = 'opening-cash' }: { date?: string; shift?: 1 | 2; onSaved?: () => void; title?: string; testId?: string }) {
+/** Opening cash of one shift (default: today, current shift). `closing`: the same record of the next shift = the cash this shift leaves. Side by side on the Shift report. */
+export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, closing = false, testId = 'opening-cash' }: { date?: string; shift?: 1 | 2; onSaved?: () => void; closing?: boolean; testId?: string }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
-  const today = date;
+  const today = date, title = t(closing ? 'cash.next' : 'cash.title', { shift });
   const { data, reload } = useApi<Cash>('/opening-cash', { from: today, to: today }, { cache: true });
   const cur = data?.entries.find((e) => e.shift === shift);
   const [edit, setEdit] = useState<string | null>(null);
@@ -27,19 +27,18 @@ export function OpeningCashCard({ date = istToday(), shift = currentShift(), onS
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (
-    <div className={`card p-3 flex items-center gap-3 ${cur ? '' : 'border-warning bg-accent-soft/40'}`} data-testid={testId}>
-      <span aria-hidden className="text-2xl">💵</span>
-      <div className="flex-1 min-w-0">
-        <div className="text-sm font-semibold text-muted">{title ?? t('cash.title', { shift })}</div>
-        <div className="text-xl font-bold tabular-nums">{cur ? inr(cur.amount) : t('cash.notSet')}</div>
-        {cur && <div className="text-xs text-muted">{t('cash.by', { name: cur.byName })}</div>}
+    <div className={`card p-3 flex min-w-0 flex-col gap-2 ${cur ? '' : 'border-warning bg-accent-soft/40'}`} data-testid={testId}>
+      <div className="flex-1 min-w-0 leading-snug">
+        <div className="text-sm font-semibold text-muted">{closing ? '🌙' : '☀️'} {title}</div>
+        <div className={`mt-1 font-bold tabular-nums [overflow-wrap:anywhere] ${cur ? 'text-xl' : 'text-base'}`}>{cur ? inr(cur.amount) : t('cash.notSet')}</div>
+        {cur && <div className="text-xs text-muted [overflow-wrap:anywhere]">{t('cash.by', { name: cur.byName })}</div>}
       </div>
-      <button className={cur ? 'btn-ghost bg-white !min-h-10' : 'btn-primary !min-h-10'} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid={`${testId}-edit`}>
+      <button className={`w-full !px-2 !min-h-11 ${cur ? 'btn-ghost bg-white' : 'btn-primary'}`} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid={`${testId}-edit`}>
         {cur ? `✏️ ${t('common.edit')}` : `＋ ${t('cash.add')}`}</button>
-      <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={title ?? t('cash.title', { shift })}
+      <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={title}
         footer={<><button className="btn-ghost" disabled={saving} onClick={() => setEdit(null)}>{t('common.cancel')}</button>
           <button className="btn-primary" disabled={saving || edit === null || !validMoney(edit)} onClick={save} data-testid={`${testId}-save`}>{saving ? <Spinner /> : '✓'} {t('common.save')}</button></>}>
-        <p className="text-sm text-muted mb-3">{t('cash.help')}</p>
+        <p className="text-sm text-muted mb-3">{t(closing ? 'cash.nextHelp' : 'cash.help')}</p>
         <div className="relative">
           <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted text-xl">₹</span>
           <input className="input pl-8 text-2xl font-bold tabular-nums" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoFocus placeholder="0"

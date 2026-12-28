@@ -48,7 +48,7 @@ export interface Order {
 const MAX_PRICE = 100_000;
 const isTwoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
 
-/** Order number printed on the bill: 1, 2, 3 … restarting every day. */
+/** Order number printed on the bill: 1, 2, 3 … restarting with every shift (see nextOrderNo). */
 export const billNumber = (seq: number, _date?: string, _time?: string) => String(seq);
 
 // ---- shifts: times set by the admin (default Shift 1 10 AM – 4 PM, Shift 2 6 PM – midnight). ----
@@ -332,7 +332,23 @@ export type PeriodSummary = Summary & {
   openingCash?: number; openingCashByShift?: Partial<Record<ShiftKey, number>>;
 };
 /** dailyStats document: the whole day, one summary per shift (shift report for waiters) and per hall. */
-export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>> };
+export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>> } & OrderCounters;
+/** Last order number given out: per shift (`seqs`), and the very last one (`seq`, in shift `seqShift`). */
+export interface OrderCounters { seq?: number; seqShift?: Shift; seqs?: Partial<Record<ShiftKey, number>> }
+/**
+ * The next order number of a shift (every shift starts at 1) and the counters to save with it, in the same transaction.
+ * A number is unique within date + shift. Phones still on an older app only know `seq`: they add 1 to it and drop
+ * `seqs`. So a shift without its own counter that already has bills continues after `seq`, never on a used number.
+ */
+export function nextOrderNo(day: Partial<DaySummary> | undefined, shift: Shift): { no: number; counters: Required<OrderCounters> } {
+  const last = (s: Shift) => {
+    const own = day?.seqs?.[s], sum = day?.shifts?.[s];
+    if (own === undefined) return sum ? Math.max(day?.seq ?? 0, (sum.orderCount ?? 0) + (sum.cancelledCount ?? 0)) : 0;
+    return day?.seqShift === s ? Math.max(own, day.seq ?? 0) : own;
+  };
+  const no = last(shift) + 1;
+  return { no, counters: { seq: no, seqShift: shift, seqs: { 1: last(1), 2: last(2), [shift]: no } } };
+}
 /** One print of a shift report: when (ISO time) and who. */
 export interface ShiftPrint { at: string; by: string }
 
@@ -402,9 +418,9 @@ export const expenseShift = (e: { time: string; shift?: number }): Shift => (e.s
 /** The shift that comes after this one: Shift 1 → Shift 2 the same day, Shift 2 → Shift 1 the next day. */
 export const nextShift = (date: string, shift: Shift): { date: string; shift: Shift } => (shift === 1 ? { date, shift: 2 } : { date: addDays(date, 1), shift: 1 });
 
-/** Merging bills: the lowest order number stays, whichever bill the merge was started from. */
-export const mergeKeeper = <T extends Pick<Order, 'date' | 'orderNo' | 'billNo'>>(bills: T[]): T =>
-  [...bills].sort((a, b) => a.date.localeCompare(b.date) || (a.orderNo ?? Number(a.billNo)) - (b.orderNo ?? Number(b.billNo)))[0]!;
+/** Merging bills: the lowest order number (of the earlier shift) stays, whichever bill the merge was started from. */
+export const mergeKeeper = <T extends Pick<Order, 'date' | 'time' | 'shift' | 'orderNo' | 'billNo'>>(bills: T[]): T =>
+  [...bills].sort((a, b) => a.date.localeCompare(b.date) || orderShift(a) - orderShift(b) || (a.orderNo ?? Number(a.billNo)) - (b.orderNo ?? Number(b.billNo)))[0]!;
 /** One bill out of several (first = the one that stays). Throws when they cannot be one bill. */
 export function mergeBills([keep, ...rest]: Order[]) {
   const all = [keep!, ...rest];

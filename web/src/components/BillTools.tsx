@@ -6,6 +6,8 @@ import { api } from '../services/api';
 import { Field, Modal, Spinner, useUi } from './ui';
 import { orderNumbers } from './ShiftPayments';
 import { inr, ampm } from '../utils/format';
+import { orderShift } from '../utils/shift';
+import { mergeKeeper } from '../../../functions/src/orders';
 import type { Order } from '../types';
 
 /** Merge other bills into one (orders made separately by mistake). The lowest order number stays. */
@@ -35,18 +37,18 @@ export function MergeBills({ order, onClose, onDone }: { order: Order; onClose: 
     <Modal open onClose={() => !saving && onClose()} title={`🔗 ${t('bill.merge')} · ${t('bill.billNo')} ${order.billNo}`}
       footer={<>
         {picked.size > 0 && <div className="w-full rounded-xl bg-primary-soft px-3 py-2 text-sm font-bold" data-testid="merge-bills-result">
-          {t('bill.mergeResult', { n: Math.min(...all.map((o) => Number(o.billNo))), amount: inr(all.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100) })}</div>}
+          {t('bill.mergeResult', { n: mergeKeeper(all).billNo, amount: inr(all.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100) })}</div>}
         <button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-bills-save">{saving ? <Spinner /> : '🔗'} {t('tables.mergeShort')}{picked.size ? ` (${picked.size + 1})` : ''}</button></>}>
       <p className="text-sm text-muted mb-3">{t('bill.mergeHelp')}</p>
-      <input className="input mb-3 tabular-nums" inputMode="decimal" autoComplete="off" value={q} placeholder={t('close.searchPh')} aria-label={t('close.searchPh')} onChange={(e) => setQ(e.target.value.replace(/\D+/g, ' ').trimStart())} data-testid="merge-bills-search" />
+      <input className="input mb-3 tabular-nums" inputMode="text" autoComplete="off" value={q} placeholder={t('close.searchPh')} aria-label={t('close.searchPh')} onChange={(e) => setQ(e.target.value.replace(/\D+/g, ' ').trimStart())} data-testid="merge-bills-search" />
       {loading && !data ? <div className="py-4 text-center"><Spinner /></div> : error ? <p className="font-semibold text-error">{errorText(error)}</p> : !shown.length ? <p className="text-center text-muted">{t('bill.mergeNone')}</p> : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-white">
           {shown.map((o) => (
             <li key={o.id}><label className="flex min-h-14 cursor-pointer items-center gap-3 px-3 py-1" data-testid={`merge-bill-${o.billNo}`}>
               <input type="checkbox" className="h-6 w-6 shrink-0 accent-primary" checked={picked.has(o.id)} onChange={() => toggle(o.id)} />
               <span className="min-w-0 flex-1"><b>{t('bill.billNo')} {o.billNo}</b>
-                <span className="block text-xs text-muted">{[ampm(o.time), o.tableLabel && `${t('common.table')} ${o.tableLabel}`, o.waiterName, (o.printCount ?? 0) > 0 && '🖨️'].filter(Boolean).join(' · ')}</span></span>
+                <span className="block text-xs text-muted">{[t('shift.name', { n: orderShift(o) }), ampm(o.time), o.tableLabel && `${t('common.table')} ${o.tableLabel}`, o.waiterName, (o.printCount ?? 0) > 0 && '🖨️'].filter(Boolean).join(' · ')}</span></span>
               <b className="shrink-0 tabular-nums">{inr(o.total)}</b></label></li>
           ))}
         </ul>

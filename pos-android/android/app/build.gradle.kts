@@ -14,6 +14,10 @@ val copyWeb by tasks.registering(Sync::class) {
     into(wwwOut.map { it.dir("www") })
 }
 
+// One version for the website and the app: web/package.json = pos-android/web/package.json (2.17.0 → code 21700, as in apkUpdate.ts).
+fun versionIn(path: String) = Regex("\"version\": *\"(\\d+\\.\\d+\\.\\d+)\"").find(rootProject.file(path).readText())!!.groupValues[1]
+val appVersion = versionIn("../web/package.json").also { require(it == versionIn("../../web/package.json")) { "Website and app must have the same version in package.json" } }
+
 // Release signing key: pos-android/android/keystore/ (never committed). Without it only the debug APK builds.
 val keyProps = Properties().apply { rootProject.file("keystore/keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 
@@ -24,8 +28,8 @@ android {
         applicationId = "com.srbh.pos"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = appVersion.split(".").fold(0) { n, x -> n * 100 + x.toInt() }
+        versionName = appVersion
     }
     signingConfigs {
         if (keyProps.isNotEmpty()) create("release") {

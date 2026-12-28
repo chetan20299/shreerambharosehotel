@@ -3,7 +3,7 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShiftTimes, setShiftTimes, shiftTimes, type MenuItem, type Order } from '../../../functions/src/orders';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShiftTimes, setShiftTimes, shiftTimes, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, addDays } from '../../../functions/src/time';
 const istToday = () => bizToday();
 import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
@@ -74,7 +74,7 @@ function seed(): DB {
   const mm = new Map(menu.items.map((m) => [m.id, m as MenuItem]));
   for (const [time, w, t, hall, lines, extra] of sample) {
     const { items } = buildItems(lines.map(([m, q]) => ({ menuItemId: m, quantity: q })), mm, hall);
-    const seq = (db.seq[today] = (db.seq[today] ?? 0) + 1);
+    const sk = `${today}_${shiftOf(time)}`, seq = (db.seq[sk] = (db.seq[sk] ?? 0) + 1);
     const tb = db.layout.halls[hall].tables.find((x) => x.id === t)!;
     const u = users.find((x) => x.id === w)!;
     const o: Order = { id: crypto.randomUUID(), billNo: String(seq), date: today, time, waiterId: w, waiterName: u.displayName, tableId: t, tableLabel: tb.label,
@@ -83,7 +83,6 @@ function seed(): DB {
     db.orders.unshift(o);
     if (o.status === 'confirmed') db.status[t] = { orderId: o.id, orderNo: seq, waiterId: w, waiterName: u.displayName, since: new Date().toISOString() };
   }
-  db.seq[addDays(today, -1)] = 0;
   return db;
 }
 const load = (): DB => { try { const s = localStorage.getItem('mock.db'); if (s) return JSON.parse(s); } catch { /* fresh */ } const d = seed(); save(d); return d; };
@@ -183,7 +182,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const join = tb && !b.split ? ((b.joinTables as string[] | undefined) ?? []).map((id) => db.layout.halls[hall].tables.find((t) => t.id === id)!).filter(Boolean) : [];
     for (const j of join) if (Object.keys(db.status).some((k) => k === j.id || k.startsWith(`${j.id}__`))) fail(409, `Table ${j.label} is occupied.`);
     const { items } = buildItems((b.items as Json[]).map((l) => ({ menuItemId: String(l.menuItemId), quantity: Number(l.quantity), unitPrice: l.unitPrice as number | undefined, description: l.description as string | undefined })), mm(), hall);
-    const seq = (db.seq[d] = (db.seq[d] ?? 0) + 1);
+    const sk = `${d}_${shift}`, seq = (db.seq[sk] = (db.seq[sk] ?? 0) + 1);
     const o: Order = { id: String(b.idempotencyKey), billNo: String(seq), date: d, time, shift, waiterId: u.id, waiterName: u.displayName, tableId: tb?.id ?? '', tableLabel: tb ? (b.split && taken.length ? `${tb.label}-${seat}` : [tb.label, ...join.map((j) => j.label)].join('+')) : '', tableIds: join.length ? [tb!.id, ...join.map((j) => j.id)] : undefined,
       persons: Number(b.persons) || undefined, seatName: (b.seatName as string) || undefined, parcel: !tb && !!b.parcel ? true : undefined, items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: new Date().toISOString(), priceCategory: hall };
     db.orders.unshift(o);
@@ -214,7 +213,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     }
     if (x[2] === 'split') {
       const { moved, left } = splitItems(o.items, (b.take as number[]).map(Number));
-      const seq = (db.seq[o.date] = (db.seq[o.date] ?? 0) + 1), nid = String(b.idempotencyKey), want = String(b.tableId ?? '');
+      const sk = `${o.date}_${orderShift(o)}`, seq = (db.seq[sk] = (db.seq[sk] ?? 0) + 1), nid = String(b.idempotencyKey), want = String(b.tableId ?? '');
       const lay = db.layout.halls[o.priceCategory ?? 'nonac'].tables, name = (t: string) => lay.find((l) => l.id === t)?.label ?? '?';
       const held = Object.keys(db.status).filter((k) => db.status[k]!.orderId === o.id), own = o.tableIds ?? [];
       const entry = { orderId: nid, orderNo: seq, waiterId: o.waiterId, waiterName: o.waiterName, since: new Date().toISOString(), seatName: (b.seatName as string) || undefined };

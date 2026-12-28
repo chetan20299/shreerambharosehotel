@@ -16,7 +16,7 @@ export type BluetoothResult = { ok: boolean; permanent: boolean };
 interface Bridge {
   info(): string; printers(): string; selected(): string;
   choosePrinter(id: string): void; forgetPrinter(): void; print(id: string, b64: string): void; requestBluetooth(id: string): void;
-  openAppSettings(): void; openInstallSettings(): void; downloadUpdate(url: string): void; updateStatus(): string;
+  openAppSettings(): void; openInstallSettings(): void; downloadUpdate(url: string): void; installUpdate(): void; updateStatus(): string;
 }
 
 export const nativeBridge = (): Bridge | undefined => {

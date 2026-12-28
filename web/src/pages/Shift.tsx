@@ -86,15 +86,17 @@ export default function ShiftPage() {
         <ShiftPick value={shift} onChange={setShift} />
       </div>
 
-      {/* Opening cash of this shift (kept at the counter for change) — counted in Cash in counter below */}
-      <OpeningCashCard key={`${date}-${shift}`} date={date} shift={shift} onSaved={() => void reload(true)} />
+      {/* Side by side: opening cash (added to the cash in hand) and closing cash = what stays for the next shift (taken off) */}
+      <div className={`grid gap-2 sm:gap-3 ${after.date >= istToday() ? 'grid-cols-2' : ''}`}>
+        <OpeningCashCard key={`${date}-${shift}`} date={date} shift={shift} onSaved={() => void reload(true)} />
+        {after.date >= istToday() && <OpeningCashCard key={`n-${date}-${shift}`} date={after.date} shift={after.shift} closing testId="next-cash" onSaved={() => void reload(true)} />}
+      </div>
 
       {/* Closing step 1: mark the Online bills (rest = Cash); step 2: the report below */}
       <ShiftPayments date={date} shift={shift} onSaved={() => void reload(true)} />
 
-      {/* Step 2: this shift's expenses and the cash that stays for the next shift (both come off the cash in hand) */}
+      {/* Step 2: this shift's expenses (they come off the cash in hand) */}
       <ExpenseForm key={`e-${date}-${shift}`} fixed={{ date, shift }} onSaved={() => void reload(true)} />
-      {after.date >= istToday() && <OpeningCashCard key={`n-${date}-${shift}`} date={after.date} shift={after.shift} title={t('cash.next', { shift: after.shift })} testId="next-cash" onSaved={() => void reload(true)} />}
 
       {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : data && (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">

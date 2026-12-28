@@ -67,7 +67,13 @@ class MainActivity : Activity() {
                 loader.shouldInterceptRequest(request.url)
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = openOutside(request.url.toString())
         }
-        if (state == null) web.loadUrl("https://$HOST/") else web.restoreState(state)
+        // First start after an update: drop the web view's copy of the old app files and its saved page, start fresh.
+        // (Login, offline orders and the chosen printer are kept: they are not in that cache.)
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+        val updated = prefs.getLong("installed", 0L) != installed
+        if (updated) { web.clearCache(true); prefs.edit().putLong("installed", installed).apply() }
+        if (state == null || updated) web.loadUrl("https://$HOST/") else web.restoreState(state)
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.saveState(out) }
@@ -242,6 +248,10 @@ class MainActivity : Activity() {
         /** Starts downloading the new APK (Google Drive link or any https link). Returns "ok" or an error text. */
         @JavascriptInterface
         fun downloadUpdate(url: String): String = updater.start(url)
+
+        /** The Android installer was closed without installing: open it again (no new download). */
+        @JavascriptInterface
+        fun installUpdate() = updater.openAgain()
 
         @JavascriptInterface
         fun updateStatus(): String = updater.status().toString()

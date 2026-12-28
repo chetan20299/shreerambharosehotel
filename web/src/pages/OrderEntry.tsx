@@ -11,7 +11,7 @@ import { ActionOverlay, pause } from '../components/ActionOverlay';
 import { FloorPlan, MERGE_COLOR } from '../components/FloorPlan';
 import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
-import { bizNow, shiftHours } from '../utils/shift';
+import { bizNow, currentShift, shiftHours } from '../utils/shift';
 import { inHall, mergeGroups, PARTS, priceFor, slotsAt, type LayoutTable, type TableSlot, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
@@ -204,7 +204,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
                   <span className={`grid shrink-0 place-items-center rounded-full font-extrabold text-white ${many ? 'h-9 w-9 text-lg' : 'h-12 w-12 text-2xl'} ${on ? 'bg-primary' : 'bg-ink'}`}>{slots.length > 1 ? s.seat : '🧾'}</span>
                   <span className="min-w-0 flex-1 leading-snug">
                     <span className={`flex flex-wrap items-baseline gap-x-2 font-bold ${many ? 'text-sm' : 'text-base'}`}>
-                      <span>{many ? `#${s.orderNo}` : t('tables.orderNo', { n: s.orderNo })}</span>
+                      <span>{many ? `#${s.orderNo}` : t('tables.orderNo', { n: s.orderNo })}{s.shift && s.shift !== currentShift() ? ` · ${t('shift.name', { n: s.shift })}` : ''}</span>
                       {s.persons ? <span className="font-semibold text-muted">👥 {s.persons}</span> : null}
                     </span>
                     {/* Name (who sits here) and the waiter — never cut on rows; compact grid shows the name only */}
@@ -235,7 +235,7 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const tables = [...data.layout.halls[hall].tables].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  type Opt = { key: string; label: string; sub: string; free: boolean; locked: boolean; no?: number };
+  type Opt = { key: string; label: string; sub: string; free: boolean; locked: boolean; no?: number; shift?: number };
   const opts = new Map<string, Opt>();
   const fromTables: string[] = [];
   for (const tb of tables) {
@@ -245,12 +245,13 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
       const label = ss.length > 1 ? `${tb.label}-${s.seat}` : tb.label;
       if (s.orderId === from.orderId) { fromTables.push(label); continue; }
       const k = `o:${s.orderId}`, prev = opts.get(k); // a merged bill covers several tables → one tile
-      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `#${s.orderNo} · ${s.waiterName}`, no: s.orderNo, free: false, locked: !isAdmin && s.waiterId !== userId });
+      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `#${s.orderNo} · ${s.waiterName}`, no: s.orderNo, shift: s.shift, free: false, locked: !isAdmin && s.waiterId !== userId });
     }
   }
   const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const result = [...fromTables, ...[...opts.values()].filter((o) => picked.has(o.key)).map((o) => o.label)].join('+');
-  const number = Math.min(from.orderNo, ...[...opts.values()].filter((o) => o.no && picked.has(o.key)).map((o) => o.no!)); // the lowest order number stays
+  const number = [{ no: from.orderNo, shift: from.shift }, ...[...opts.values()].filter((o) => o.no && picked.has(o.key))]
+    .sort((a, b) => (a.shift ?? 0) - (b.shift ?? 0) || a.no! - b.no!)[0]!.no!; // the lowest order number (of the earlier shift) stays
   const save = async () => {
     setSaving(true);
     try {

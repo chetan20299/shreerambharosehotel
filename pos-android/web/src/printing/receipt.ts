@@ -1,5 +1,5 @@
 import { ampm } from '../utils/format';
-import { shiftHours } from '../utils/shift';
+import { orderShift, shiftHours } from '../utils/shift';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import type { Order, PrintFont, PrintSize, Settings, ShiftReport } from '../types';
 
@@ -69,7 +69,9 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
     ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }, ...(o.guestName ? wrap(ascii(`Guest: ${o.guestName}`), w).map((text) => ({ text, bold: true, align: 'center' as const })) : [])] : []),
     ...(o.parcel ? [{ text: '*** PARCEL ***', bold: true, tall: true, align: 'center' as const }] : []),
     ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : o.parcel ? 'PARCEL' : '', od.w, { bold: true, ...od.style }),
-    ...pair(`${ddmmyyyy(o.date)} ${ampm(o.time)}`, o.priceCategory ? HALL[o.priceCategory] : '', w),
+    // Order numbers start at 1 in every shift, so the shift is on the bill too.
+    ...pair(`${ddmmyyyy(o.date)} ${ampm(o.time)}`, o.billNo === PROVISIONAL ? '' : `Shift ${orderShift(o)}`, w),
+    ...(o.priceCategory ? [{ text: HALL[o.priceCategory] }] : []),
     hr,
   ];
   for (const item of o.items) {

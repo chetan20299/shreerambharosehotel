@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, orderShift, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, dayStart, shiftTimes, setShiftTimes, checkShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, orderShift, expenseShift, nextShift, mergeKeeper, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayStart, shiftTimes, setShiftTimes, checkShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (stays yesterday until a Shift 2 that runs past midnight ends). */
@@ -305,7 +305,7 @@ function readLayout(b: Json): Layout {
   return out;
 }
 const tableStatusView = (d: DocumentData | undefined) => Object.fromEntries(Object.entries((d?.t ?? {}) as Record<string, DocumentData>)
-  .map(([id, v]) => [id, { orderId: v.orderId, orderNo: v.orderNo, waiterId: v.waiterId, waiterName: v.waiterName, since: iso(v.since), persons: v.persons, seatName: v.seatName, group: v.group }]));
+  .map(([id, v]) => [id, { orderId: v.orderId, orderNo: v.orderNo, shift: v.shift, waiterId: v.waiterId, waiterName: v.waiterName, since: iso(v.since), persons: v.persons, seatName: v.seatName, group: v.group }]));
 
 // ---------------- opening cash (counter float, per day + shift) ----------------
 const cashRef = (date: string, shift: number) => doc(db, 'openingCash', `${date}_${shift}`);
@@ -386,7 +386,7 @@ async function compactDay(date: string) {
   const all = orders.docs.map(toOrder);
   // First close: totals recomputed from the bills. Already closed (a late offline bill / expense arrived):
   // bills were already added to the totals when saved, so only the new expenses / cash are added.
-  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.prints ? { prints: day.prints } : {}) } as DaySummary;
+  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.seqs ? { seqs: day.seqs, seqShift: day.seqShift } : {}), ...(day?.prints ? { prints: day.prints } : {}) } as DaySummary;
   const next = withDayExtras(base, exps.docs.map((d) => d.data() as { description: string; amount: number; time: string; shift?: number }), cash.docs.map((d) => d.data() as { shift: number; amount: number }));
   // Unprinted bills of that day still holding a table: free the table.
   for (const o of all) if (o.tableId && o.status === 'confirmed') await freeTable(o.tableId, o.id).catch(() => undefined);
@@ -804,7 +804,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const joined = joinTables.filter((jt) => { const k = keysOf(st, jt.id); if (k.length && !offline) fail(409, `Table ${jt.label} is occupied (Order No ${st[k[0]!]!.orderNo}). Choose another table.`); return !k.length; });
       const tableIds = joined.length ? [tableId, ...joined.map((jt) => jt.id)] : [];
       if (joined.length) tableLabel = [tableLabel, ...joined.map((jt) => jt.label)].join('+');
-      const seq = (day?.seq ?? 0) + 1;
+      const { no: seq, counters } = nextOrderNo(day, shift); // every shift starts at 1
       const order = {
         billNo: billNumber(seq), orderNo: seq, date, time, shift, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
         items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
@@ -814,9 +814,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
       // A late (offline) bill for an already closed day keeps that day closed (its totals are adjusted, not recounted).
-      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, seq, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
+      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, ...counters, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
       if (tableId && !busy) {
-        const entry = busyEntry({ orderId: idem, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at), persons, seatName, group: tableIds.length ? tableLabel : undefined });
+        const entry = busyEntry({ orderId: idem, orderNo: seq, shift, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at), persons, seatName, group: tableIds.length ? tableLabel : undefined });
         tx.set(TABLES(), { t: Object.fromEntries([slotKey(tableId, seat), ...joined.map((jt) => jt.id)].map((k) => [k, entry])) }, { merge: true });
       }
       if (partA?.exists() && partA.data().tableLabel === baseLabel) tx.update(partA.ref, { tableLabel: `${baseLabel}-A` });
@@ -1015,7 +1015,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         // Every table of the merged bill now points to it (shown as "3+5" on the floor plan).
         const keys = keysToMerge(st, cur.id, rest.map((o) => o.id), freeIds);
         const since = keys.map((k) => st[k]?.since as Timestamp | undefined).filter((s) => !!s).sort((p, r) => p!.toMillis() - r!.toMillis())[0] ?? Timestamp.now();
-        const entry = busyEntry({ orderId: cur.id, orderNo: cur.orderNo, waiterId: cur.waiterId, waiterName: cur.waiterName, since, persons: next.persons, seatName: cur.seatName, group: tableIds.length > 1 ? tableLabel : undefined });
+        const entry = busyEntry({ orderId: cur.id, orderNo: cur.orderNo, shift: orderShift(cur), waiterId: cur.waiterId, waiterName: cur.waiterName, since, persons: next.persons, seatName: cur.seatName, group: tableIds.length > 1 ? tableLabel : undefined });
         if (keys.length) tx.update(TABLES(), Object.fromEntries(keys.map((k) => [`t.${k}`, entry])));
         return next;
       });
@@ -1034,7 +1034,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         const st = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
         const day = (await tx.get(dayRef(cur.date))).data() as (DaySummary & { seq?: number }) | undefined;
         const { moved, left } = splitItems(cur.items, take);
-        const seq = (day?.seq ?? 0) + 1;
+        const { no: seq, counters } = nextOrderNo(day, orderShift(cur));
         const tables = halls[cur.priceCategory ?? 'nonac'].tables, labelOf = (t: string) => tables.find((z) => z.id === t)?.label ?? '?';
         const held = Object.keys(st).filter((k) => st[k]?.orderId === id);
         const own = cur.tableIds ?? [], wanted = String(b.tableId ?? '');
@@ -1042,7 +1042,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         let table = { tableId: cur.tableId, tableLabel: cur.tableLabel }, keep: Json = {};
         const set: Record<string, DocumentData> = {};
         const persons = Math.max(0, Math.min(20, Math.round(Number(b.persons) || 0))), seatName = text(b.seatName, 30);
-        const entry = busyEntry({ orderId: newId, orderNo: seq, waiterId: cur.waiterId, waiterName: cur.waiterName, since: Timestamp.now(), persons, seatName });
+        const entry = busyEntry({ orderId: newId, orderNo: seq, shift: orderShift(cur), waiterId: cur.waiterId, waiterName: cur.waiterName, since: Timestamp.now(), persons, seatName });
         if (movedKeys.length) { // one table of a merged bill leaves with the new bill
           const stay = own.filter((t) => t !== wanted), group = stay.map(labelOf).join('+');
           table = { tableId: wanted, tableLabel: labelOf(wanted) };
@@ -1067,7 +1067,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         const { id: _id, ...data } = created;
         tx.update(orderRef(id), { ...patch, items: compactItems(left) });
         tx.set(orderRef(newId), { ...data, items: compactItems(moved), createdAt: Timestamp.fromDate(new Date(created.createdAt)) });
-        tx.set(dayRef(cur.date), { ...applyToDay(applyToDay(day, cur, next), null, created), date: cur.date, seq, updatedAt: serverTimestamp() }, { merge: true });
+        tx.set(dayRef(cur.date), { ...applyToDay(applyToDay(day, cur, next), null, created), date: cur.date, ...counters, updatedAt: serverTimestamp() }, { merge: true });
         if (Object.keys(set).length) tx.update(TABLES(), Object.fromEntries(Object.entries(set).map(([k, v]) => [`t.${k}`, v])));
         return { order: next, created };
       });

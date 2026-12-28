@@ -30,7 +30,7 @@ export interface HallLayout { cols: number; rows: number; tables: LayoutTable[];
 export interface Layout { halls: Record<PriceCategory, HallLayout> }
 /** One open order on a table. Status keys: `<tableId>` = part A, `<tableId>__B` = part B … (split table). */
 export interface TableBusy {
-  orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string | null;
+  orderId: string; orderNo: number; shift?: 1 | 2; waiterId: string; waiterName: string; since: string | null;
   /** Split table: persons in this part and who they are (name / remark). */
   persons?: number; seatName?: string;
   /** Merged bill: all its tables, e.g. "3+5". */

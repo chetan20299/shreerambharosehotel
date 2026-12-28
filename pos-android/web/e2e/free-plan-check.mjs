@@ -187,6 +187,22 @@ assert.deepEqual([now.onlineAmount, now.cashAmount, now.unpaidAmount], [before.o
 assert.equal((await must(`/orders/${p1.id}`)).payment, null);
 step('waiter: Online / Cash ticks and reset (clear) change the shift totals; another waiter’s bill is skipped');
 
+// order numbers: every shift starts at 1 (yesterday's bills, sent now by an offline phone, both shifts mixed)
+const yday = new Date(Date.now() + 5.5 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
+const late = async (hhmm) => (await must('/orders', { method: 'POST', body: { idempotencyKey: uuid(), hall: 'nonac', items: [small(1)], offline: true, clientCreatedAt: new Date(`${yday}T${hhmm}:00+05:30`).toISOString() } })).order;
+const seen2 = []; for (const t of ['11:00', '20:00', '11:05', '20:05']) seen2.push(await late(t));
+assert.deepEqual(seen2.map((o) => [o.date, o.shift, o.orderNo]), [[yday, 1, 1], [yday, 2, 1], [yday, 1, 2], [yday, 2, 2]]);
+const burst = await Promise.all([1, 2, 3, 4].map(() => late('20:10'))); assert.deepEqual(burst.map((o) => o.orderNo).sort(), [3, 4, 5, 6]); // at the same moment
+// a phone still on the old app saves the day without the per-shift counters: no number is used twice afterwards
+const yUrl = `${DOCS}/dailyStats/${yday}`, yHead = { authorization: 'Bearer owner', 'content-type': 'application/json' }, yDoc = (await (await fetch(yUrl, { headers: yHead })).json()).fields;
+delete yDoc.seqs; delete yDoc.seqShift; yDoc.seq = { integerValue: '7' };
+assert.equal((await fetch(yUrl, { method: 'PATCH', headers: yHead, body: JSON.stringify({ fields: yDoc }) })).status, 200);
+assert.equal((await late('20:20')).orderNo, 8); assert.ok((await late('11:30')).orderNo > 2);
+const lateSplit = await late('20:30'), both = await must(`/orders/${lateSplit.id}/items`, { method: 'POST', body: { items: [small(1)] } });
+const cut = await must(`/orders/${lateSplit.id}/split`, { method: 'POST', body: { idempotencyKey: uuid(), take: both.items.map(() => 1) } });
+assert.deepEqual([cut.created.shift, cut.created.orderNo], [2, lateSplit.orderNo + 1]);
+step('order numbers start at 1 in every shift; no number twice: bills at the same moment, late offline bills, split, phones on the old app');
+
 // merge started from the HIGHER number: the lower one stays, tables follow
 const status = async () => (await must('/tables')).status;
 const m1 = await order([small(1)], { tableId: tables[0].id }), m2 = await order([small(2), chaas(20)], { tableId: tables[1].id });

@@ -10,7 +10,7 @@ import type { Order, Payment } from '../types';
 
 type Mark = Payment | null; // null = not paid yet
 const sum = (xs: Order[]) => xs.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100;
-/** "12 15.18" → 12, 15, 18 (number keypads often have no space key, so any sign separates). */
+/** "12 15.18" → 12, 15, 18 (typed on the normal keyboard, number keypads often have no space key; any sign separates). */
 export const orderNumbers = (q: string) => [...new Set(q.split(/\D+/).filter(Boolean).map((n) => String(Number(n))))];
 
 /**
@@ -33,16 +33,17 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
 
   const day = useMemo(() => (data?.orders ?? [])
     .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date)
-    .sort((a, b) => Number(a.billNo) - Number(b.billNo) || a.time.localeCompare(b.time)), [data, date]);
+    .sort((a, b) => orderShift(a) - orderShift(b) || Number(a.billNo) - Number(b.billNo) || a.time.localeCompare(b.time)), [data, date]);
   const savedOf = (o: Order): Mark => (o.id in saved ? saved[o.id]! : o.payment ?? null);
   const markOf = (o: Order): Mark => (o.id in draft ? draft[o.id]! : savedOf(o));
   const scope = wholeDay ? day : day.filter((o) => orderShift(o) === shift);
-  // Order numbers are unique within a day, so a search looks at both shifts.
+  // Every shift counts its orders from 1, so a search stays in the chosen shift ("Whole day": both, shown with their shift).
   const nums = orderNumbers(q);
-  const found = nums.length ? day.filter((o) => nums.includes(String(Number(o.billNo)))) : scope;
-  const missing = nums.filter((n) => !day.some((o) => String(Number(o.billNo)) === n));
+  const found = nums.length ? scope.filter((o) => nums.includes(String(Number(o.billNo)))) : scope;
+  const missing = nums.filter((n) => !scope.some((o) => String(Number(o.billNo)) === n));
   const shown = found.filter((o) => !only || [savedOf(o) ?? 'unpaid', markOf(o) ?? 'unpaid'].includes(only)); // a bill ticked just now stays in view
   const pg = usePaged(shown, 10, `${q}|${only}|${wholeDay}|${shift}|${date}`);
+  const noOf = (o: Order) => (wholeDay ? `${t('shift.name', { n: orderShift(o) })}: ${o.billNo}` : o.billNo);
   const changed = day.filter((o) => markOf(o) !== savedOf(o));
   const unpaid = scope.filter((o) => !markOf(o));
 
@@ -66,11 +67,11 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
           const xs = bills.filter((o) => to(o) === m);
           return xs.length > 0 && <div key={String(m)} className="space-y-1.5" data-testid={`confirm-${m ?? 'unpaid'}`}><p>{markName(m)}: <b>{xs.length}</b> · <b>{inr(sum(xs))}</b></p>
             <ul aria-label={t('bill.billNo')} className="flex max-h-40 flex-wrap gap-1 overflow-y-auto">
-              {xs.map((o) => <li key={o.id} className="min-w-9 rounded-lg border border-line bg-white px-1.5 py-0.5 text-center text-sm font-semibold text-ink">{o.billNo}</li>)}</ul>
+              {xs.map((o) => <li key={o.id} className="min-w-9 rounded-lg border border-line bg-white px-1.5 py-0.5 text-center text-sm font-semibold text-ink">{noOf(o)}</li>)}</ul>
             {(['online', 'cash'] as const).map((w) => {
               const was = xs.filter((o) => w !== m && before(o) === w);
               return was.length > 0 && <p key={w} className="max-h-24 overflow-y-auto rounded-lg bg-warning/15 px-2 py-1.5 text-sm text-ink" data-testid={`confirm-was-${w}`}>
-                ⚠️ {t('close.willChange', { from: t(`pay.${w}`), to: t(`pay.${m ?? 'unpaid'}`), n: was.length })} <b>{was.map((o) => o.billNo).join(', ')}</b></p>;
+                ⚠️ {t('close.willChange', { from: t(`pay.${w}`), to: t(`pay.${m ?? 'unpaid'}`), n: was.length })} <b>{was.map(noOf).join(', ')}</b></p>;
             })}</div>;
         })}
       </div>,
@@ -120,7 +121,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
       <div className="flex flex-wrap gap-2">
         <div className="relative flex-1 min-w-[12rem]">
           <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">🔍</span>
-          <input className="input pl-10 pr-10 tabular-nums" inputMode="decimal" autoComplete="off" placeholder={t('close.searchPh')} value={q}
+          <input className="input pl-10 pr-10 tabular-nums" inputMode="text" autoComplete="off" placeholder={t('close.searchPh')} value={q}
             onChange={(e) => setQ(e.target.value.replace(/\D+/g, ' ').trimStart())} aria-label={t('close.searchPh')} data-testid="close-search" />
           {q && <button type="button" onClick={() => setQ('')} aria-label={t('common.close')} className="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center h-10 w-10 text-muted" data-testid="close-search-clear">✕</button>}
         </div>
@@ -154,7 +155,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
                 <div className="flex flex-1 min-w-0 items-start justify-between gap-2">
                   <span className="min-w-0">
                     <b>{t('bill.billNo')} {o.billNo}</b>
-                    <span className="block text-xs text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
+                    <span className="block text-xs text-muted">{wholeDay ? `${t('shift.name', { n: orderShift(o) })} · ` : ''}{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
                   </span>
                   <span className="shrink-0 text-right"><b className="tabular-nums">{inr(o.total)}</b>
                     {o.id in draft && <span className="block text-xs font-semibold text-warning">{t('close.notSaved')}</span>}</span>

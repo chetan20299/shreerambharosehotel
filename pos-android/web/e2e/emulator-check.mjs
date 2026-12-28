@@ -2,8 +2,9 @@
 // Build the mock APK first (vite build --config vite.mock.config.ts → gradle assembleDebug → adb install), then: node e2e/emulator-check.mjs
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-const ADB = process.env.ADB ?? 'D:/Android/sdk/platform-tools/adb.exe', SHOT = process.env.SHOTS ?? 'D:/Android/dl/emu-shots/', ORIGIN = 'https://appassets.androidplatform.net';
+import { mkdirSync, readFileSync } from 'node:fs';
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version;
+const PORT = process.env.CDP_PORT ?? 9333, ADB = process.env.ADB ?? 'D:/Android/sdk/platform-tools/adb.exe', SHOT = process.env.SHOTS ?? 'D:/Android/dl/emu-shots/', ORIGIN = 'https://appassets.androidplatform.net';
 mkdirSync(SHOT, { recursive: true });
 const adb = (c) => execSync(`"${ADB}" ${c}`, { encoding: 'utf8' });
 const shot = (n) => execSync(`"${ADB}" exec-out screencap -p > "${SHOT}${n}.png"`, { shell: 'bash' });
@@ -16,8 +17,8 @@ let ws, seq = 0; const pending = new Map(); const errors = [];
 async function connect() {
   for (let i = 0; i < 45; i++) { try {
     const pid = adb('shell pidof com.srbh.pos').trim(); if (!pid) throw 0;
-    adb(`forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
-    const list = await (await fetch('http://127.0.0.1:9333/json')).json(); const pg = list.find((p) => p.type === 'page'); if (!pg) throw 0;
+    adb(`forward tcp:${PORT} localabstract:webview_devtools_remote_${pid}`);
+    const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); const pg = list.find((p) => p.type === 'page'); if (!pg) throw 0;
     ws?.close?.(); ws = new WebSocket(pg.webSocketDebuggerUrl); await new Promise((r, j) => { ws.addEventListener('open', r, { once: true }); ws.addEventListener('error', j, { once: true }); });
     ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description ?? d.params.exceptionDetails.text); });
     await send('Runtime.enable'); return;
@@ -45,7 +46,7 @@ async function login(user) {
 
 adb('shell pm clear com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect();
 const info = JSON.parse(await js('return SRBHAndroid.info()')); console.log('    info():', JSON.stringify(info));
-assert.equal(info.versionCode, 2); ok('native bridge info() answers (version, built-in, Bluetooth, install permission)');
+assert.equal(info.versionName, VERSION); assert.equal(info.versionCode, VERSION.split('.').reduce((n, x) => n * 100 + +x, 0)); ok('native bridge info() answers (version, built-in, Bluetooth, install permission)');
 await until($('input[name=username]')); shot('01-login'); ok('fresh install → login screen');
 await until(`/login/.test(location.pathname)`); await login('ramesh'); shot('02-setup-dialog');
 assert.match(await dialogText(), /setup|printer/i); ok('after login: App setup dialog (what is missing + buttons)');
@@ -97,8 +98,8 @@ await go('/settings'); await sleep(1000);
 const LINK = 'https://drive.google.com/file/d/1FakeFakeFakeFake/view?usp=sharing';
 await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK); await sleep(300);
 await js(`document.querySelector('[data-testid=apk-save]').scrollIntoView({block:'center'})`); await sleep(300); shot('06b-admin-publish');
-await click('[data-testid=apk-save]'); await sleep(1500); const NAME = await js(`return document.querySelector('[data-testid=apk-latest]').textContent`); assert.match(NAME, /^\d\d-\d\d-\d{4}$/); ok('admin publishes an update by pasting only the Drive link → version ' + NAME);
-// The first link is version 2 = the app on this phone: nothing to offer. The next link is version 3: offered.
+await click('[data-testid=apk-save]'); await sleep(1500); const NAME = await js(`return document.querySelector('[data-testid=apk-latest]').textContent`); assert.equal(NAME, `v${VERSION}`); ok('admin publishes an update by pasting only the Drive link → version ' + NAME);
+// The first link has the version of the app on this phone: nothing to offer. The next link counts one higher: offered.
 const BANNER = '[data-testid=apk-banner]';
 await go('/orders'); await sleep(1500); assert.equal(await js(`return !!${$(BANNER)}`), false); ok('same version as installed → no update offered');
 await go('/settings'); await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK.replace('1Fake', '2Fake')); await sleep(300); await click('[data-testid=apk-save]'); await sleep(1500);
@@ -114,6 +115,17 @@ adb('shell settings put system accelerometer_rotation 0'); adb('shell settings p
 assert.equal(await js('return location.pathname'), '/settings'); adb('shell settings put system user_rotation 0'); await sleep(1500); ok('rotate: page kept, no reload / logout');
 adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect();
 await until(`!/login/.test(location.pathname)`); ok('close + reopen: still logged in');
+// app update (APK=path of the same build: installed over the running app): fresh start, still logged in, says so
+if (process.env.APK) {
+  const stamp = () => adb('shell run-as com.srbh.pos cat shared_prefs/app.xml').match(/name="installed" value="(\d+)"/)?.[1];
+  await js(`localStorage.setItem('srbh.apkSeen', '1.3.0')`); const was = stamp(); assert.ok(was);
+  await js(`[...document.querySelectorAll('a')].find((a) => /settings/.test(a.href))?.click()`);
+  await sleep(7000); /* let the web view write that to disk */ adb(`install -r "${process.env.APK}"`); adb('shell am start -n com.srbh.pos/.MainActivity'); await connect(); // (the message stays 3.5 s)
+  await until(`document.body.innerText.includes('App updated to v${VERSION}')`); shot('09b-updated'); assert.notEqual(stamp(), was);
+  assert.equal(await js(`return /login/.test(location.pathname)`), false); assert.equal(await js(`return localStorage.getItem('srbh.apkSeen')`), VERSION);
+  adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(4000); await connect(); await sleep(1500);
+  assert.equal(await js(`return document.body.innerText.includes('App updated to')`), false); ok('after an update: web view cache cleared, starts fresh on the new version, still logged in, message shown once');
+}
 // logout
 await logout(); shot('10-logout'); ok('logout → login screen');
 assert.deepEqual(errors, []); ok('no JavaScript errors');

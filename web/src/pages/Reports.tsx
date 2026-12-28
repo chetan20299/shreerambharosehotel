@@ -9,7 +9,7 @@ import { reportModel, reportPdf, shareOrDownload, HOTEL, type ReportModel } from
 import { ReportPreview } from '../components/ReportPreview';
 import { Pager, usePaged } from '../components/Pager';
 import { saveReport } from '../utils/saveFolder';
-import { reportName } from '../utils/shift';
+import { orderShift, reportName } from '../utils/shift';
 import { api } from '../services/api';
 import { inr, istToday, ampm } from '../utils/format';
 import type { Expense, Order, Summary } from '../types';
@@ -146,7 +146,7 @@ export default function ReportsPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className={`font-bold ${o.status === 'cancelled' ? 'line-through' : ''}`}>{t('bill.billNo')} {o.billNo}</div>
-                      <div className="text-xs text-muted">{o.date.split('-').reverse().join('-')} · {ampm(o.time)}{o.priceCategory ? ` · ${t(`hall.${o.priceCategory}`)}` : ''}{o.tableLabel ? ` · ${t('common.table')} ${o.tableLabel}` : o.parcel ? ` · 🥡 ${t('parcel.title')}` : ''}</div>
+                      <div className="text-xs text-muted">{o.date.split('-').reverse().join('-')} · {t('shift.name', { n: orderShift(o) })} · {ampm(o.time)}{o.priceCategory ? ` · ${t(`hall.${o.priceCategory}`)}` : ''}{o.tableLabel ? ` · ${t('common.table')} ${o.tableLabel}` : o.parcel ? ` · 🥡 ${t('parcel.title')}` : ''}</div>
                     </div>
                     <div className="text-right shrink-0">
                       <div className="font-bold tabular-nums">{inr(o.total)}</div>
@@ -165,7 +165,7 @@ export default function ReportsPage() {
                   <th key={k} className={`th ${['common.qty', 'common.amount', 'common.total'].includes(k) ? 'text-right' : ''}`}>{t(k)}</th>)}</tr></thead>
                 <tbody>{billsPg.rows.flatMap((o) => o.items.map((i, k) => (
                   <tr key={`${o.id}-${k}`} className={o.status === 'cancelled' ? 'line-through text-muted' : ''}>
-                    <td className="td">{k ? '' : o.billNo}</td><td className="td">{k ? '' : o.date}</td><td className="td">{k ? '' : ampm(o.time)}</td>
+                    <td className="td">{k ? '' : o.billNo}</td><td className="td">{k ? '' : o.date}</td><td className="td">{k ? '' : `${ampm(o.time)} · ${t('shift.name', { n: orderShift(o) })}`}</td>
                     <td className="td">{k ? '' : o.priceCategory ? t(`hall.${o.priceCategory}`) : ''}</td><td className="td">{k ? '' : o.tableLabel}</td>
                     <td className="td">{i.name}{i.description ? ` (${i.description})` : ''}</td>
                     <td className="td text-right tabular-nums">{i.quantity}</td><td className="td text-right tabular-nums">{inr(i.amount)}</td>

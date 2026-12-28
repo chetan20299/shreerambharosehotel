@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { applyToDay, daySummary, expenseShift, mergeBills, mergeKeeper, nextShift, paidSplitOk, splitItems, summarize, withDayExtras, type Order } from '../../../functions/src/orders';
 import { DEFAULT_SHIFT_SETUP, SHIFT_ROWS, countsTwice, shiftCalc, shiftSetup } from '../utils/shiftReport';
-import { APK_CODE, directDownload, isNewer, nextApkUpdate } from '../utils/apkUpdate';
+import { APK_CODE, directDownload, isNewer, nextApkUpdate, versionCodeOf } from '../utils/apkUpdate';
+import { appVersion } from '../utils/appUpdate';
+import { nextOrderNo, type DaySummary } from '../../../functions/src/orders';
 import { orderNumbers } from '../components/ShiftPayments';
 import { receiptLines, shiftLines, columns } from '../printing/receipt';
 import type { Settings, ShiftReport, ShiftSetup } from '../types';
@@ -88,11 +90,34 @@ describe('merge / split bills', () => {
   });
 });
 
+describe('Order numbers: every shift starts at 1', () => {
+  const sum = (orderCount: number) => ({ orderCount, cancelledCount: 0 }) as DaySummary;
+  /** What each app version saves with a new bill. */
+  type Day = Partial<DaySummary>;
+  const bill = (d: Day, s: 1 | 2): [number, Day] => { const { no, counters } = nextOrderNo(d, s); return [no, { shifts: { ...d.shifts, [s]: sum((d.shifts?.[s]?.orderCount ?? 0) + 1) }, ...counters }]; };
+  const oldApp = (d: Day, s: 1 | 2): [number, Day] => { const no = (d.seq ?? 0) + 1; return [no, { shifts: { ...d.shifts, [s]: sum((d.shifts?.[s]?.orderCount ?? 0) + 1) }, seq: no }]; };
+  const run = (steps: [typeof bill, 1 | 2][], day: Day = {}) => { const out: Record<1 | 2, number[]> = { 1: [], 2: [] }; for (const [f, s] of steps) { const [n, d] = f(day, s); out[s].push(n); day = d; } return out; };
+  it('1, 2, 3 … in each shift, also when bills of both shifts come mixed (offline bills sent late)', () => {
+    expect(run([[bill, 1], [bill, 1], [bill, 2], [bill, 1], [bill, 2], [bill, 2]])).toEqual({ 1: [1, 2, 3], 2: [1, 2, 3] });
+  });
+  it('update in the middle of a shift: that shift goes on, the next one starts at 1', () => {
+    const day = { seq: 12, shifts: { 1: sum(12) } } as Day;
+    expect(run([[bill, 1], [bill, 2], [bill, 2]], day)).toEqual({ 1: [13], 2: [1, 2] });
+  });
+  it('phones on the old and the new app together never give the same number twice in a shift', () => {
+    for (let mask = 0; mask < 256; mask++) {
+      const steps = Array.from({ length: 8 }, (_, i) => [mask & (1 << i) ? oldApp : bill, i < 4 ? 1 : 2] as [typeof bill, 1 | 2]);
+      const r = run(steps); for (const s of [1, 2] as const) expect(new Set(r[s]).size, `${mask}: ${r[s]}`).toBe(4);
+    }
+  });
+});
+
 describe('APK update: admin gives only the link', () => {
   const link = 'https://drive.google.com/file/d/1AbCdEfGhIjK_lm/view?usp=sharing';
   it('always a higher version than before; bad links refused', () => {
-    expect(nextApkUpdate(` ${link} `, 0, new Date('2026-12-28T20:00:00Z'))).toMatchObject({ versionCode: APK_CODE, versionName: '29-12-2026', url: link });
-    expect(nextApkUpdate(link, 7)).toMatchObject({ versionCode: 8 });
+    expect(nextApkUpdate(` ${link} `, 4)).toMatchObject({ versionCode: APK_CODE, versionName: `v${appVersion()}`, url: link });
+    expect(versionCodeOf('2.17.0')).toBe(21700); expect(APK_CODE).toBeGreaterThan(4); // the last APK numbered by hand was 4
+    expect(nextApkUpdate(link, APK_CODE)).toMatchObject({ versionCode: APK_CODE + 1 });
     for (const bad of ['', 'abc', 'http://a.b/x.apk', 'https://drive.google.com/drive/folders/1AbCdEfGhIjK_lm']) expect(typeof nextApkUpdate(bad)).toBe('string');
   });
   it('offered once per link, only to older apps', () => {

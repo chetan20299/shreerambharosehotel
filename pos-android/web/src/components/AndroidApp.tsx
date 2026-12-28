@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n, type Key } from '../i18n';
 import { useApi } from '../hooks';
+import { api } from '../services/api';
 import { Modal, Spinner, useUi } from './ui';
 import { PublishApk } from './PublishApk';
 import { printerErrorKey } from './PrinterStatus';
@@ -101,6 +102,7 @@ export function AppSetupPrompt() {
 
 const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const put = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const SEEN = 'srbh.apkSeen'; // app version last started on this phone
 const DONE = 'srbh.apkDone', TRY = 'srbh.apkTry'; // link already installed here · link being installed + the version it started from
 /** The link this phone needs no more: its app was installed, or it turned out to be the version already on the phone. */
 function doneLink(installed: number | undefined) {
@@ -115,6 +117,12 @@ function doneLink(installed: number | undefined) {
 export function useApkUpdate() {
   const app = !!nativeBridge();
   const latest = useApi<ApkUpdate | null>(app ? '/apk-update' : null, undefined, { cache: true, poll: 30 * 60_000 });
+  const { reload } = latest;
+  useEffect(() => { // back in the app: look for a new version now, not only every 30 min (live listener: no read)
+    const on = () => { if (app && document.visibilityState === 'visible') void reload(true); };
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, [app, reload]);
   const info = app ? nativeInfo() : null;
   return { latest, info, newer: app && isNewer(latest.data, info?.versionCode, doneLink(info?.versionCode)) };
 }
@@ -127,7 +135,14 @@ export const startApkUpdate = (url: string) => {
 export function ApkUpdateBanner() {
   const { t } = useI18n();
   const nav = useNavigate();
-  const { latest, newer } = useApkUpdate();
+  const { toast } = useUi();
+  const { latest, info, newer } = useApkUpdate();
+  const v = info?.versionName;
+  useEffect(() => { // first start after an update: say so
+    if (!v || get(SEEN) === v) return;
+    if (get(SEEN)) toast(t('apk.updated', { v: `v${v}` }), 'success');
+    put(SEEN, v);
+  }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!newer || !latest.data) return null;
   const go = () => { startApkUpdate(latest.data!.url); nav('/settings'); };
   return (
@@ -146,12 +161,24 @@ export function ApkUpdateCard() {
   const [st, setSt] = useState<UpdateStatus | null>(nativeUpdateStatus);
   useEffect(() => { const id = setInterval(() => setSt(nativeUpdateStatus()), 1000); return () => clearInterval(id); }, []);
   const busy = st?.state === 'downloading' || st?.state === 'installing';
+  const { toast, errorText } = useUi();
+  const [checking, setChecking] = useState(false);
+  /** One tap: looks for a newer version and, if there is one, downloads it right away (Android then asks to install). */
+  const check = async () => {
+    if (!navigator.onLine) { toast(t('err.offline'), 'error'); return; }
+    setChecking(true);
+    try {
+      const code = nativeInfo()?.versionCode, found = await api<ApkUpdate | null>('/apk-update');
+      latest.setData(found);
+      if (found && isNewer(found, code, doneLink(code))) { startApkUpdate(found.url); setSt(nativeUpdateStatus()); } else toast(t(found ? 'update.latest' : 'apk.none'), found ? 'success' : 'info');
+    } catch (e) { toast(errorText(e), 'error'); } finally { setChecking(false); }
+  };
   const pct = Math.round(Math.max(0, Math.min(100, st?.progress ?? 0)));
   const l = latest.data;
   return (
     <div className="space-y-3" data-testid="apk-update">
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-muted">{t('update.installed')}</dt><dd className="font-bold tabular-nums" data-testid="apk-installed">{info ? `v${info.versionName} (${info.versionCode})` : '—'}</dd>
+        <dt className="text-muted">{t('update.installed')}</dt><dd className="font-bold tabular-nums" data-testid="apk-installed">{info ? `v${info.versionName}` : '—'}</dd>
         <dt className="text-muted">{t('apk.latest')}</dt><dd className="font-bold tabular-nums" data-testid="apk-latest">{l ? l.versionName : latest.loading ? '…' : t('apk.none')}</dd>
       </dl>
       {l?.notes && <p className="text-sm rounded-xl bg-bg px-3 py-2">{l.notes}</p>}
@@ -159,10 +186,13 @@ export function ApkUpdateCard() {
         <div role="status" data-testid="apk-progress">
           <div className="text-sm font-semibold mb-1"><Spinner /> {st!.state === 'installing' ? t('apk.installing') : `${t('apk.downloading')} ${pct}%`}</div>
           <div className="h-3 rounded-full bg-line overflow-hidden"><div className="h-full bg-primary transition-all" style={{ width: `${st!.state === 'installing' ? 100 : pct}%` }} /></div>
+          {st!.state === 'installing' && <button className="btn-secondary mt-3 w-full" onClick={() => nativeBridge()?.installUpdate()} data-testid="apk-install-again">{t('apk.installAgain')}</button>}
         </div>
       ) : newer && l ? (
         <button className="btn-primary w-full !min-h-12" onClick={() => { startApkUpdate(l.url); setSt(nativeUpdateStatus()); }} data-testid="apk-update-now">⬇️ {t('app.updateNow')} · {l.versionName}</button>
       ) : l && <p className="rounded-xl bg-success/15 text-success px-3 py-2 text-sm font-semibold">✓ {t('update.latest')}</p>}
+      {!busy && <button className="btn-secondary w-full !min-h-12" onClick={check} disabled={checking} data-testid="apk-check">
+        {checking ? <><Spinner /> {t('update.checking')}</> : `🔄 ${t('update.check')}`}</button>}
       {st?.state === 'failed' && (st.error === 'allowInstall'
         ? <div role="alert" className="rounded-xl bg-warning/15 p-3 text-sm space-y-2"><div className="font-semibold">{t('appSetup.installHint')}</div>
             <button className="btn-secondary w-full" onClick={() => nativeBridge()?.openInstallSettings()} data-testid="apk-allow">{t('appSetup.allow')}</button></div>

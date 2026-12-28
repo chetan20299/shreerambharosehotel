@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { APK_CODE } from '../utils/apkUpdate';
+import { APK_CODE, versionCodeOf } from '../utils/apkUpdate';
 
 type Done = (id: string, p: unknown) => void;
 /** Fake Android app bridge: records calls; async answers come back through window.srbhNative.done like the real app. */
@@ -77,8 +77,9 @@ describe('Android app printing through the native bridge', () => {
 
 describe('APK update', async () => {
   const { readFileSync } = await import('node:fs' as string);
-  const gradle: string = readFileSync('../android/app/build.gradle.kts', 'utf8');
-  it('APK_CODE is the version code of the app that is built', () => {
-    expect(Number(gradle.match(/versionCode = (\d+)/)![1])).toBe(APK_CODE);
+  const version = (p: string): string => JSON.parse(readFileSync(p, 'utf8')).version;
+  it('website and app have the same version (the APK takes it from there)', () => {
+    expect(version('package.json')).toBe(version('../../web/package.json'));
+    expect(versionCodeOf(version('package.json'))).toBe(APK_CODE);
   });
 });

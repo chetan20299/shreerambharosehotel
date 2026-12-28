@@ -132,10 +132,11 @@ async function newOrder(page) {
   assert.ok(br.some((x) => x.f === 'save' && x.head === '%PDF-') && br.some((x) => x.f === 'share' && x.head === '%PDF-'));
   ok('app (admin): Reports Save PDF → Downloads, Share PDF → share sheet');
   await page.goto(`${APP}/settings`);
+  await page.getByTestId('apk-check').click(); await page.waitForTimeout(700); assert.equal(await page.getByTestId('apk-progress').count(), 0); // nothing published yet
   await page.getByTestId('apk-url').fill('https://drive.google.com/file/d/1AbCdEfGhIjK_lmnop/view?usp=sharing');
   await page.getByTestId('apk-save').click();
   await page.getByTestId('apk-update-now').waitFor();
-  const NAME = await page.getByTestId('apk-latest').innerText(); assert.match(NAME, /^\d\d-\d\d-\d{4}$/);
+  const NAME = await page.getByTestId('apk-latest').innerText(); assert.match(NAME, /^v\d+\.\d+\.\d+$/);
   ok('app (admin): publish with only the Drive link → shows as latest with Update now');
   await page.screenshot({ path: OUT + 'apk-admin.png', fullPage: true });
   await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('srbh.cache')).forEach((k) => localStorage.removeItem(k)));
@@ -149,6 +150,13 @@ async function newOrder(page) {
   assert.match(await page.getByTestId('apk-progress').innerText(), /40%/);
   await page.screenshot({ path: OUT + 'apk-progress.png' });
   ok('app (waiter): "New app version" banner → Update downloads the APK (direct Drive link), progress shown');
+  // Settings → Check for updates: a newer version is downloaded with that one tap; on the latest version nothing starts
+  const downloads = async () => (await s.log()).filter((x) => x.f === 'download').length;
+  await s.set('fake.update', { state: 'idle', progress: 0 }); await page.reload(); const n = await downloads();
+  await page.getByTestId('apk-check').click(); await page.getByTestId('apk-progress').waitFor(); assert.equal(await downloads(), n + 1);
+  await s.set('fake.update', { state: 'latest', progress: 100 }); await page.reload(); await page.getByTestId('apk-check').click(); await page.waitForTimeout(700);
+  assert.equal(await downloads(), n + 1); assert.equal(await page.getByTestId('apk-update-now').count(), 0);
+  ok('app: Settings → Check for updates: newer version downloads at once; latest version → says so');
   assert.deepEqual(s.errs, []); await s.ctx.close();
 }
 // ===== C. Android Chrome (no app): Bluetooth / RawBT exactly as before, no app extras =====

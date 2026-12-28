@@ -11,6 +11,7 @@ import { connectPrinter, printBluetooth, PrinterError, restorePrinter, usePrinte
 import { PROVISIONAL, printable, receiptLines, type Copy } from '../printing/receipt';
 import { markPendingPrinted } from '../services/offlineQueue';
 import { billPdf, shareOrDownload } from '../exports';
+import { orderShift } from '../utils/shift';
 import type { Order, Settings } from '../types';
 
 export const DEFAULT_SETTINGS: Settings = { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 };
@@ -37,7 +38,7 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
   const provisional = order.billNo === PROVISIONAL;
   const canPrint = printable(order) && order.status !== 'cancelled';
   const lines = receiptLines(order, s, 'desk');
-  const fileName = `Shree_Ram_Bharose_Hotel_Order_${order.billNo}_${order.date}.pdf`;
+  const fileName = `Shree_Ram_Bharose_Hotel_Order_${order.billNo}_${order.date}_Shift_${orderShift(order)}.pdf`;
 
   const markPrinted = async () => {
     if (provisional) { markPendingPrinted(order.id); return; } // marked on the server once the order syncs

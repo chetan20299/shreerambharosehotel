@@ -33,11 +33,11 @@ await go('/login'); await page.evaluate((l) => { localStorage.clear(); localStor
 await login('owner');
 // 15 more Shift 1 bills (6…20), an Extra on bill 6, everyone's language
 await page.evaluate((l) => {
-  const d = JSON.parse(localStorage.getItem('mock.db')), b2 = d.orders.find((o) => o.billNo === '2');
+  const d = JSON.parse(localStorage.getItem('mock.db')), b2 = d.orders.find((o) => o.billNo === '2' && o.time < '16');
   d.users.forEach((u) => { u.language = l; });
   for (let n = 6; n <= 20; n++) d.orders.unshift({ ...structuredClone(b2), id: crypto.randomUUID(), billNo: String(n), orderNo: n, payment: null, status: 'confirmed', printCount: 0, tableId: '', tableLabel: '', time: '12:50:00' });
   const x = d.orders.find((o) => o.billNo === '6'); x.items.push({ menuItemId: 'extra', name: 'Extra', type: 'custom', isThali: false, quantity: 1, unitPrice: 45, amount: 45, description: '' }); x.subtotal += 45; x.total += 45;
-  d.seq[x.date] = 20; localStorage.setItem('mock.db', JSON.stringify(d));
+  d.seq[`${x.date}_1`] = 20; localStorage.setItem('mock.db', JSON.stringify(d));
 }, LANG);
 
 // 1-3: payments
@@ -49,7 +49,7 @@ await mark('cash', 13).click(); assert.ok(!(await on('cash', 13)) && !(await on(
 await mark('online', 13).click(); await T('close-undo').click(); assert.ok(!(await on('online', 13)));
 await mark('online', 13).click(); await T('close-save').click(); await yes(); await until(async () => (await pay(13)) === 'online', 'saved'); assert.equal(await pay(11), null); ok('undo and save');
 await overflow('1-payments');
-await T('close-search').fill('7 9 12 99'); assert.equal(await page.locator('[data-testid^=close-bill-]').count(), 3); assert.match(await T('close-missing').innerText(), /99/);
+assert.equal(await T('close-search').getAttribute('inputmode'), 'text'); await T('close-search').pressSequentially('7 9 12 99'); assert.equal(await T('close-search').inputValue(), '7 9 12 99'); /* normal keyboard: has a space key */ assert.equal(await page.locator('[data-testid^=close-bill-]').count(), 3); assert.match(await T('close-missing').innerText(), /99/);
 await T('close-all-online').click(); await yes(); await until(async () => (await pay(12)) === 'online', 'bulk'); assert.deepEqual([await pay(7), await pay(9), await pay(8), await pay(10)], ['online', 'online', null, null]);
 // The popup lists every order under its new mark, in number order, and names those marked otherwise (saved or only ticked)
 const nos = (id) => T(id).locator('li').allInnerTexts();
@@ -63,13 +63,19 @@ await yes(); await until(async () => (await pay(12)) === 'cash', 'bulk cash');
 await T('close-search').fill('9'); await T('close-reset').click(); await yes(); await until(async () => (await pay(9)) === null, 'reset'); assert.equal(await pay(7), 'cash'); ok('several order numbers: Online / Cash / Reset change only those orders');
 await overflow('2-search'); await T('close-search-clear').click();
 
+// Order numbers start at 1 in every shift: Shift 2 has its own 1 and 2, a search stays in the chosen shift, "Whole day" says which shift
+const s2 = (await db()).orders.filter((o) => o.time > '18').map((o) => o.billNo).sort(); assert.deepEqual(s2, ['1', '2']);
+await T('shift-2').click(); await until(async () => (await page.locator('[data-testid^=close-bill-]').count()) === 2, 'shift 2 list'); await T('close-search').fill('1 7'); assert.equal(await page.locator('[data-testid^=close-bill-]').count(), 1); assert.match(await T('close-missing').innerText(), /: 7$/);
+await T('close-whole-day').click(); await until(async () => (await T('close-bill-1').count()) === 2, 'both number 1'); assert.match(await T('close-bill-1').first().innerText(), /1 ·/); assert.match(await T('close-bill-1').last().innerText(), /2 ·/); await overflow('2c-whole-day');
+await T('close-whole-day').click(); await T('close-search-clear').click(); await T('shift-1').click(); await T('close-bill-13').waitFor(); ok('order numbers per shift: search and list never mix the shifts');
+
 // 4-5, 10: the calculation, expense for this shift, next shift's cash
 await T('close-search').fill('6 8'); await T('close-all-cash').click(); await yes(); await until(async () => (await row('extraCash')) === 45, 'extra cash');
 assert.equal(await row('extraOnline'), 0); for (const p of ['Cash', 'Online']) assert.equal((await row('ac' + p)) + (await row('nonac' + p)) + (await row('extra' + p)), await row(p.toLowerCase())); await T('close-search-clear').click(); ok('AC / Non-AC / Extra split by cash and online adds up to the totals');
 const before = await num('cash-final'), exp0 = await row('expenses');
 await T('expense-amount').fill('75.50'); await T('expense-save').click(); await until(async () => (await row('expenses')) === exp0 + 75.5, 'expense');
 const e = (await db()).expenses.at(-1); assert.deepEqual([e.amount, e.shift], [75.5, 1]); ok('expense with only an amount counts in this shift');
-await T('next-cash-edit').click(); await T('next-cash-amount').fill('300'); await T('next-cash-save').click(); await until(async () => (await num('cash-final')) === before - 375.5, 'next cash');
+const [ca, cb] = [await T('opening-cash').boundingBox(), await T('next-cash').boundingBox()]; assert.ok(ca.y === cb.y && Math.abs(ca.width - cb.width) < 2 && cb.x > ca.x, 'opening and closing cash side by side'); await T('next-cash-edit').click(); await T('next-cash-amount').fill('300'); await T('next-cash-save').click(); await until(async () => (await num('cash-final')) === before - 375.5, 'next cash');
 assert.equal(await num('cash-final'), (await row('cash')) + (await row('opening')) - (await row('expenses')) - 300); ok('cash + opening − expenses − next opening = cash in hand');
 await overflow('3-report');
 const slip = await T('slip-preview').innerText(); for (const w of ['Orders', 'Total thalis', 'AC Cash', 'AC Online', 'Non-AC Cash', 'Non-AC Online', 'Extra Cash', 'Extra Online', 'Total Cash', 'Total Online', 'TOTAL (+)', 'Opening cash', 'Expenses', 'Next shift opening']) assert.ok(slip.includes(w), 'slip: ' + w); assert.match(slip, /Printed/i); ok('slip has every row and the print time');

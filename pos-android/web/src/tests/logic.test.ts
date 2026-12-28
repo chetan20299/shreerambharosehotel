@@ -122,7 +122,7 @@ describe('exports', () => {
     expect(csv.startsWith('﻿')).toBe(true);
     const rows = csv.slice(1).split('\r\n');
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toContain('Order ID,Bill No,Date,Time,Waiter,Item');
+    expect(rows[0]).toContain('Order ID,Bill No,Date,Shift,Time,Waiter,Item');
     expect(rows[2]).toContain(`"'=cmd|""calc"""`);
   });
   it('JSON matches the backup shape', () => {

@@ -10,6 +10,7 @@ import { MergeBills, SplitBill } from '../components/BillTools';
 import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { parseQty } from './OrderEntry';
 import { inr, ampm } from '../utils/format';
+import { orderShift } from '../utils/shift';
 import type { Order, Payment } from '../types';
 import { freedUnprinted } from '../types';
 
@@ -55,7 +56,7 @@ export function BillPage() {
           {(order.printCount ?? 0) > 0 && <span className="chip bg-[#1F5F4A] text-white font-bold text-sm whitespace-nowrap shadow-sm" data-testid="print-count">✓ 🖨️ {t('bill.printed', { n: order.printCount ?? 0 })}</span>}
           {order.guest && <span className="chip bg-accent-soft text-primary-dark text-sm">🎁 {t('bill.guest')}</span>}
         </h1>
-        <div className="text-sm text-muted">{[where, order.waiterName, `${order.date.split('-').reverse().join('-')} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
+        <div className="text-sm text-muted">{[where, order.waiterName, t('shift.name', { n: orderShift(order) }), `${order.date.split('-').reverse().join('-')} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
       </div>
       {/* Phones: three big tiles (large icon above the label, full width); tablets/laptops: normal buttons */}
       <div className="grid grid-cols-3 gap-2.5 mb-4 max-sm:[&>button]:flex-col max-sm:[&>button]:!gap-1 max-sm:[&>button]:!min-h-[4.75rem] max-sm:[&>button]:!px-1 max-sm:[&>button]:rounded-2xl max-sm:[&>button]:text-sm max-sm:[&>button]:font-bold max-sm:[&>button]:leading-tight max-sm:[&>button>span]:text-2xl max-sm:[&>button>span]:leading-none">
