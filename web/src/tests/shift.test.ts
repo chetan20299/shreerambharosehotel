@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyToDay, daySummary, expenseShift, mergeBills, mergeKeeper, nextShift, splitItems, summarize, withDayExtras, type Order } from '../../../functions/src/orders';
+import { applyToDay, daySummary, expenseShift, mergeBills, mergeKeeper, nextShift, paidSplitOk, splitItems, summarize, withDayExtras, type Order } from '../../../functions/src/orders';
 import { DEFAULT_SHIFT_SETUP, SHIFT_ROWS, countsTwice, shiftCalc, shiftSetup } from '../utils/shiftReport';
 import { APK_CODE, directDownload, isNewer, nextApkUpdate } from '../utils/apkUpdate';
 import { orderNumbers } from '../components/ShiftPayments';
@@ -19,32 +19,34 @@ const day = [bill('1', { items: [thali(2), extra(50)], payment: 'cash' }), bill(
 describe('shift report calculation', () => {
   it('extras are separate: halls + extras = everything sold', () => {
     const c = shiftCalc(report(day), DEFAULT_SHIFT_SETUP), v = Object.fromEntries(c.groups.flat().map((x) => [x.key, x.amount]));
-    expect(v).toMatchObject({ nonac: 300, ac: 450, extra: 70.5, online: 470.5, cash: 350 });
-    expect(v.nonac! + v.ac! + v.extra!).toBe(v.online! + v.cash!);
+    expect(v).toMatchObject({ acCash: 0, acOnline: 450, nonacCash: 300, nonacOnline: 0, extraCash: 50, extraOnline: 20.5, online: 470.5, cash: 350 });
+    expect(v.acCash! + v.nonacCash! + v.extraCash!).toBe(v.cash!); expect(v.acOnline! + v.nonacOnline! + v.extraOnline!).toBe(v.online!);
+    expect(c.groups[0]!.map((x) => x.thalis)).toEqual([0, 3, 3, 0]); expect(c.splitMissing).toBe(false);
     // discount bigger than the thali part, guest bill: extras never exceed what was billed
-    const d = shiftCalc(report([bill('1', { items: [thali(1), extra(50)], discount: 120 }), bill('2', { items: [extra(40)], guest: true, total: 0 })]), DEFAULT_SHIFT_SETUP);
-    expect(d.groups[0]!.filter((x) => ['nonac', 'extra'].includes(x.key)).map((x) => x.amount)).toEqual([0, 30]);
+    const d = shiftCalc(report([bill('1', { items: [thali(1), extra(50)], discount: 120, payment: 'cash' }), bill('2', { items: [extra(40)], guest: true, total: 0, payment: 'cash' })]), DEFAULT_SHIFT_SETUP);
+    expect(d.groups.flat().filter((x) => ['nonacCash', 'extraCash'].includes(x.key)).map((x) => x.amount)).toEqual([0, 30]);
   });
   it('default: cash + opening − expenses − next opening', () => {
     const c = shiftCalc(report(day, { openingCash: 500, expensesTotal: 120.25, nextOpening: 400 }), DEFAULT_SHIFT_SETUP);
-    expect(c.final).toBe(329.75);
-    expect(c.groups.map((g) => g.map((x) => x.op + x.key))).toEqual([['ac', 'nonac', 'extra'], ['+cash', 'online'], ['+opening', '-expenses', '-nextOpening']]);
+    expect([c.sum, c.final]).toEqual([850, 329.75]);
+    expect(c.groups.map((g) => g.map((x) => x.op + x.key))).toEqual([['acCash', 'acOnline', 'nonacCash', 'nonacOnline'], ['extraCash', 'extraOnline'], ['+cash', 'online'], ['+opening'], ['-expenses', '-nextOpening']]);
     const slip = shiftLines(report(day, { openingCash: 500, expensesTotal: 120.25, nextOpening: 400 }), { hotelName: 'H', footer: '', paperWidth: 58 } as Settings, 'now').map((l) => l.text).join('\n');
-    expect(slip).toMatch(/Orders +3\nTotal thalis +6\n-+\n +Thali AC \(3\).*450\n +Thali Non-AC \(3\).*300\n +Extras.*70\.50\n-+\n\+ Cash payment.*350\n +Online payment.*470\.50\n-+\n\+ Opening cash.*500\n- Expenses.*120\.25\n- Next shift opening.*400\n-+\nCASH IN HAND.*329\.75/);
+    expect(slip).toMatch(/Orders +3\nTotal thalis +6\n-+\nTHALI \(quantity\)\n +AC Cash \(0\) +Rs\.0\n +AC Online \(3\) +Rs\.450\n +Non-AC Cash \(3\) +Rs\.300\n +Non-AC Online \(0\) +Rs\.0\n-+\n +Extra Cash +Rs\.50\n +Extra Online +Rs\.20\.50\n-+\n\+ Total Cash +Rs\.350\n +Total Online +Rs\.470\.50\n-+\n\+ Opening cash +Rs\.500\nTOTAL \(\+\) +Rs\.850\n- Expenses.*120\.25\n- Next shift opening.*400\n-+\nCASH IN HAND.*329\.75/);
   });
   it('admin setup decides what is shown, added and subtracted', () => {
-    const s: ShiftSetup = shiftSetup({ shiftReport: { rows: { ...DEFAULT_SHIFT_SETUP.rows, online: { show: true, op: '+' }, extra: { show: false, op: '-' }, opening: { show: false, op: '' } }, details: true } } as never);
+    const s: ShiftSetup = shiftSetup({ shiftReport: { rows: { ...DEFAULT_SHIFT_SETUP.rows, online: { show: true, op: '+' }, extraCash: { show: false, op: '-' }, opening: { show: false, op: '' } }, details: true } } as never);
     const c = shiftCalc(report(day, { openingCash: 500 }), s);
-    expect(c.final).toBe(750); // a hidden row still counts
-    expect(c.groups.flat().map((x) => x.key)).not.toContain('extra');
+    expect(c.final).toBe(770.5); // a hidden row still counts
+    expect(c.groups.flat().map((x) => x.key)).not.toContain('extraCash');
     expect(countsTwice(s)).toBe(false);
-    expect(countsTwice({ ...s, rows: { ...s.rows, nonac: { show: true, op: '+' } } })).toBe(true);
+    expect(countsTwice({ ...s, rows: { ...s.rows, nonacOnline: { show: true, op: '+' } } })).toBe(true);
   });
   it('broken saved setup → defaults; a waiter gets the amount before expenses', () => {
     expect(shiftSetup({ shiftReport: { rows: { cash: { show: 1, op: 'x' } } } } as never)).toEqual(DEFAULT_SHIFT_SETUP);
     expect(Object.keys(shiftSetup(undefined).rows)).toEqual(SHIFT_ROWS);
+    expect(shiftSetup({ shiftReport: { rows: { extra: { show: false, op: '' } } } } as never).rows).toMatchObject({ extraCash: { show: false }, extraOnline: { show: false }, acCash: { show: true } });
     const c = shiftCalc(report(day, { expensesTotal: null, nextOpening: null }), DEFAULT_SHIFT_SETUP);
-    expect(c.beforeExpenses).toBe(true); expect(c.groups[2]).toMatchObject([{ key: 'opening' }, { key: 'nextOpening', notSet: true }]);
+    expect(c.beforeExpenses).toBe(true); expect(c.groups[4]).toMatchObject([{ key: 'nextOpening', notSet: true }]);
   });
   it('extras and the print log survive bill changes in the stored day', () => {
     let d = { ...daySummary(day), prints: { '1': [{ at: 'x', by: 'Owner' }] } };
@@ -52,6 +54,13 @@ describe('shift report calculation', () => {
     expect(d.prints['1']).toHaveLength(1);
     expect(d.shifts['1']!.byCategory.find((b) => b.key === 'nonac')!.extra).toBe(0);
     expect(d.shifts['1']!.byCategory.find((b) => b.key === 'ac')!.extra).toBe(20.5);
+  });
+  it('the cash / online split follows every payment change; days saved without it are noticed', () => {
+    const paid = { ...day[0]!, payment: 'online' as const }, d = applyToDay(daySummary(day), day[0]!, paid);
+    expect(d.shifts['1']!.byCategory).toEqual(daySummary([paid, day[1]!, day[2]!]).shifts['1']!.byCategory);
+    expect(paidSplitOk(d)).toBe(true);
+    const old = { ...d, byCategory: d.byCategory.map(({ key, label, orders, amount }) => ({ key, label, orders, amount })) };
+    expect(paidSplitOk(old as never)).toBe(false);
   });
   it('expenses count in the chosen shift, older ones by time', () => {
     expect([expenseShift({ time: '20:00', shift: 1 }), expenseShift({ time: '20:00' }), expenseShift({ time: '11:00', shift: 9 })]).toEqual([1, 2, 1]);

@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, orderShift, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, dayStart, shiftTimes, setShiftTimes, checkShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, orderShift, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, dayStart, shiftTimes, setShiftTimes, checkShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (stays yesterday until a Shift 2 that runs past midnight ends). */
@@ -223,6 +223,16 @@ async function queryExpenses(u: Me, from: string, to: string): Promise<Expense[]
 }
 const sumOf = (xs: { amount: number }[]) => xs.reduce((s, e) => s + Math.round(e.amount * 100), 0) / 100;
 
+/** Admin only: the day counted again from its bills. Saved only if no bill changed meanwhile (else the next report does it). */
+async function recountDay(date: string) {
+  const fresh = daySummary((await getDocs(query(col('orders'), where('date', '==', date)))).docs.map(toOrder));
+  await runTransaction(db, async (tx) => {
+    const cur = (await tx.get(dayRef(date))).data() as (DaySummary & { closed?: boolean }) | undefined;
+    const same = cur && !cur.closed && (['orderCount', 'cancelledCount', 'grossAmount', 'totalAmount', 'cashAmount', 'onlineAmount'] as const).every((k) => cur[k] === fresh[k]);
+    if (same) tx.set(dayRef(date), { ...fresh, updatedAt: serverTimestamp() }, { merge: true });
+  });
+  return fresh;
+}
 /** Admin only (reads all of that day's orders). */
 async function recomputeDay(date: string) {
   if ((await getDoc(dayRef(date))).data()?.closed) return; // closed: its bills are gone, the record is the truth
@@ -1136,7 +1146,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     ]);
     // The day record keeps each shift's totals up to date with every bill (same transaction), so nobody needs to
     // read the bills themselves (that was up to 2,000 reads per open on a busy day).
-    const summary = day?.shifts?.[sk] ?? summarize([]);
+    let summary = day?.shifts?.[sk] ?? summarize([]);
+    // Bills counted before halls kept their cash / online part: the admin's report counts that day once more.
+    if (admin && day && !day.closed && !paidSplitOk(summary)) summary = (await recountDay(date)).shifts[sk] ?? summary;
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
     const spent = expenses ? Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100 : null;
     const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift) as '1' | '2'] ?? null;

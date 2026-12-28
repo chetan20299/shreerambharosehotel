@@ -154,8 +154,10 @@ function CashTable({ calc, summary }: { calc: ReturnType<typeof shiftCalc>; summ
       <h2 className="mb-1 font-bold">🗄️ {t('shift.cashTitle')}</h2>
       {[[t('dash.orders'), summary.orderCount], [t('shift.totalThalis'), summary.thaliCount]].map(([l, v]) => (
         <div key={l} className="flex justify-between gap-3 py-1 font-bold"><span>{l}</span><span className="tabular-nums">{v}</span></div>))}
-      {calc.groups.map((g, i) => g.length > 0 && <div key={i} className="border-t-2 border-dashed border-ink/30">{g.map(row)}</div>)}
+      {calc.groups.map((g, i) => (g.length > 0 || i === 3) && <div key={i} className={i === 4 ? '' : 'border-t-2 border-dashed border-ink/30'}>{g.map(row)}
+        {i === 3 && <div className="flex justify-between gap-3 border-y border-ink/30 py-1.5 font-bold"><span>{t('shift.sum')}</span><span className="tabular-nums" data-testid="cash-sum">{inr(calc.sum)}</span></div>}</div>)}
       <div className="mt-1 flex justify-between gap-3 rounded-xl bg-primary px-3 py-2 text-lg font-bold text-white"><span>{t('shift.cashInHand')}</span><span className="tabular-nums" data-testid="cash-final">{inr(calc.final)}</span></div>
+      {calc.splitMissing && <p className="mt-1 text-xs font-semibold text-warning" role="status" data-testid="split-missing">⚠️ {t('shift.splitMissing')}</p>}
       {calc.beforeExpenses && <p className="mt-1 text-xs text-muted">{t('shift.beforeExpenses')}</p>}
     </section>
   );

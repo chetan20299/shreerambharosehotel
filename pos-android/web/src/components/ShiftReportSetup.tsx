@@ -15,7 +15,7 @@ const SAMPLE: ShiftReport = {
   date: istToday(), shift: 1, openingCash: 1000, expensesTotal: 500, nextOpening: 800,
   summary: {
     orderCount: 20, cancelledCount: 0, totalAmount: 5000, thaliCount: 34, extraAmount: 200, cashAmount: 3000, onlineAmount: 2000, unpaidAmount: 0,
-    byCategory: [{ key: 'ac', label: 'AC Hall', orders: 8, amount: 2100, thalis: 14, extra: 100 }, { key: 'nonac', label: 'Non-AC Hall', orders: 12, amount: 2900, thalis: 20, extra: 100 }],
+    byCategory: [{ key: 'ac', label: 'AC Hall', orders: 8, amount: 2100, thalis: 14, extra: 100, cash: 1200, online: 900, extraCash: 60, extraOnline: 40, thalisCash: 8, thalisOnline: 6 }, { key: 'nonac', label: 'Non-AC Hall', orders: 12, amount: 2900, thalis: 20, extra: 100, cash: 1800, online: 1100, extraCash: 60, extraOnline: 40, thalisCash: 12, thalisOnline: 8 }],
     byItem: [{ menuItemId: 'a', name: 'Gujarati Thali - Full', isThali: true, type: 'fixed', quantity: 34, amount: 4800 }], byDay: [], byWaiter: [], byTable: [],
   },
 };

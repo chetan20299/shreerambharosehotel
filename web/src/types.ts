@@ -87,7 +87,9 @@ export interface Order {
 }
 /** Open bill whose table was freed by hand before it was printed → shown with a warning label. */
 export const freedUnprinted = (o: Pick<Order, 'freedAt' | 'printCount' | 'status'>) => !!o.freedAt && !(o.printCount ?? 0) && o.status !== 'cancelled';
-export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; /** Custom "Extra" amounts inside `amount`. */ extra?: number }
+export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; /** Custom "Extra" amounts inside `amount`. */ extra?: number;
+  /** Halls: the part paid by cash / online (extras inside it, thalis in those bills). */
+  cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;
   grossAmount?: number; discountAmount?: number; discountOrders?: number; discountThalis?: number;
@@ -105,7 +107,7 @@ export interface ShiftReport {
   /** Each time this report was printed (admin only). */
   prints?: { at: string; by: string }[];
 }
-export type ShiftRowKey = 'nonac' | 'ac' | 'online' | 'cash' | 'extra' | 'opening' | 'expenses' | 'nextOpening';
+export type ShiftRowKey = 'acCash' | 'acOnline' | 'nonacCash' | 'nonacOnline' | 'extraCash' | 'extraOnline' | 'cash' | 'online' | 'opening' | 'expenses' | 'nextOpening';
 /** Added to / subtracted from the final amount, or only shown. */
 export type ShiftOp = '+' | '-' | '';
 export interface ShiftSetup { rows: Record<ShiftRowKey, { show: boolean; op: ShiftOp }>; /** Also print bills, thalis, guest, discount and items. */ details: boolean }

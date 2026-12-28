@@ -161,8 +161,12 @@ export function priceOrder(items: Pick<OrderItem, 'amount'>[], discount = 0, gue
   return { subtotal: subP / 100, discount: discP / 100, total: guest ? 0 : (subP - discP) / 100 };
 }
 
-/** `extra`: custom amounts ("Extra") that are inside `amount` — shown separately in the shift report. */
-type Bucket = { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; extra?: number };
+/**
+ * `extra`: custom amounts ("Extra") that are inside `amount` — shown separately in the shift report.
+ * Halls also have the part paid by cash / online (money, extras inside it, thalis) for the shift report.
+ */
+type PaidPart = { cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number };
+type Bucket = PaidPart & { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; extra?: number };
 const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quantity : 0), 0);
 
 /**
@@ -177,10 +181,10 @@ const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quant
 export function summarize(orders: Order[]) {
   const live = orders.filter((o) => o.status !== 'cancelled');
   const byItem = new Map<string, { menuItemId: string; name: string; isThali: boolean; type: string; quantity: number; amount: number }>();
-  const add = (m: Map<string, Bucket>, key: string, label: string, amt: number, thalis = 0, disc = 0, extra?: number) => {
+  const add = (m: Map<string, Bucket>, key: string, label: string, amt: number, thalis = 0, disc = 0, more: PaidPart & { extra?: number } = {}) => {
     const b = m.get(key) ?? { key, label, orders: 0, amount: 0, thalis: 0, discount: 0 };
     b.orders += 1; b.amount += amt; b.thalis = (b.thalis ?? 0) + thalis; b.discount = (b.discount ?? 0) + disc; m.set(key, b);
-    if (extra !== undefined) b.extra = (b.extra ?? 0) + extra;
+    for (const [k, v] of Object.entries(more) as [keyof typeof more, number][]) b[k] = (b[k] ?? 0) + v;
   };
   const byDay = new Map<string, Bucket>(), byWaiter = new Map<string, Bucket>(), byTable = new Map<string, Bucket>(), byCategory = new Map<string, Bucket>(), byHour = new Map<string, Bucket>(), byShift = new Map<string, Bucket>();
   let totalP = 0, extraP = 0, thalis = 0, grossP = 0, discP = 0, discOrders = 0, discThalis = 0, guestCount = 0, guestP = 0, guestThalis = 0, cashP = 0, onlineP = 0, unpaidP = 0, parcelCount = 0, parcelP = 0;
@@ -199,7 +203,9 @@ export function summarize(orders: Order[]) {
     if (o.tableId) add(byTable, o.tableId, o.tableLabel, oP, th, dP);
     const cat = o.priceCategory ?? 'nonac';
     // Never more than what was billed (discount bigger than the thalis, guest bill), so hall − extra + extra = the bill.
-    add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP, Math.min(oP, o.items.reduce((s, i) => s + (i.type === 'custom' ? Math.round(i.amount * 100) : 0), 0)));
+    const exP = Math.min(oP, o.items.reduce((s, i) => s + (i.type === 'custom' ? Math.round(i.amount * 100) : 0), 0));
+    const cash = oP > 0 && o.payment === 'cash' ? 1 : 0, online = oP > 0 && o.payment === 'online' ? 1 : 0;
+    add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP, { extra: exP, cash: cash * oP, online: online * oP, extraCash: cash * exP, extraOnline: online * exP, thalisCash: cash * th, thalisOnline: online * th });
     const sh = orderShift(o);
     add(byShift, String(sh), SHIFTS[sh].label, oP, th, dP);
     const h = (o.time ?? '00').slice(0, 2);
@@ -212,7 +218,8 @@ export function summarize(orders: Order[]) {
       if (it.type === 'custom') extraP += aP;
     }
   }
-  const rupees = <T extends { amount: number; discount?: number; extra?: number }>(x: T) => ({ ...x, amount: x.amount / 100, ...(x.discount !== undefined ? { discount: x.discount / 100 } : {}), ...(x.extra !== undefined ? { extra: x.extra / 100 } : {}) });
+  const MONEY = ['amount', 'discount', 'extra', 'cash', 'online', 'extraCash', 'extraOnline'];
+  const rupees = <T extends { amount: number }>(x: T): T => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, MONEY.includes(k) ? (v as number) / 100 : v])) as T;
   return {
     orderCount: live.length,
     cancelledCount: orders.length - live.length,
@@ -278,7 +285,7 @@ function mergeRows<T extends Row>(a: T[] | undefined, b: T[] | undefined, key: k
 }
 const SCALARS = ['orderCount', 'cancelledCount', 'totalAmount', 'thaliCount', 'extraAmount', 'grossAmount', 'discountAmount', 'discountOrders',
   'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount', 'parcelCount', 'parcelAmount'] as const;
-const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra'] as const;
+const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra', 'cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline'] as const;
 
 /** Adds summary `b` into `a` (both shaped like summarize(); older stored docs may miss newer fields). */
 export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
@@ -296,6 +303,10 @@ export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
     byShift: buckets(a.byShift, b.byShift).sort((x, y) => x.key.localeCompare(y.key)),
   } as Summary;
 }
+
+/** False when bills were counted before halls had their cash / online part (then the parts do not add up to the payments). */
+export const paidSplitOk = (s: Pick<Summary, 'cashAmount' | 'onlineAmount'> & { byCategory?: PaidPart[] }) =>
+  (['cash', 'online'] as const).every((k) => r2((s.byCategory ?? []).reduce((t, b) => t + (b[k] ?? 0), 0)) === r2(s[`${k}Amount`] ?? 0));
 
 const negRow = <T extends object>(r: T): T => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'number' ? -v : v])) as T;
 const negate = (s: Summary): Summary => ({

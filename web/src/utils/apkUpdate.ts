@@ -2,7 +2,7 @@
 export type ApkUpdate = { versionCode: number; versionName: string; url: string; notes: string; updatedAt?: string | null };
 
 /** versionCode of the Android app released together with this code (= pos-android/android/app/build.gradle.kts). */
-export const APK_CODE = 2;
+export const APK_CODE = 3;
 
 const driveId = (url: string) => url.match(/drive\.google\.com\/(?:file\/d\/|open\?(?:.*&)?id=|uc\?(?:.*&)?id=)([\w-]{10,})/)?.[1];
 

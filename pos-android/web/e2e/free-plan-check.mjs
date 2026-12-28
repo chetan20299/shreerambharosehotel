@@ -233,7 +233,25 @@ const ex = ar.summary.byCategory.find((c) => c.key === 'nonac').extra;
 assert.equal(ex, 35, 'extras (15 + 20) are counted separately');
 step('shift report: chosen-shift expense, next opening cash, extras, print log (admin only, survives new bills)');
 
-const rows = { ...Object.fromEntries(['nonac', 'ac', 'online', 'cash', 'extra', 'opening', 'expenses', 'nextOpening'].map((k) => [k, { show: true, op: '' }])), online: { show: false, op: '+' } };
+// a day saved before halls kept their cash / online part: the admin's report counts it again and saves it
+const pc = await order([small(2), chaas(25)]), po = await order([small(1), chaas(10)]);
+await must('/orders/payments', { method: 'POST', body: { cash: [pc.id], online: [po.id], clear: [] } });
+const ref = await shiftNow(), was = ar.summary.byCategory.find((c) => c.key === 'nonac'), paidNow = ref.summary.byCategory.find((c) => c.key === 'nonac');
+assert.deepEqual(['cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline'].map((k) => paidNow[k] - was[k]), [pc.total, po.total, 25, 10, 2, 1]);
+const adminDb = { authorization: 'Bearer owner', 'content-type': 'application/json' }, dayUrl = `${DOCS}/dailyStats/${date}`;
+const SPLIT = ['cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline'];
+const strip = (v) => (Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !SPLIT.includes(k)).map(([k, x]) => [k, strip(x)])) : v);
+const saved = await (await fetch(dayUrl, { headers: adminDb })).json();
+assert.match(JSON.stringify(saved.fields), /thalisOnline/, 'new bills save the split');
+assert.equal((await fetch(dayUrl, { method: 'PATCH', headers: adminDb, body: JSON.stringify({ fields: strip(saved.fields) }) })).status, 200);
+const adds = (m) => ['cash', 'online'].every((k) => Math.abs(m.byCategory.reduce((t, c) => t + (c[k] ?? 0), 0) - m[`${k}Amount`]) < 0.001);
+assert.ok(adds(ref.summary), JSON.stringify([ref.summary.cashAmount, ref.summary.onlineAmount, ref.summary.byCategory]));
+const healed = await shiftNow(), after = await (await fetch(dayUrl, { headers: adminDb })).json();
+assert.ok(adds(healed.summary)); assert.deepEqual(healed.summary.byCategory, ref.summary.byCategory); assert.deepEqual([healed.summary.totalAmount, healed.prints], [ref.summary.totalAmount, ref.prints]);
+assert.match(JSON.stringify(after.fields), /thalisOnline/); assert.deepEqual(after.fields.seq, saved.fields.seq);
+step('a day saved without the cash / online split is counted again for the admin; print log and order numbers stay');
+
+const rows = { ...Object.fromEntries(['acCash', 'acOnline', 'nonacCash', 'nonacOnline', 'extraCash', 'extraOnline', 'cash', 'online', 'opening', 'expenses', 'nextOpening'].map((k) => [k, { show: true, op: '' }])), online: { show: false, op: '+' } };
 await must('/settings', { method: 'PUT', body: { shiftReport: { rows, details: true } } });
 const link = 'https://drive.google.com/file/d/1AbCdEfGhIjK_lm/view?usp=sharing';
 const v1 = await must('/apk-update', { method: 'PUT', body: { url: link } }), v2 = await must('/apk-update', { method: 'PUT', body: { url: link.replace('1Ab', '2Ab') } });

@@ -56,21 +56,22 @@ await T('close-search').fill('9'); await T('close-reset').click(); await yes(); 
 await overflow('2-search'); await T('close-search-clear').click();
 
 // 4-5, 10: the calculation, expense for this shift, next shift's cash
-assert.equal(await row('extra'), 45); ok('extras on their own row');
+await T('close-search').fill('6 8'); await T('close-all-cash').click(); await yes(); await until(async () => (await row('extraCash')) === 45, 'extra cash');
+assert.equal(await row('extraOnline'), 0); for (const p of ['Cash', 'Online']) assert.equal((await row('ac' + p)) + (await row('nonac' + p)) + (await row('extra' + p)), await row(p.toLowerCase())); await T('close-search-clear').click(); ok('AC / Non-AC / Extra split by cash and online adds up to the totals');
 const before = await num('cash-final'), exp0 = await row('expenses');
 await T('expense-amount').fill('75.50'); await T('expense-save').click(); await until(async () => (await row('expenses')) === exp0 + 75.5, 'expense');
 const e = (await db()).expenses.at(-1); assert.deepEqual([e.amount, e.shift], [75.5, 1]); ok('expense with only an amount counts in this shift');
 await T('next-cash-edit').click(); await T('next-cash-amount').fill('300'); await T('next-cash-save').click(); await until(async () => (await num('cash-final')) === before - 375.5, 'next cash');
 assert.equal(await num('cash-final'), (await row('cash')) + (await row('opening')) - (await row('expenses')) - 300); ok('cash + opening − expenses − next opening = cash in hand');
 await overflow('3-report');
-const slip = await T('slip-preview').innerText(); for (const w of ['Orders', 'Total thalis', 'Thali Non-AC', 'Thali AC', 'Online payment', 'Cash payment', 'Extras', 'Opening cash', 'Expenses', 'Next shift opening']) assert.ok(slip.includes(w), 'slip: ' + w); assert.match(slip, /Printed/i); ok('slip has every row and the print time');
+const slip = await T('slip-preview').innerText(); for (const w of ['Orders', 'Total thalis', 'AC Cash', 'AC Online', 'Non-AC Cash', 'Non-AC Online', 'Extra Cash', 'Extra Online', 'Total Cash', 'Total Online', 'TOTAL (+)', 'Opening cash', 'Expenses', 'Next shift opening']) assert.ok(slip.includes(w), 'slip: ' + w); assert.match(slip, /Printed/i); ok('slip has every row and the print time');
 await go('/expenses'); await T('expense-shift-2').click(); await T('expense-amount').fill('20'); await T('expense-name').fill('Milk'); await T('expense-save').click(); await until(async () => (await db()).expenses.at(-1).description === 'Milk', 'milk'); assert.equal((await db()).expenses.at(-1).shift, 2);
 assert.equal(await page.locator('main select').count(), 0); await overflow('4-expenses'); ok('Expenses page: chosen shift, optional name, no dropdown');
 
 // 5: admin setup
-await go('/settings'); await T('srow-online-plus').click(); await T('srow-extra-show').click(); await T('srow-nonac-plus').click(); assert.ok(await T('srow-twice').isVisible()); await T('srow-nonac-none').click(); assert.equal(await T('srow-twice').count(), 0);
+await go('/settings'); await T('srow-online-plus').click(); await T('srow-extraCash-show').click(); await T('srow-nonacCash-plus').click(); assert.ok(await T('srow-twice').isVisible()); await T('srow-nonacCash-none').click(); assert.equal(await T('srow-twice').count(), 0);
 await overflow('5-settings'); await T('srow-save').click(); await until(async () => (await db()).settings.shiftReport?.rows.online.op === '+', 'setup');
-await go('/shift'); await T('shift-1').click(); await T('cash-table').waitFor(); assert.equal(await T('cash-row-extra').count(), 0); assert.equal(await num('cash-final'), (await row('cash')) + (await row('opening')) + (await row('online')) - (await row('expenses')) - 300); ok('admin setup changes rows and calculation');
+await go('/shift'); await T('shift-1').click(); await T('cash-table').waitFor(); assert.equal(await T('cash-row-extraCash').count(), 0); assert.equal(await num('cash-final'), (await row('cash')) + (await row('opening')) + (await row('online')) - (await row('expenses')) - 300); ok('admin setup changes rows and calculation');
 
 // 8: merge started from the higher number keeps the lower one; split
 const idOf = async (n) => (await db()).orders.find((o) => o.billNo === String(n)).id;

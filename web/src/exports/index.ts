@@ -169,7 +169,7 @@ export function shiftReportModel(r: ShiftReport, settings?: Pick<Settings, 'shif
   const hours = shiftHours(r.shift);
   const sections: Section[] = [
     { title: 'Cash in hand', tone: 'gold', summary: true, right: [1], body: [
-      ['Orders', s.orderCount], ['Total thalis', s.thaliCount], ...calc.groups.flat().map(line),
+      ['Orders', s.orderCount], ['Total thalis', s.thaliCount], ...calc.groups.slice(0, 4).flat().map(line), ['Total (+)', money(calc.sum)], ...calc.groups[4]!.map(line),
       [`Cash in hand${calc.beforeExpenses ? ' (before expenses)' : ''}`, money(calc.final)],
     ] },
     { title: 'Shift totals', tone: 'brand', right: [1], body: [

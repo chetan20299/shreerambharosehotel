@@ -101,7 +101,8 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
   const m = r.summary;
   const row = (l: string, v: string | number, extra: Omit<Line, 'text'> = {}) => pair(l, String(v), w, extra);
   const money = (n: number) => (n < 0 ? `-Rs.${rs(-n)}` : `Rs.${rs(n)}`);
-  const setup = shiftSetup(s), calc = shiftCalc(r, setup), [halls, pays, cash] = calc.groups;
+  const setup = shiftSetup(s), calc = shiftCalc(r, setup), [thalis, extras, pays, opening, minus] = calc.groups;
+  const block = (xs: Line[]) => (xs.length ? [...xs, hr] : []);
   const line = (x: ShiftRow) => row(`${x.op || ' '} ${SHIFT_ROW_LABEL[x.key]}${x.thalis !== undefined ? ` (${x.thalis})` : ''}`, x.notSet ? 'not set' : money(x.amount), { tall: true });
   const lines: Line[] = [
     ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
@@ -110,12 +111,16 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
     hr,
     ...row('Orders', m.orderCount, { bold: true, tall: true }), ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
     hr,
-    ...halls!.flatMap(line), ...(halls!.length ? [hr] : []),
-    ...pays!.flatMap(line),
+    ...block(thalis!.length ? [{ text: 'THALI (quantity)', bold: true }, ...thalis!.flatMap(line)] : []),
+    ...block(extras!.flatMap(line)),
+    ...(calc.splitMissing ? block([{ text: '! Older bills not split above' }]) : []),
+    ...block([...pays!.flatMap(line),
     // Never hidden: bills not marked Cash/Online are missing from both, so the cash would look too low.
-    ...((m.unpaidAmount ?? 0) > 0 ? row('! Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`, { bold: true }) : []),
-    ...(pays!.length || (m.unpaidAmount ?? 0) > 0 ? [hr] : []),
-    ...cash!.flatMap(line), ...(cash!.length ? [hr] : []),
+    ...((m.unpaidAmount ?? 0) > 0 ? row('! Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`, { bold: true }) : [])]),
+    ...opening!.flatMap(line),
+    ...row('TOTAL (+)', money(calc.sum), { bold: true, tall: true }),
+    ...minus!.flatMap(line),
+    hr,
     ...row('CASH IN HAND', money(calc.final), { bold: true, tall: true }),
     ...(calc.beforeExpenses ? [{ text: '(before expenses - see admin)', align: 'center' as const }] : []),
   ];
