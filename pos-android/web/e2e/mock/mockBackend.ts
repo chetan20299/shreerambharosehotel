@@ -3,21 +3,22 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, applyToDay, shiftOf, orderShift, bizNow, bizToday, checkShiftTimes, setShiftTimes, shiftTimes, type MenuItem, type Order } from '../../../functions/src/orders';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShiftTimes, setShiftTimes, shiftTimes, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, addDays } from '../../../functions/src/time';
 const istToday = () => bizToday();
-import { DEFAULT_EXPENSE_ITEMS } from '../../src/utils/expenseItems';
-import { checkApkUpdate } from '../../src/utils/apkUpdate';
+import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
+import { nextApkUpdate } from '../../src/utils/apkUpdate';
 
 type Json = Record<string, unknown>;
-type User = { id: string; username: string; displayName: string; role: 'admin' | 'waiter'; active: boolean; language: string; createdAt: string; lastLoginAt: string | null };
+type User = { id: string; username: string; displayName: string; role: 'admin' | 'waiter'; active: boolean; language: string; createdAt: string; lastLoginAt: string | null; password?: string };
 interface DB {
   users: User[]; me: string | null; seq: Record<string, number>; orders: Order[];
   menu: { categories: { id: string; name: string; active: boolean; sort: number }[]; items: (MenuItem & { categoryId: string; description: string; sort: number })[] };
   layout: { halls: Record<'ac' | 'nonac', { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] }> };
   status: Record<string, { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string; persons?: number; seatName?: string; group?: string }>;
   cash: { date: string; shift: number; amount: number; byName: string }[];
-  expenses: { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string }[];
+  expenses: { id: string; description: string; amount: number; date: string; time: string; shift?: 1 | 2; addedBy: string; addedByName: string }[];
+  prints?: { date: string; shift: number; at: string; by: string }[];
   settings: Json;
 }
 const fail = (s: number, m: string): never => { throw new HttpError(s, m); };
@@ -108,8 +109,10 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /setup/status') return { needed: false };
   if (key === 'POST /auth/login') {
     const u = db.users.find((v) => v.username === String(b.username).toLowerCase()) ?? fail(401, 'Invalid username or password');
-    db.me = u.id; return { user: u, csrfToken: '' };
+    db.me = u.id; u.password = String(b.password); return { user: u, csrfToken: '' };
   }
+  if (key === 'POST /users') { admin(); const u: User = { id: String(b.username), username: String(b.username), displayName: String(b.displayName), role: b.role === 'admin' ? 'admin' : 'waiter', active: true, language: 'en', createdAt: new Date().toISOString(), lastLoginAt: null, password: String(b.password) }; db.users.push(u); return u; }
+  if ((x = path.match(/^\/users\/([\w.-]+)$/)) && method === 'PATCH') { admin(); const u = db.users.find((v) => v.id === x![1]) ?? fail(404, 'User not found'); for (const k of ['displayName', 'role', 'active', 'password'] as const) if (b[k] !== undefined) (u as Json)[k] = b[k]; return u; }
   if (key === 'GET /auth/me') return { user: me(), csrfToken: '' };
   if (key === 'POST /auth/logout') { db.me = null; return { ok: true }; }
   if (key === 'PUT /auth/preferences') { me().language = String(b.language); return { ok: true }; }
@@ -123,13 +126,13 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /opening-cash') { const f = q.from ?? istToday(), t = q.to ?? f; const e = db.cash.filter((c) => inRange(c, f, t)); return { entries: e, total: e.reduce((s, c) => s + c.amount, 0) }; }
   if (key === 'PUT /opening-cash') { const u = me(); const d = String(b.date ?? istToday()), sh = Number(b.shift ?? 1); db.cash = db.cash.filter((c) => !(c.date === d && c.shift === sh)); db.cash.push({ date: d, shift: sh, amount: Number(b.amount), byName: u.displayName }); return { ok: true }; }
   if (key === 'GET /apk-update') { me(); return db.settings.apkUpdate ?? null; }
-  if (key === 'PUT /apk-update') { admin(); const v = checkApkUpdate(b); if (typeof v === 'string') fail(400, v); db.settings.apkUpdate = { ...(v as object), updatedAt: new Date().toISOString() }; return v; }
-  if (key === 'GET /expense-items') return { items: (db.settings.expenseItems as string[] | undefined) ?? DEFAULT_EXPENSE_ITEMS, defaults: DEFAULT_EXPENSE_ITEMS };
-  if (key === 'GET /expenses') { const u = me(); const f = q.from ?? istToday(), t = q.to ?? f; const e = db.expenses.filter((v) => inRange(v, f, t) && (u.role === 'admin' || v.addedBy === u.id)); return { from: f, to: t, expenses: e, total: e.reduce((s, v) => s + v.amount, 0) }; }
-  if (key === 'POST /expenses') { const u = me(); const e = { id: id('e'), description: String(b.description), amount: Number(b.amount), date: String(b.date), time: String(b.time), addedBy: u.id, addedByName: u.displayName }; db.expenses.push(e); return e; }
+  if (key === 'PUT /apk-update') { admin(); const v = nextApkUpdate(b.url, (db.settings.apkUpdate as { versionCode: number } | undefined)?.versionCode); if (typeof v === 'string') fail(400, v); db.settings.apkUpdate = { ...(v as object), updatedAt: new Date().toISOString() }; return v; }
+  if (key === 'GET /expenses') { const u = me(); const f = q.from ?? istToday(), t = q.to ?? f; const e = db.expenses.filter((v) => inRange(v, f, t) && (u.role === 'admin' || v.addedBy === u.id)).map((v) => ({ ...v, shift: expenseShift(v) })); return { from: f, to: t, expenses: e, total: e.reduce((s, v) => s + v.amount, 0) }; }
+  if (key === 'POST /expenses') { const u = me(); const e = { id: id('e'), description: String(b.description ?? '').trim() || DEFAULT_EXPENSE, amount: Number(b.amount), date: String(b.date), time: String(b.time), shift: expenseShift({ time: String(b.time), shift: Number(b.shift) }), addedBy: u.id, addedByName: u.displayName }; db.expenses.push(e); return e; }
+  if ((x = path.match(/^\/expenses\/([\w-]+)$/)) && method === 'DELETE') { me(); db.expenses = db.expenses.filter((e) => e.id !== x![1]); return { ok: true }; }
   if (key === 'GET /orders') {
     const u = me(); const f = q.from ?? istToday(), t = q.to ?? f;
-    const orders = mine(u).filter((o) => inRange(o, f, t) && (!q.waiterId || o.waiterId === q.waiterId));
+    const orders = mine(u).filter((o) => inRange(o, f, t) && (!q.waiterId || o.waiterId === q.waiterId) && (!q.orderNo || o.billNo === q.orderNo));
     return { from: f, to: t, orders, summary: summarize(orders) };
   }
   const all = (f: string, t: string) => summarize(db.orders.filter((o) => inRange(o, f, t)));
@@ -146,8 +149,11 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /shift-report') {
     const u = me(); const d = q.date ?? istToday(), sh = q.shift === '2' ? 2 : 1;
     const os = db.orders.filter((o) => o.date === d && orderShift(o) === sh);
-    return { date: d, shift: sh, summary: summarize(os), openingCash: db.cash.find((c) => c.date === d && c.shift === sh)?.amount ?? 0, expensesTotal: u.role === 'admin' ? db.expenses.filter((e) => e.date === d && shiftOf(e.time) === sh).reduce((s, e) => s + e.amount, 0) : null };
+    const cash = (day: string, s: number) => db.cash.find((c) => c.date === day && c.shift === s)?.amount, nx = nextShift(d, sh);
+    return { date: d, shift: sh, summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, expensesTotal: u.role === 'admin' ? db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0) : null,
+      ...(u.role === 'admin' ? { prints: (db.prints ?? []).filter((p) => p.date === d && p.shift === sh) } : {}) };
   }
+  if (key === 'POST /shift-report/printed') { const u = me(); (db.prints ??= []).push({ date: String(b.date), shift: Number(b.shift), at: String(b.at), by: u.displayName }); return { ok: true }; }
   if (key === 'GET /monthly' || key === 'GET /history') {
     admin();
     const halls = { ac: summarize(db.orders.filter((o) => o.priceCategory === 'ac')), nonac: summarize(db.orders.filter((o) => o.priceCategory !== 'ac')) };
@@ -157,9 +163,10 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   }
   if (key === 'POST /orders/payments') {
     const u = me(); const on = new Set((b.online as string[]) ?? []); let done = 0;
-    for (const id of [...on, ...((b.cash as string[]) ?? [])]) {
+    const cash = new Set((b.cash as string[]) ?? []);
+    for (const id of [...on, ...cash, ...((b.clear as string[]) ?? [])]) {
       const i = db.orders.findIndex((o) => o.id === id && (u.role === 'admin' || o.waiterId === u.id) && !o.guest && o.status !== 'cancelled');
-      if (i >= 0) { db.orders[i] = { ...db.orders[i]!, payment: on.has(id) ? 'online' : 'cash' }; done++; }
+      if (i >= 0) { db.orders[i] = { ...db.orders[i]!, payment: on.has(id) ? 'online' : cash.has(id) ? 'cash' : null }; done++; }
     }
     return { done, skipped: 0 };
   }
@@ -182,7 +189,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     if (tb) for (const k of [slot, ...join.map((j) => j.id)]) db.status[k] = { orderId: o.id, orderNo: seq, waiterId: u.id, waiterName: u.displayName, since: new Date().toISOString(), persons: o.persons, seatName: o.seatName, group: join.length ? o.tableLabel : undefined };
     return { order: o };
   }
-  if ((x = path.match(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle|merge))?$/))) {
+  if ((x = path.match(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle|merge|split))?$/))) {
     const u = me(); const o = mine(u).find((v) => v.id === x![1]) ?? fail(404, 'Order not found');
     const i = db.orders.indexOf(o);
     if (!x[2] && method === 'GET') return o;
@@ -192,21 +199,41 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     if (x[2] === 'settle') { const guest = b.guest === undefined ? !!o.guest : !!b.guest; next = { ...o, ...priceOrder(o.items, b.discount === undefined ? o.discount ?? 0 : Number(b.discount), guest), guest, guestName: guest ? String(b.guestName ?? o.guestName ?? '') : '', payment: guest ? null : b.payment === undefined ? o.payment ?? null : (b.payment as Order['payment']) }; }
     if (x[2] === 'printed') { next = { ...o, status: 'billed', printCount: (o.printCount ?? 0) + 1 }; for (const k of Object.keys(db.status)) if (db.status[k]!.orderId === o.id) delete db.status[k]; }
     if (x[2] === 'merge') {
-      const srcs = db.orders.filter((v) => (b.orders as string[]).includes(v.id));
-      let items = o.items; for (const v of srcs) items = mergeItems(items, v.items).items;
-      const lay = db.layout.halls[o.priceCategory ?? 'nonac'].tables;
-      const tableIds = [...new Set([o.tableId, ...srcs.map((v) => v.tableId), ...(b.tables as string[])])];
+      const bills = [o, ...mine(u).filter((v) => v.id !== o.id && ((b.orders as string[]) ?? []).includes(v.id))], free = (b.tables as string[]) ?? [];
+      const cur = mergeKeeper(bills), rest = bills.filter((v) => v !== cur);
+      const lay = db.layout.halls[cur.priceCategory ?? 'nonac'].tables;
+      const tableIds = [...new Set([...[cur, ...rest].flatMap((v) => v.tableIds ?? (v.tableId ? [v.tableId] : [])), ...free])];
       const tableLabel = tableIds.map((t) => lay.find((l) => l.id === t)?.label).join('+');
-      next = { ...o, items, ...priceOrder(items, o.discount ?? 0, !!o.guest), tableIds, tableLabel };
-      const entry = { ...Object.values(db.status).find((e) => e.orderId === o.id)!, group: tableLabel };
-      for (const k of Object.keys(db.status)) if (db.status[k]!.orderId === o.id || srcs.some((v) => v.id === db.status[k]!.orderId)) db.status[k] = entry;
-      for (const t of b.tables as string[]) db.status[t] = entry;
-      db.orders = db.orders.filter((v) => !srcs.includes(v));
-      db.orders[db.orders.indexOf(o)] = next;
+      next = { ...cur, ...mergeBills([cur, ...rest]), status: 'confirmed', tableIds, tableLabel, tableId: cur.tableId || tableIds[0] || '' };
+      const entry = { orderId: cur.id, orderNo: Number(cur.billNo), waiterId: cur.waiterId, waiterName: cur.waiterName, since: new Date().toISOString(), persons: next.persons, seatName: cur.seatName, group: tableIds.length > 1 ? tableLabel : undefined };
+      for (const k of Object.keys(db.status)) if (bills.some((v) => v.id === db.status[k]!.orderId)) db.status[k] = entry;
+      for (const t of free) db.status[t] = entry;
+      db.orders = db.orders.filter((v) => !rest.includes(v)).map((v) => (v === cur ? next : v));
       return next;
     }
+    if (x[2] === 'split') {
+      const { moved, left } = splitItems(o.items, (b.take as number[]).map(Number));
+      const seq = (db.seq[o.date] = (db.seq[o.date] ?? 0) + 1), nid = String(b.idempotencyKey), want = String(b.tableId ?? '');
+      const lay = db.layout.halls[o.priceCategory ?? 'nonac'].tables, name = (t: string) => lay.find((l) => l.id === t)?.label ?? '?';
+      const held = Object.keys(db.status).filter((k) => db.status[k]!.orderId === o.id), own = o.tableIds ?? [];
+      const entry = { orderId: nid, orderNo: seq, waiterId: o.waiterId, waiterName: o.waiterName, since: new Date().toISOString(), seatName: (b.seatName as string) || undefined };
+      let table = { tableId: o.tableId, tableLabel: o.tableLabel }, keep: Partial<Order> = {};
+      if (own.length > 1 && own.includes(want)) {
+        const stay = own.filter((t) => t !== want), group = stay.map(name).join('+');
+        table = { tableId: want, tableLabel: name(want) }; keep = { tableIds: stay, tableLabel: group, tableId: o.tableId === want ? stay[0]! : o.tableId };
+        for (const k of held) db.status[k] = k === want ? entry : { ...db.status[k]!, group: stay.length > 1 ? group : undefined };
+      } else if (held.length) {
+        const seat = [...'ABCDEFGH'].find((l) => !db.status[l === 'A' ? o.tableId : `${o.tableId}__${l}`])!;
+        table.tableLabel = `${name(o.tableId)}-${seat}`; if (o.tableLabel === name(o.tableId)) keep = { tableLabel: `${o.tableLabel}-A` };
+        db.status[seat === 'A' ? o.tableId : `${o.tableId}__${seat}`] = entry;
+      }
+      next = { ...o, items: left, ...priceOrder(left, o.discount ?? 0, !!o.guest), status: 'confirmed', ...keep };
+      const created: Order = { ...o, id: nid, billNo: String(seq), items: moved, ...priceOrder(moved, 0, !!o.guest), status: 'confirmed', printCount: 0, tableIds: undefined, persons: undefined, seatName: entry.seatName, ...table };
+      db.orders[i] = next; db.orders.unshift(created);
+      return { order: next, created };
+    }
     if (x[2] === 'cancel') next = { ...o, status: 'cancelled', cancelReason: String(b.reason) };
-    applyToDay(undefined, o, next);
+
     db.orders[i] = next;
     return x[2] === 'printed' || x[2] === 'cancel' ? { ok: true } : next;
   }

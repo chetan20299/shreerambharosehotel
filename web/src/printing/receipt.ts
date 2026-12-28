@@ -1,5 +1,6 @@
 import { ampm } from '../utils/format';
 import { shiftHours } from '../utils/shift';
+import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import type { Order, PrintFont, PrintSize, Settings, ShiftReport } from '../types';
 
 /** Thermal printers use a basic code page: replace characters they cannot print. Bills are always English. */
@@ -12,11 +13,11 @@ export const HALL = { ac: 'AC Hall', nonac: 'Non-AC Hall' } as const;
 export const columns = (paperWidth: 58 | 80) => (paperWidth === 80 ? 48 : 32);
 export type Copy = 'desk' | 'customer';
 /** Bill text sizes the admin can change (Settings); these defaults are how bills always printed. */
-export const DEFAULT_PRINT_FONT: PrintFont = { name: 2, order: 2, items: 2, total: 2 };
+export const DEFAULT_PRINT_FONT: PrintFont = { name: 2, order: 2, items: 2, total: 2, payment: 2 };
 export const printFont = (s: Pick<Settings, 'printFont'>): PrintFont => {
   const ok = (v: unknown): v is PrintSize => v === 1 || v === 2 || v === 3;
   const f = s.printFont;
-  return { name: ok(f?.name) ? f.name : 2, order: ok(f?.order) ? f.order : 2, items: ok(f?.items) ? f.items : 2, total: ok(f?.total) ? f.total : 2 };
+  return { name: ok(f?.name) ? f.name : 2, order: ok(f?.order) ? f.order : 2, items: ok(f?.items) ? f.items : 2, total: ok(f?.total) ? f.total : 2, payment: ok(f?.payment) ? f.payment : 2 };
 };
 /** Line flags + characters per line for a size (large text is twice as wide, so half the characters fit). */
 const sized = (lvl: PrintSize, w: number) => ({ style: lvl === 3 ? { big: true } : lvl === 2 ? { tall: true } : {}, w: lvl === 3 ? Math.floor(w / 2) : w });
@@ -59,7 +60,7 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
   const sub = o.subtotal ?? o.items.reduce((t, i) => t + Math.round(i.amount * 100), 0) / 100;
   const disc = o.guest ? 0 : o.discount ?? 0;
   const f = printFont(s);
-  const nm = sized(f.name, w), od = sized(f.order, w), it = sized(f.items, w), tt = sized(f.total, w);
+  const nm = sized(f.name, w), od = sized(f.order, w), it = sized(f.items, w), tt = sized(f.total, w), pm = sized(f.payment, w);
   const lines: Line[] = [
     ...wrap(ascii(s.hotelName.toUpperCase()), nm.w).map((t) => ({ text: t, bold: true, ...nm.style, align: 'center' as const })),
     ...(s.gstin ? [{ text: ascii(`GSTIN: ${s.gstin}`), align: 'center' as const }] : []),
@@ -79,7 +80,7 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
   if (disc > 0) lines.push({ text: lr('Subtotal', `Rs.${rs(sub)}`, w) }, { text: lr('Discount', `-Rs.${rs(disc)}`, w) });
   if (o.guest) lines.push({ text: lr('Bill amount', `Rs.${rs(sub)}`, w) }, { text: 'GUEST - NO CHARGE', bold: true, align: 'center' });
   lines.push(...pair('TOTAL', `Rs.${rs(o.total)}`, tt.w, { bold: true, ...tt.style }));
-  if (o.payment) lines.push({ text: `Paid: ${o.payment === 'cash' ? 'CASH' : 'ONLINE'}`, bold: true, align: 'center' });
+  if (o.payment) lines.push({ text: `Paid: ${o.payment === 'cash' ? 'CASH' : 'ONLINE'}`, bold: true, ...pm.style, align: 'center' });
   if (o.status === 'cancelled') lines.push({ text: '*** CANCELLED ***', bold: true, align: 'center' });
   const tag = [copy === 'customer' ? 'CUSTOMER COPY' : copy === 'desk' ? 'DESK COPY' : '', printNo > 1 ? `Print #${printNo}` : ''].filter(Boolean).join(' - ');
   if (tag) lines.push({ text: tag, align: 'center' });
@@ -90,49 +91,48 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
 /** True when there is something worth printing (never send a blank slip to the printer). */
 export const printable = (o: Pick<Order, 'items'>) => o.items.length > 0 && o.items.every((i) => i.quantity > 0);
 
-/** Shift closing slip: thalis, halls, cash/online, guest, discount, cash in counter, item-wise quantities. */
+/**
+ * Shift closing slip: the rows the admin chose (Settings → Shift report), their sum, what is taken off, and the final
+ * cash in hand. "More details" adds bills, thalis, guest, discount and item-wise quantities.
+ */
 export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line[] {
   const w = columns(s.paperWidth);
   const hr = { text: '-'.repeat(w) };
   const m = r.summary;
   const row = (l: string, v: string | number, extra: Omit<Line, 'text'> = {}) => pair(l, String(v), w, extra);
   const money = (n: number) => (n < 0 ? `-Rs.${rs(-n)}` : `Rs.${rs(n)}`);
-  const hall = (k: 'ac' | 'nonac') => m.byCategory?.find((b) => b.key === k);
-  const cashCounter = Math.round((r.openingCash + (m.cashAmount ?? 0) - (r.expensesTotal ?? 0)) * 100) / 100;
+  const setup = shiftSetup(s), calc = shiftCalc(r, setup), [halls, pays, cash] = calc.groups;
+  const line = (x: ShiftRow) => row(`${x.op || ' '} ${SHIFT_ROW_LABEL[x.key]}${x.thalis !== undefined ? ` (${x.thalis})` : ''}`, x.notSet ? 'not set' : money(x.amount), { tall: true });
   const lines: Line[] = [
     ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
     { text: `SHIFT ${r.shift} REPORT`, bold: true, tall: true, align: 'center' },
     { text: `${ddmmyyyy(r.date)}  ${shiftHours(r.shift)}`, align: 'center' },
     hr,
-    ...row('Bills', m.orderCount, { tall: true }),
-    ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
+    ...row('Orders', m.orderCount, { bold: true, tall: true }), ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
     hr,
+    ...halls!.flatMap(line), ...(halls!.length ? [hr] : []),
+    ...pays!.flatMap(line),
+    // Never hidden: bills not marked Cash/Online are missing from both, so the cash would look too low.
+    ...((m.unpaidAmount ?? 0) > 0 ? row('! Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`, { bold: true }) : []),
+    ...(pays!.length || (m.unpaidAmount ?? 0) > 0 ? [hr] : []),
+    ...cash!.flatMap(line), ...(cash!.length ? [hr] : []),
+    ...row('CASH IN HAND', money(calc.final), { bold: true, tall: true }),
+    ...(calc.beforeExpenses ? [{ text: '(before expenses - see admin)', align: 'center' as const }] : []),
   ];
-  for (const k of ['ac', 'nonac'] as const) {
-    const b = hall(k);
-    lines.push(...row(`${HALL[k]} (${b?.orders ?? 0} bills)`, `Rs.${rs(b?.amount ?? 0)}`), ...row('  Thalis', b?.thalis ?? 0));
+  if (setup.details) {
+    lines.push(
+      hr,
+      ...row('Total sales', `Rs.${rs(m.totalAmount)}`),
+      ...row(`Guest bills (${m.guestCount ?? 0})`, `Rs.${rs(m.guestAmount ?? 0)}`),
+      ...row(`Parcels (${m.parcelCount ?? 0})`, `Rs.${rs(m.parcelAmount ?? 0)}`),
+      ...row(`Discount (${m.discountOrders ?? 0} bills)`, `-Rs.${rs(m.discountAmount ?? 0)}`),
+      ...(m.cancelledCount ? row('Cancelled bills (not counted)', m.cancelledCount) : []),
+    );
+    if (m.byItem.length) {
+      lines.push(hr, { text: 'ITEMS', bold: true });
+      for (const i of m.byItem) lines.push(...pair(ascii(i.name), `${i.quantity}`, w));
+    }
   }
-  lines.push(
-    hr,
-    ...row('Cash', `Rs.${rs(m.cashAmount ?? 0)}`, { tall: true }),
-    ...row('Online', `Rs.${rs(m.onlineAmount ?? 0)}`, { tall: true }),
-    ...((m.unpaidAmount ?? 0) > 0 ? row('Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`) : []),
-    ...row(`Guest bills (${m.guestCount ?? 0})`, `Rs.${rs(m.guestAmount ?? 0)}`),
-    ...row(`Parcels (${m.parcelCount ?? 0})`, `Rs.${rs(m.parcelAmount ?? 0)}`),
-    ...row(`Discount (${m.discountOrders ?? 0} bills)`, `-Rs.${rs(m.discountAmount ?? 0)}`),
-    hr,
-    ...row('TOTAL SALES', `Rs.${rs(m.totalAmount)}`, { bold: true, tall: true }),
-    hr,
-    ...row('Opening cash', `Rs.${rs(r.openingCash)}`),
-    ...row('+ Cash sales', `Rs.${rs(m.cashAmount ?? 0)}`),
-    ...(r.expensesTotal != null ? row('- Expenses', `Rs.${rs(r.expensesTotal)}`) : []),
-    ...row('CASH IN COUNTER', money(cashCounter), { bold: true, tall: true }),
-  );
-  if (m.byItem.length) {
-    lines.push(hr, { text: 'ITEMS', bold: true });
-    for (const i of m.byItem) lines.push(...pair(ascii(i.name), `${i.quantity}`, w));
-  }
-  if (m.cancelledCount) lines.push(hr, ...row('Cancelled bills (not counted)', m.cancelledCount));
   lines.push(hr, { text: `Printed ${printedAt}`, align: 'center' });
   return lines;
 }

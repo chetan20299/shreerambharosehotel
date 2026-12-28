@@ -4,6 +4,8 @@ import { useApi } from '../hooks';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { SlipPreview } from '../components/SlipPreview';
 import { DateStepper } from '../components/DateStepper';
+import { ShiftPick } from '../components/ShiftPick';
+import { ExpenseForm } from '../components/ExpenseForm';
 import { ShiftPayments } from '../components/ShiftPayments';
 import { OpeningCashCard } from '../components/OpeningCash';
 import { PrinterHelp, PrinterStatus, printerErrorKey } from '../components/PrinterStatus';
@@ -16,17 +18,25 @@ import { linesText, shiftLines } from '../printing/receipt';
 import { reportPdf, shareOrDownload, shiftReportModel, whatsappText, HOTEL, type ReportModel } from '../exports';
 import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
-import { currentShift, reportName, shiftHours, type Shift } from '../utils/shift';
+import { currentShift, reportName, type Shift } from '../utils/shift';
+import { shiftCalc, shiftSetup, type ShiftRow } from '../utils/shiftReport';
+import { nextShift } from '../../../functions/src/orders';
+import { useAuth } from '../auth/AuthContext';
+import { api } from '../services/api';
 import { inr, istToday } from '../utils/format';
 import type { Settings, ShiftReport } from '../types';
 
+/** Date + time printed on the slip (India time). */
+const stamp = (at = new Date()) => at.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
 /**
- * Shift closing: total thalis, AC + Non-AC, cash + online, guest, discount and cash in counter for one shift.
+ * Shift closing: the rows the admin chose (halls, extras, online, cash, opening cash, expenses …) and the cash in hand.
  * Preview first (exactly what prints), then print on the Bluetooth printer, send on WhatsApp or save/share as PDF.
  */
 export default function ShiftPage() {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
+  const isAdmin = useAuth().user?.role === 'admin';
   const printer = usePrinter();
   const [date, setDate] = useState(istToday());
   const [shift, setShift] = useState<Shift>(currentShift());
@@ -35,19 +45,24 @@ export default function ShiftPage() {
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState('');
   const rawbt = usePrintMode() === 'rawbt';
-  const printedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const lines = data ? shiftLines(data, settings, printedAt) : [];
+  const slip = (at = new Date()) => (data ? shiftLines(data, settings, stamp(at)) : []);
+  const lines = slip();
+  const calc = data && shiftCalc(data, shiftSetup(settings));
+  const after = nextShift(date, shift);
   const empty = !data || (data.summary.orderCount === 0 && data.summary.cancelledCount === 0);
 
   const [printErr, setPrintErr] = useState<unknown>(null); // app: failed print → steps to fix + Retry
   const print = async () => {
     setBusy('print'); setPrintErr(null);
+    const at = new Date();
     try {
-      if (printMode() === 'rawbt') printRawBT(lines); // RawBT prints it (built-in or chosen printer)
+      if (printMode() === 'rawbt') printRawBT(slip(at)); // RawBT prints it (built-in or chosen printer)
       else {
         if (printer.status !== 'connected' && !(await restorePrinter())) throw new PrinterError('notConnected');
-        await printLines(lines);
+        await printLines(slip(at));
       }
+      // Noted for the admin: when this report was printed and by whom (sent later if offline).
+      void api('/shift-report/printed', { method: 'POST', body: { date, shift, at: at.toISOString() } }).then(() => reload(true)).catch(() => undefined);
       setBusy(''); setDone(t('shift.printed')); await pause(1100); setDone('');
     } catch (e) {
       if (nativeBridge() && e instanceof PrinterError) setPrintErr(e);
@@ -56,7 +71,7 @@ export default function ShiftPage() {
   };
   const [preview, setPreview] = useState<ReportModel | null>(null);
   // PDF = A4 report (same style as Export Reports); the thermal slip on screen is only for the printer.
-  const pdf = () => reportPdf(preview ?? shiftReportModel(data!));
+  const pdf = () => reportPdf(preview ?? shiftReportModel(data!, settings));
   const share = async () => {
     setBusy('share');
     try {
@@ -78,15 +93,7 @@ export default function ShiftPage() {
       <PageHeader title={t('shift.title')} />
       <div className="card p-3 grid gap-3 lg:grid-cols-2 items-start">
         <DateStepper label={t('common.date')} value={date} onChange={setDate} testId="shift-date" />
-        <div><span className="label">{t('shift.which')}</span>
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('shift.which')}>
-            {([1, 2] as const).map((n) => (
-              <button key={n} type="button" role="radio" aria-checked={shift === n} onClick={() => setShift(n)} data-testid={`shift-${n}`}
-                className={`btn border !min-h-12 flex-col !gap-0 ${shift === n ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`}>
-                <span>{n === 1 ? '☀️' : '🌙'} {t('shift.name', { n })}</span><span className="text-xs font-normal opacity-80">{shiftHours(n)}</span></button>
-            ))}
-          </div>
-        </div>
+        <ShiftPick value={shift} onChange={setShift} />
       </div>
 
       {/* Opening cash of this shift (kept at the counter for change) — counted in Cash in counter below */}
@@ -94,6 +101,10 @@ export default function ShiftPage() {
 
       {/* Closing step 1: mark the Online bills (rest = Cash); step 2: the report below */}
       <ShiftPayments date={date} shift={shift} onSaved={() => void reload(true)} />
+
+      {/* Step 2: this shift's expenses and the cash that stays for the next shift (both come off the cash in hand) */}
+      <ExpenseForm key={`e-${date}-${shift}`} fixed={{ date, shift }} onSaved={() => void reload(true)} />
+      {after.date >= istToday() && <OpeningCashCard key={`n-${date}-${shift}`} date={after.date} shift={after.shift} title={t('cash.next', { shift: after.shift })} testId="next-cash" onSaved={() => void reload(true)} />}
 
       {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : data && (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">
@@ -105,13 +116,21 @@ export default function ShiftPage() {
               <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="text-xl font-bold tabular-nums text-secondary">{inr(data.summary.onlineAmount ?? 0)}</div></div>
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
+            {calc && <CashTable calc={calc} summary={data.summary} />}
+            {isAdmin && (
+              <div className="card p-3 text-sm" data-testid="shift-prints">
+                <div className="font-semibold">🖨️ {t('shift.printLog')}</div>
+                {data.prints?.length ? <ul className="mt-1 space-y-0.5 tabular-nums">{[...data.prints].reverse().slice(0, 10).map((p, i) => <li key={i} className="text-muted"><b className="text-ink">{stamp(new Date(p.at))}</b> · {p.by}</li>)}</ul>
+                  : <p className="text-muted">{t('shift.notPrinted')}</p>}
+              </div>
+            )}
             {data.expensesTotal == null && <p className="text-xs text-muted">{t('shift.noExpenses')}</p>}
             {!rawbt && printer.status !== 'connected' && printer.status !== 'unsupported' && <PrinterStatus variant="card" />}
             <button className="btn-primary w-full !min-h-14 text-lg" disabled={!!busy || empty || (!rawbt && printer.status === 'unsupported')} onClick={print} data-testid="shift-print">
               {busy === 'print' ? <Spinner /> : '🖨️'} {t('shift.print')}</button>
             {printErr !== null && <PrinterHelp error={printErr} onRetry={print} retrying={busy === 'print'} />}
             <div className="grid grid-cols-2 gap-2">
-              <button className="btn-secondary !min-h-12" disabled={!!busy || empty} onClick={() => setPreview(shiftReportModel(data))} data-testid="shift-preview">👁️ {t('shift.previewPdf')}</button>
+              <button className="btn-secondary !min-h-12" disabled={!!busy || empty} onClick={() => setPreview(shiftReportModel(data, settings))} data-testid="shift-preview">👁️ {t('shift.previewPdf')}</button>
               <button className="btn border !min-h-12 bg-[#25D366] text-white border-[#25D366]" disabled={!!busy || empty} onClick={() => whatsappText('```\n' + linesText(lines) + '\n```')} data-testid="shift-whatsapp">💬 WhatsApp</button>
               <button className="btn-ghost bg-white !min-h-12" disabled={!!busy || empty} onClick={share}>{busy === 'share' ? <Spinner /> : '📤'} {t('reports.sharePdf')}</button>
               <button className="btn-ghost bg-white !min-h-12" disabled={!!busy || empty} onClick={save} data-testid="shift-save">{busy === 'save' ? <Spinner /> : '⬇️'} {t('reports.savePdf')}</button>
@@ -129,5 +148,26 @@ export default function ShiftPage() {
       </Modal>
       <ActionOverlay kind={done ? 'done' : busy === 'print' ? 'printing' : null} label={done || t('anim.printing')} />
     </div>
+  );
+}
+
+/** The same rows and sums as on the slip, in the chosen language. */
+function CashTable({ calc, summary }: { calc: ReturnType<typeof shiftCalc>; summary: ShiftReport['summary'] }) {
+  const { t } = useI18n();
+  const row = (x: ShiftRow) => (
+    <div key={x.key} className="flex items-baseline justify-between gap-3 py-1.5" data-testid={`cash-row-${x.key}`}>
+      <span className="min-w-0"><b aria-hidden className={`mr-1.5 inline-block w-3 text-center ${x.op === '-' ? 'text-error' : 'text-success'}`}>{x.op === '-' ? '−' : x.op}</b>{t(`srow.${x.key}`)}{x.thalis !== undefined && <span className="text-muted"> · 🍽️ {x.thalis}</span>}</span>
+      <b className="shrink-0 tabular-nums">{x.notSet ? <span className="font-semibold text-warning">{t('cash.notSet')}</span> : inr(x.amount)}</b>
+    </div>
+  );
+  return (
+    <section className="card p-4 text-sm sm:text-base" data-testid="cash-table">
+      <h2 className="mb-1 font-bold">🗄️ {t('shift.cashTitle')}</h2>
+      {[[t('dash.orders'), summary.orderCount], [t('shift.totalThalis'), summary.thaliCount]].map(([l, v]) => (
+        <div key={l} className="flex justify-between gap-3 py-1 font-bold"><span>{l}</span><span className="tabular-nums">{v}</span></div>))}
+      {calc.groups.map((g, i) => g.length > 0 && <div key={i} className="border-t-2 border-dashed border-ink/30">{g.map(row)}</div>)}
+      <div className="mt-1 flex justify-between gap-3 rounded-xl bg-primary px-3 py-2 text-lg font-bold text-white"><span>{t('shift.cashInHand')}</span><span className="tabular-nums" data-testid="cash-final">{inr(calc.final)}</span></div>
+      {calc.beforeExpenses && <p className="mt-1 text-xs text-muted">{t('shift.beforeExpenses')}</p>}
+    </section>
   );
 }

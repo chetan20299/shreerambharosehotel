@@ -6,12 +6,17 @@ import { Spinner, useUi } from './ui';
 import { Pager, usePaged } from './Pager';
 import { inr, ampm } from '../utils/format';
 import { orderShift, type Shift } from '../utils/shift';
-import type { Order } from '../types';
+import type { Order, Payment } from '../types';
+
+type Mark = Payment | null; // null = not paid yet
+const sum = (xs: Order[]) => xs.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100;
+/** "12 15.18" → 12, 15, 18 (number keypads often have no space key, so any sign separates). */
+export const orderNumbers = (q: string) => [...new Set(q.split(/\D+/).filter(Boolean).map((n) => String(Number(n))))];
 
 /**
- * Shift closing — payments. Bills are printed without choosing Cash/Online; at closing the counter ticks the bills
- * that were paid ONLINE (search by order number) and saves: ticked → Online, all others → Cash, in one go.
- * Waiters see only their own bills; the admin sees everyone's. Guest and cancelled bills are not listed.
+ * Shift closing — payments. Every bill has two tick boxes (Online / Cash; tap again to untick). Ticks are saved with the
+ * Save button. The buttons above the list change all listed bills at once: with order numbers in the search box, only
+ * those orders. Waiters see only their own bills; the admin sees everyone's. Guest and cancelled bills are not listed.
  */
 export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: Shift; onSaved: () => void }) {
   const { t } = useI18n();
@@ -19,36 +24,84 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
   const { data, loading, error, reload } = useApi<{ orders: Order[] }>('/orders', { from: date, to: date });
   const [wholeDay, setWholeDay] = useState(false);
   const [q, setQ] = useState('');
-  const [online, setOnline] = useState<Set<string>>(new Set());
+  const [only, setOnly] = useState<'' | 'online' | 'cash' | 'unpaid'>('');
+  const [draft, setDraft] = useState<Record<string, Mark>>({}); // ticked here, not saved yet (kept when the list refreshes)
+  const [saved, setSaved] = useState<Record<string, Mark>>({}); // saved here since the list was read (saves reading every bill again)
   const [saving, setSaving] = useState(false);
-  const bills = useMemo(() => (data?.orders ?? [])
-    .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date && (wholeDay || orderShift(o) === shift))
-    .sort((a, b) => Number(a.billNo) - Number(b.billNo) || a.time.localeCompare(b.time)), [data, wholeDay, shift]);
-  // Start from what is saved: bills already marked Online are ticked.
-  useEffect(() => { setOnline(new Set(bills.filter((o) => o.payment === 'online').map((o) => o.id))); }, [bills]);
-  const shown = bills.filter((o) => !q.trim() || o.billNo.startsWith(q.trim()) || o.billNo === q.trim());
-  const pg = usePaged(shown, 20, `${q}|${wholeDay}|${shift}|${date}`);
-  const toggle = (id: string) => setOnline((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const sum = (xs: Order[]) => xs.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100;
-  const onl = bills.filter((o) => online.has(o.id)), cash = bills.filter((o) => !online.has(o.id));
-  const changed = bills.some((o) => (online.has(o.id) ? 'online' : 'cash') !== o.payment);
+  useEffect(() => setSaved({}), [data]);
+  useEffect(() => { setDraft({}); setQ(''); setOnly(''); }, [date, shift]);
 
-  const save = async () => {
+  const day = useMemo(() => (data?.orders ?? [])
+    .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date)
+    .sort((a, b) => Number(a.billNo) - Number(b.billNo) || a.time.localeCompare(b.time)), [data, date]);
+  const savedOf = (o: Order): Mark => (o.id in saved ? saved[o.id]! : o.payment ?? null);
+  const markOf = (o: Order): Mark => (o.id in draft ? draft[o.id]! : savedOf(o));
+  const scope = wholeDay ? day : day.filter((o) => orderShift(o) === shift);
+  // Order numbers are unique within a day, so a search looks at both shifts.
+  const nums = orderNumbers(q);
+  const found = nums.length ? day.filter((o) => nums.includes(String(Number(o.billNo)))) : scope;
+  const missing = nums.filter((n) => !day.some((o) => String(Number(o.billNo)) === n));
+  const shown = found.filter((o) => !only || (savedOf(o) ?? 'unpaid') === only);
+  const pg = usePaged(shown, 10, `${q}|${only}|${wholeDay}|${shift}|${date}`);
+  const changed = day.filter((o) => markOf(o) !== savedOf(o));
+  const unpaid = scope.filter((o) => !markOf(o));
+
+  const tick = (o: Order, p: Payment) => setDraft((d) => {
+    const next: Mark = markOf(o) === p ? null : p, n = { ...d };
+    if (next === savedOf(o)) delete n[o.id]; else n[o.id] = next;
+    return n;
+  });
+
+  const markName = (m: Mark) => (m ? `${m === 'online' ? '📱' : '💵'} ${t(`pay.${m}`)}` : `⏳ ${t('pay.unpaid')}`);
+  /** Asks, then saves these bills with their new mark. */
+  const send = async (bills: Order[], to: (o: Order) => Mark) => {
+    const todo = bills.filter((o) => to(o) !== savedOf(o));
+    if (!todo.length) { toast(t('close.nothing'), 'info'); return; }
     const ok = await confirm({
-      title: t('close.confirmTitle'), confirmText: t('close.save'),
-      message: <div className="space-y-1 tabular-nums">
-        <p>📱 {t('pay.online')}: <b>{onl.length}</b> · {inr(sum(onl))}</p>
-        <p>💵 {t('pay.cash')}: <b>{cash.length}</b> · {inr(sum(cash))}</p>
+      title: t('close.confirmTitle'), confirmText: t('common.save'),
+      message: <div className="space-y-2 tabular-nums" data-testid="close-confirm">
+        {(['online', 'cash', null] as const).map((m) => {
+          const xs = todo.filter((o) => to(o) === m);
+          return xs.length > 0 && <div key={String(m)}><p>{markName(m)}: <b>{xs.length}</b> · <b>{inr(sum(xs))}</b></p>
+            <p className="text-xs text-muted">{t('bill.billNo')} {xs.slice(0, 40).map((o) => o.billNo).join(', ')}{xs.length > 40 ? ' …' : ''}</p></div>;
+        })}
       </div>,
     });
     if (!ok) return;
     setSaving(true);
+    let done = 0, skipped = 0;
     try {
-      const r = await api<{ done: number }>('/orders/payments', { method: 'POST', noQueue: true, body: { online: onl.filter((o) => o.payment !== 'online').map((o) => o.id), cash: cash.filter((o) => o.payment !== 'cash').map((o) => o.id) } }); // only changed bills: unchanged ones cost a read each for nothing
-      toast(t('close.saved', { n: r.done }), 'success');
-      void reload(true); onSaved();
-    } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
+      for (let i = 0; i < todo.length; i += 200) { // the server takes a limited number of bills per request
+        const part = todo.slice(i, i + 200), ids = (m: Mark) => part.filter((o) => to(o) === m).map((o) => o.id);
+        const r = await api<{ done: number; skipped?: number }>('/orders/payments', { method: 'POST', noQueue: true, body: { online: ids('online'), cash: ids('cash'), clear: ids(null) } });
+        done += r.done; skipped += r.skipped ?? 0;
+        setSaved((s) => ({ ...s, ...Object.fromEntries(part.map((o) => [o.id, to(o)])) }));
+        setDraft((d) => Object.fromEntries(Object.entries(d).filter(([id]) => !part.some((o) => o.id === id))));
+      }
+      toast(t('close.saved', { n: done }), 'success');
+    } catch (e) { toast(errorText(e), 'error'); skipped++; } finally { setSaving(false); }
+    if (skipped) void reload(true); // changed by someone else meanwhile, or failed: show what is really saved
+    if (done) onSaved();
   };
+
+  const box = (o: Order, p: Payment) => {
+    const on = markOf(o) === p;
+    return (
+      <button type="button" role="checkbox" aria-checked={on} aria-label={`${t('bill.billNo')} ${o.billNo} ${t(`pay.${p}`)}`} disabled={saving} onClick={() => tick(o, p)} data-testid={`mark-${p}-${o.billNo}`}
+        className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border-2 px-2 text-sm font-bold transition active:scale-[.98] ${on ? (p === 'online' ? 'border-secondary bg-secondary text-white' : 'border-success bg-success text-white') : 'border-line bg-white text-ink'}`}>
+        <span aria-hidden className={`grid h-5 w-5 shrink-0 place-items-center rounded border-2 text-xs font-black leading-none ${on ? 'border-white bg-white text-ink' : 'border-muted/60 bg-white'}`}>{on ? '✓' : ''}</span>
+        {t(`pay.${p}`)}</button>
+    );
+  };
+  const tile = (k: 'online' | 'cash' | 'unpaid', cls: string) => {
+    const xs = scope.filter((o) => (markOf(o) ?? 'unpaid') === k);
+    return (
+      <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(only === k ? '' : k)} data-testid={`close-tile-${k}`}
+        className={`rounded-xl border-2 px-2 py-2 text-left leading-snug ${cls} ${only === k ? 'border-ink' : 'border-transparent'}`}>
+        <span className="block text-xs font-semibold">{markName(k === 'unpaid' ? null : k)}</span><b>{xs.length}</b><span className="block font-bold">{inr(sum(xs))}</span></button>
+    );
+  };
+  const bulk = 'btn border !min-h-11 !px-2 text-sm';
 
   return (
     <section className="card p-4 space-y-3" data-testid="shift-payments">
@@ -57,52 +110,63 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
         <p className="text-sm text-muted">{t('close.help')}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <div className="relative flex-1 min-w-[10rem]">
+        <div className="relative flex-1 min-w-[12rem]">
           <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">🔍</span>
-          <input className="input pl-10" inputMode="numeric" pattern="[0-9]*" placeholder={t('close.searchPh')} value={q}
-            onChange={(e) => setQ(e.target.value.replace(/\D/g, ''))} aria-label={t('close.searchPh')} data-testid="close-search" />
+          <input className="input pl-10 pr-10 tabular-nums" inputMode="decimal" autoComplete="off" placeholder={t('close.searchPh')} value={q}
+            onChange={(e) => setQ(e.target.value.replace(/\D+/g, ' ').trimStart())} aria-label={t('close.searchPh')} data-testid="close-search" />
+          {q && <button type="button" onClick={() => setQ('')} aria-label={t('common.close')} className="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center h-10 w-10 text-muted" data-testid="close-search-clear">✕</button>}
         </div>
-        <button type="button" className={`btn border !min-h-11 ${wholeDay ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`} aria-pressed={wholeDay} onClick={() => setWholeDay(!wholeDay)}>
+        <button type="button" className={`btn border !min-h-11 ${wholeDay ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`} aria-pressed={wholeDay} onClick={() => setWholeDay(!wholeDay)} data-testid="close-whole-day">
           {wholeDay ? t('close.wholeDay') : t('close.thisShift')}</button>
       </div>
-      {loading && !data ? <div className="py-4 text-center"><Spinner /></div> : error ? <p className="text-error font-semibold">{errorText(error)}</p> : !bills.length ? (
+      <p className="text-xs text-muted !mt-1">{t('close.searchHelp')}</p>
+      {missing.length > 0 && data && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold" role="status" data-testid="close-missing">⚠️ {t('close.notFound', { list: missing.join(', ') })}</p>}
+      {loading && !data ? <div className="py-4 text-center"><Spinner /></div> : error && !data ? <p className="text-error font-semibold">{errorText(error)}</p> : !scope.length && !nums.length ? (
         <p className="text-muted">{t('close.none')}</p>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-muted">{t('close.tickOnline')}</span>
-            <span className="flex gap-2">
-              <button type="button" className="btn-ghost bg-white !min-h-10 !px-3 text-sm" onClick={() => setOnline(new Set([...online, ...shown.map((o) => o.id)]))}>☑ {t('close.allOnline')}</button>
-              <button type="button" className="btn-ghost bg-white !min-h-10 !px-3 text-sm" onClick={() => setOnline(new Set([...online].filter((id) => !shown.some((o) => o.id === id))))}>☐ {t('close.allCash')}</button>
-            </span>
+          <div className="grid grid-cols-3 gap-2 text-sm tabular-nums">
+            {tile('online', 'bg-secondary-soft')}{tile('cash', 'bg-success/15')}{tile('unpaid', 'bg-warning/15')}
           </div>
+          {scope.length > 0 && !unpaid.length && <p className="rounded-xl bg-success/15 px-3 py-2 text-sm font-semibold text-success" data-testid="close-all-marked">✓ {t('close.allMarked', { n: scope.length })}</p>}
+
+          {/* All listed bills at once (with a search: only the searched orders) */}
+          <div className="rounded-xl border border-line bg-bg p-2 space-y-2" data-testid="close-bulk">
+            <div className="text-sm font-semibold tabular-nums" data-testid="close-bulk-info">{t(nums.length ? 'close.bulkSearch' : 'close.bulkAll', { n: shown.length, amount: inr(sum(shown)) })}</div>
+            <div className="grid grid-cols-3 gap-2">
+              <button type="button" className={`${bulk} border-secondary bg-white text-secondary`} disabled={saving || !shown.length} onClick={() => send(shown, () => 'online')} data-testid="close-all-online">📱 {t('close.allOnline')}</button>
+              <button type="button" className={`${bulk} border-success bg-white text-success`} disabled={saving || !shown.length} onClick={() => send(shown, () => 'cash')} data-testid="close-all-cash">💵 {t('close.allCash')}</button>
+              <button type="button" className={`${bulk} border-error/50 bg-white text-error`} disabled={saving || !shown.length} onClick={() => send(shown, () => null)} data-testid="close-reset">↺ {t('close.reset')}</button>
+            </div>
+          </div>
+
           <ul className="divide-y divide-line rounded-xl border border-line bg-white">
-            {pg.rows.map((o) => {
-              const on = online.has(o.id);
-              return (
-                <li key={o.id}>
-                  <label className="flex items-center gap-3 px-3 min-h-14 cursor-pointer" data-testid={`close-bill-${o.billNo}`}>
-                    <input type="checkbox" className="h-6 w-6 accent-secondary shrink-0" checked={on} onChange={() => toggle(o.id)} />
-                    <span className="flex-1 min-w-0">
-                      <b>{t('bill.billNo')} {o.billNo}</b>
-                      <span className="block text-xs text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
-                    </span>
-                    <span className="text-right shrink-0">
-                      <b className="tabular-nums">{inr(o.total)}</b>
-                      <span className={`block text-xs font-bold ${on ? 'text-secondary' : 'text-success'}`}>{on ? `📱 ${t('pay.online')}` : `💵 ${t('pay.cash')}`}</span>
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
+            {pg.rows.map((o) => (
+              <li key={o.id} className={`px-3 py-2.5 sm:flex sm:items-center sm:gap-3 ${o.id in draft ? 'bg-accent-soft/60' : ''}`} data-testid={`close-bill-${o.billNo}`}>
+                <div className="flex flex-1 min-w-0 items-start justify-between gap-2">
+                  <span className="min-w-0">
+                    <b>{t('bill.billNo')} {o.billNo}</b>
+                    <span className="block text-xs text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
+                  </span>
+                  <span className="shrink-0 text-right"><b className="tabular-nums">{inr(o.total)}</b>
+                    {o.id in draft && <span className="block text-xs font-semibold text-warning">{t('close.notSaved')}</span>}</span>
+                </div>
+                <div className="mt-2 flex gap-2 sm:mt-0 sm:w-64 sm:shrink-0">{box(o, 'online')}{box(o, 'cash')}</div>
+              </li>
+            ))}
+            {!shown.length && <li className="px-3 py-4 text-center text-sm text-muted">{t('common.noData')}</li>}
           </ul>
           <Pager p={pg} testId="close-pager" />
-          <div className="grid grid-cols-2 gap-2 text-sm tabular-nums">
-            <div className="rounded-xl bg-secondary-soft px-3 py-2">📱 {t('pay.online')}: <b>{onl.length}</b><span className="block font-bold">{inr(sum(onl))}</span></div>
-            <div className="rounded-xl bg-success/15 px-3 py-2">💵 {t('pay.cash')}: <b>{cash.length}</b><span className="block font-bold">{inr(sum(cash))}</span></div>
+
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+            <button className="btn-primary !min-h-12" disabled={saving || !changed.length} onClick={() => send(changed, markOf)} data-testid="close-save">
+              {saving ? <Spinner /> : '✓'} {changed.length ? t('close.save', { n: changed.length }) : t('close.nothing')}</button>
+            <button className="btn-ghost bg-white !min-h-12" disabled={saving || !changed.length} onClick={() => setDraft({})} data-testid="close-undo">↺ {t('close.undo')}</button>
           </div>
-          <button className="btn-primary w-full !min-h-12" disabled={saving || !changed} onClick={save} data-testid="close-save">
-            {saving ? <Spinner /> : '✓'} {changed ? t('close.save') : t('close.nothing')}</button>
+          {unpaid.length > 0 && !nums.length && (
+            <button className="btn w-full border border-success bg-white text-success !min-h-12" disabled={saving || changed.length > 0} onClick={() => send(unpaid, () => 'cash')} data-testid="close-rest-cash">
+              💵 {t('close.restCash', { n: unpaid.length })}</button>
+          )}
         </>
       )}
     </section>

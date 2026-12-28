@@ -58,6 +58,11 @@ class Updater(private val a: Activity) {
         val head = try { f.inputStream().use { s -> ByteArray(2).also { s.read(it) } } } catch (_: Exception) { ByteArray(2) }
         if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte())
             return state("failed", 100, "The link did not give an APK file. Share the Drive file as 'Anyone with the link'.")
+        // The link holds the version this phone already has (or an older one): nothing to install.
+        @Suppress("DEPRECATION")
+        val code = a.packageManager.getPackageArchiveInfo(f.path, 0)?.versionCode
+            ?: return state("failed", 100, "The downloaded APK is damaged. Try again.")
+        if (code <= BuildConfig.VERSION_CODE) return state("latest", 100)
         if (!canInstall()) return state("failed", 100, "allowInstall")
         if (!prefs.getBoolean("launched", false)) {
             val uri = FileProvider.getUriForFile(a, "${a.packageName}.files", f)

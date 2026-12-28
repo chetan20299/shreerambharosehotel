@@ -5,6 +5,8 @@ export type PriceCategory = 'ac' | 'nonac';
 export interface User {
   id: string; username: string; displayName: string; role: Role; active: boolean; language?: Lang;
   createdAt?: string | null; lastLoginAt?: string | null;
+  /** Only in the admin's user list; missing until the person logs in or gets a new password. */
+  password?: string;
 }
 export interface MenuCategory { id: string; name: string; active: boolean; sort: number }
 export interface MenuItem {
@@ -85,7 +87,7 @@ export interface Order {
 }
 /** Open bill whose table was freed by hand before it was printed → shown with a warning label. */
 export const freedUnprinted = (o: Pick<Order, 'freedAt' | 'printCount' | 'status'>) => !!o.freedAt && !(o.printCount ?? 0) && o.status !== 'cancelled';
-export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number }
+export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; /** Custom "Extra" amounts inside `amount`. */ extra?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;
   grossAmount?: number; discountAmount?: number; discountOrders?: number; discountThalis?: number;
@@ -94,16 +96,30 @@ export interface Summary {
   byItem: { menuItemId: string; name: string; isThali: boolean; type: string; quantity: number; amount: number }[];
   byDay: Bucket[]; byWaiter: Bucket[]; byTable: Bucket[]; byCategory?: Bucket[]; byHour?: Bucket[]; byShift?: Bucket[];
 }
-export interface ShiftReport { date: string; shift: 1 | 2; summary: Summary; openingCash: number; expensesTotal: number | null }
+export interface ShiftReport {
+  date: string; shift: 1 | 2; summary: Summary; openingCash: number;
+  /** null = this person may not see the hotel's expenses (waiter). */
+  expensesTotal: number | null;
+  /** Opening cash of the shift after this one; null = not entered yet. */
+  nextOpening?: number | null;
+  /** Each time this report was printed (admin only). */
+  prints?: { at: string; by: string }[];
+}
+export type ShiftRowKey = 'nonac' | 'ac' | 'online' | 'cash' | 'extra' | 'opening' | 'expenses' | 'nextOpening';
+/** Added to / subtracted from the final amount, or only shown. */
+export type ShiftOp = '+' | '-' | '';
+export interface ShiftSetup { rows: Record<ShiftRowKey, { show: boolean; op: ShiftOp }>; /** Also print bills, thalis, guest, discount and items. */ details: boolean }
 /** Printed text size per part of the bill: 1 normal, 2 tall (2× height), 3 large (2× width and height). */
 export type PrintSize = 1 | 2 | 3;
-export interface PrintFont { name: PrintSize; order: PrintSize; items: PrintSize; total: PrintSize }
+export interface PrintFont { name: PrintSize; order: PrintSize; items: PrintSize; total: PrintSize; payment: PrintSize }
 export interface Settings {
   hotelName: string; address: string; phone: string; gstin: string; footer: string; paperWidth: 58 | 80;
   printFont?: PrintFont;
   /** Shift hours [start, end] HH:mm; Shift 2 may end after midnight. */
   shiftTimes?: { s1: [string, string]; s2: [string, string] };
+  /** Which rows the shift report shows, adds and subtracts. */
+  shiftReport?: ShiftSetup;
 }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 
-export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string }
+export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string; /** Shift it was added for (older entries: from the time). */ shift?: 1 | 2 }

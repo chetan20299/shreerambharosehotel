@@ -8,7 +8,7 @@ export const inPosApp = () => typeof navigator !== 'undefined' && /\bSRBHPOS\b/.
 
 export type NativePrinter = { id: string; name: string; kind: 'builtin' | 'bt' };
 export type NativeInfo = { versionCode: number; versionName: string; builtin: boolean; bluetooth: 'ok' | 'off' | 'noPermission' | 'none'; canInstall: boolean };
-export type UpdateStatus = { state: 'idle' | 'downloading' | 'installing' | 'failed'; progress: number; error?: string };
+export type UpdateStatus = { state: 'idle' | 'downloading' | 'installing' | 'latest' | 'failed'; progress: number; error?: string };
 export type PrintResult = { ok: true } | { ok: false; error: string; detail?: string };
 export type ChooseResult = { ok: true; printer: NativePrinter } | { ok: false; error: 'cancelled' | 'denied' | 'btOff' | 'none' | string };
 export type BluetoothResult = { ok: boolean; permanent: boolean };

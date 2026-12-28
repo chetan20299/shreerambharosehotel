@@ -1,9 +1,11 @@
 import type { Lang } from '../types';
 
+/** Saved as the name when an expense is added without one. */
+export const DEFAULT_EXPENSE = 'Expense';
+
 /**
- * Everyday purchases of a Gujarati thali hotel: [English, ગુજરાતી, हिन्दी]. The English name is what is saved (reports
- * and PDFs are English); the screen shows the item in the chosen language and search matches all three.
- * A name not in this list (custom item) is shown exactly as typed.
+ * Names shown translated: [English, ગુજરાતી, हिन्दी]. Expenses are typed freely now; this list keeps entries saved
+ * earlier (from the old pick-list, in English) readable in every language. Any other name is shown exactly as typed.
  */
 export const EXPENSE_CATALOGUE: [string, string, string][] = [
   // Vegetables
@@ -136,25 +138,11 @@ export const EXPENSE_CATALOGUE: [string, string, string][] = [
   ['Mobile / Internet recharge', 'મોબાઈલ / ઈન્ટરનેટ રિચાર્જ', 'मोबाइल / इंटरनेट रिचार्ज'],
   ['Pooja / Dharmada', 'પૂજા / ધર્માદા', 'पूजा / धर्मादा'],
   ['Other', 'અન્ય', 'अन्य'],
+  ['Expense', 'ખર્ચ', 'खर्च'], // no name given
 ];
-
-/** Default expense list = the whole catalogue (English names). */
-export const DEFAULT_EXPENSE_ITEMS = EXPENSE_CATALOGUE.map((x) => x[0]);
 
 const byEn = new Map(EXPENSE_CATALOGUE.map((x) => [x[0].toLowerCase(), x]));
 const COL: Record<Lang, 0 | 1 | 2> = { en: 0, gu: 1, hi: 2 };
 
 /** Name to show in the chosen language (custom names unchanged). */
 export const expenseLabel = (name: string, lang: Lang) => byEn.get(name.toLowerCase())?.[COL[lang]] ?? name;
-
-/** Every spelling of an item (for search in any language). */
-export const expenseSearchText = (name: string) => (byEn.get(name.toLowerCase()) ?? [name]).join(' ');
-
-/** Letters + digits of any script, lower-cased (Gujarati/Hindi vowel signs kept, so they can be searched). */
-export const normText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
-
-/** Typed name → the catalogue's English name when it is a known item in any language (so it shows translated). */
-export const canonicalExpense = (typed: string) => {
-  const n = normText(typed);
-  return EXPENSE_CATALOGUE.find((x) => x.some((v) => normText(v) === n))?.[0] ?? typed;
-};

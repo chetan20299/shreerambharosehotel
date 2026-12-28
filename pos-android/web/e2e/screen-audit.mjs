@@ -184,7 +184,6 @@ for (const size of SIZES) {
   await tap('[data-testid=shift-preview]'); await page.waitForSelector('[data-testid=report-preview]'); await shot('a26b-shift-pdf-preview'); await close();
   await tap('[data-testid=shift-2]'); await shot('a27-shift-2');
   await go('/expenses', 'a28-expenses');
-  await tap('[data-testid=manage-items]'); await shot('a29-expense-items-modal'); await close();
   await go('/menu', 'a30-menu-admin');
   await page.getByRole('button', { name: /Add item/ }).first().click(); await settle(); await shot('a31-menu-item-form'); await close();
   await go('/users', 'a32-users');

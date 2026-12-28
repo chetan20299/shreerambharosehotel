@@ -125,32 +125,30 @@ async function newOrder(page) {
 {
   const s = await session(UA_APP, 'owner', { app: true });
   const { page } = s;
-  await page.getByTestId('setup-later').click();
-  await page.goto(`${APP}/reports`); assert.equal(await page.getByTestId('app-setup').count(), 0, 'setup dialog only once per app start'); await page.getByTestId('export-pdf').click(); await page.waitForTimeout(2500);
+  await page.waitForTimeout(1500); assert.equal(await page.getByTestId('app-setup').count(), 0, 'no setup dialog for the admin');
+  await page.goto(`${APP}/reports`); await page.getByTestId('export-pdf').click(); await page.waitForTimeout(2500);
   await page.getByTestId('share-pdf').click(); await page.waitForTimeout(2500);
   const br = await s.log();
   assert.ok(br.some((x) => x.f === 'save' && x.head === '%PDF-') && br.some((x) => x.f === 'share' && x.head === '%PDF-'));
   ok('app (admin): Reports Save PDF → Downloads, Share PDF → share sheet');
-  await page.goto(`${APP}/settings`); await page.getByTestId('apk-publish').locator('summary').click();
-  await page.getByTestId('apk-code').fill('2'); await page.getByTestId('apk-name').fill('1.1.0');
+  await page.goto(`${APP}/settings`);
   await page.getByTestId('apk-url').fill('https://drive.google.com/file/d/1AbCdEfGhIjK_lmnop/view?usp=sharing');
-  await page.getByTestId('apk-notes').fill('Faster printing');
   await page.getByTestId('apk-save').click();
   await page.getByTestId('apk-update-now').waitFor();
-  assert.match(await page.getByTestId('apk-latest').innerText(), /1\.1\.0 \(2\)/);
-  ok('app (admin): publish version 2 (Drive link) → shows as latest with Update now');
+  const NAME = await page.getByTestId('apk-latest').innerText(); assert.match(NAME, /^\d\d-\d\d-\d{4}$/);
+  ok('app (admin): publish with only the Drive link → shows as latest with Update now');
   await page.screenshot({ path: OUT + 'apk-admin.png', fullPage: true });
   await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('srbh.cache')).forEach((k) => localStorage.removeItem(k)));
   await login(page, 'ramesh');
   await page.getByTestId('apk-banner').waitFor();
-  assert.match(await page.getByTestId('apk-banner').innerText(), /1\.1\.0/);
+  assert.ok((await page.getByTestId('apk-banner').innerText()).includes(NAME));
   await page.locator('[data-testid=setup-later]').click({ timeout: 1500 }).catch(() => undefined);
   await page.getByTestId('apk-banner-update').click();
   await page.waitForURL(/\/settings/); await page.getByTestId('apk-progress').waitFor();
   assert.ok((await s.log()).some((x) => x.f === 'download' && x.url === 'https://drive.usercontent.google.com/download?id=1AbCdEfGhIjK_lmnop&export=download&confirm=t'));
   assert.match(await page.getByTestId('apk-progress').innerText(), /40%/);
   await page.screenshot({ path: OUT + 'apk-progress.png' });
-  ok('app (waiter): "New app version 1.1.0" banner → Update downloads the APK (direct Drive link), progress shown');
+  ok('app (waiter): "New app version" banner → Update downloads the APK (direct Drive link), progress shown');
   assert.deepEqual(s.errs, []); await s.ctx.close();
 }
 // ===== C. Android Chrome (no app): Bluetooth / RawBT exactly as before, no app extras =====

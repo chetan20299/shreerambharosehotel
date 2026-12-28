@@ -4,7 +4,7 @@ import { buildReceipt } from '../printing/escpos';
 import { receiptLines } from '../printing/receipt';
 import type { Order, Settings } from '../types';
 
-const S: Settings = { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thanks', paperWidth: 58, printFont: { name: 2, order: 3, items: 2, total: 3 } };
+const S: Settings = { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thanks', paperWidth: 58, printFont: { name: 2, order: 3, items: 2, total: 3, payment: 2 } };
 const O: Order = { id: 'o1', billNo: '12', date: '2026-12-25', time: '13:05:00', waiterId: 'w', waiterName: 'W', tableId: 't', tableLabel: 'T3', status: 'confirmed', createdAt: '', total: 260, priceCategory: 'nonac',
   items: [{ menuItemId: 'g', name: 'Gujarati Thali - Full', type: 'fixed', isThali: true, quantity: 2, unitPrice: 130, amount: 260, description: '' }] };
 const setUA = (ua: string) => Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });

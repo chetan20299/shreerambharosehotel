@@ -161,7 +161,8 @@ export function priceOrder(items: Pick<OrderItem, 'amount'>[], discount = 0, gue
   return { subtotal: subP / 100, discount: discP / 100, total: guest ? 0 : (subP - discP) / 100 };
 }
 
-type Bucket = { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number };
+/** `extra`: custom amounts ("Extra") that are inside `amount` — shown separately in the shift report. */
+type Bucket = { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; extra?: number };
 const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quantity : 0), 0);
 
 /**
@@ -176,9 +177,10 @@ const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quant
 export function summarize(orders: Order[]) {
   const live = orders.filter((o) => o.status !== 'cancelled');
   const byItem = new Map<string, { menuItemId: string; name: string; isThali: boolean; type: string; quantity: number; amount: number }>();
-  const add = (m: Map<string, Bucket>, key: string, label: string, amt: number, thalis = 0, disc = 0) => {
+  const add = (m: Map<string, Bucket>, key: string, label: string, amt: number, thalis = 0, disc = 0, extra?: number) => {
     const b = m.get(key) ?? { key, label, orders: 0, amount: 0, thalis: 0, discount: 0 };
     b.orders += 1; b.amount += amt; b.thalis = (b.thalis ?? 0) + thalis; b.discount = (b.discount ?? 0) + disc; m.set(key, b);
+    if (extra !== undefined) b.extra = (b.extra ?? 0) + extra;
   };
   const byDay = new Map<string, Bucket>(), byWaiter = new Map<string, Bucket>(), byTable = new Map<string, Bucket>(), byCategory = new Map<string, Bucket>(), byHour = new Map<string, Bucket>(), byShift = new Map<string, Bucket>();
   let totalP = 0, extraP = 0, thalis = 0, grossP = 0, discP = 0, discOrders = 0, discThalis = 0, guestCount = 0, guestP = 0, guestThalis = 0, cashP = 0, onlineP = 0, unpaidP = 0, parcelCount = 0, parcelP = 0;
@@ -196,7 +198,8 @@ export function summarize(orders: Order[]) {
     add(byDay, o.date, o.date, oP, th, dP); add(byWaiter, o.waiterId, o.waiterName, oP, th, dP);
     if (o.tableId) add(byTable, o.tableId, o.tableLabel, oP, th, dP);
     const cat = o.priceCategory ?? 'nonac';
-    add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP);
+    // Never more than what was billed (discount bigger than the thalis, guest bill), so hall − extra + extra = the bill.
+    add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP, Math.min(oP, o.items.reduce((s, i) => s + (i.type === 'custom' ? Math.round(i.amount * 100) : 0), 0)));
     const sh = orderShift(o);
     add(byShift, String(sh), SHIFTS[sh].label, oP, th, dP);
     const h = (o.time ?? '00').slice(0, 2);
@@ -209,7 +212,7 @@ export function summarize(orders: Order[]) {
       if (it.type === 'custom') extraP += aP;
     }
   }
-  const rupees = <T extends { amount: number; discount?: number }>(x: T) => ({ ...x, amount: x.amount / 100, ...(x.discount !== undefined ? { discount: x.discount / 100 } : {}) });
+  const rupees = <T extends { amount: number; discount?: number; extra?: number }>(x: T) => ({ ...x, amount: x.amount / 100, ...(x.discount !== undefined ? { discount: x.discount / 100 } : {}), ...(x.extra !== undefined ? { extra: x.extra / 100 } : {}) });
   return {
     orderCount: live.length,
     cancelledCount: orders.length - live.length,
@@ -269,13 +272,13 @@ function mergeRows<T extends Row>(a: T[] | undefined, b: T[] | undefined, key: k
   for (const r of b ?? []) {
     const cur = m.get(r[key]);
     if (!cur) { m.set(r[key], { ...r }); continue; }
-    for (const c of counters) (cur[c] as number) = r2(((cur[c] as number) ?? 0) + ((r[c] as number) ?? 0));
+    for (const c of counters) if (cur[c] !== undefined || r[c] !== undefined) (cur[c] as number) = r2(((cur[c] as number) ?? 0) + ((r[c] as number) ?? 0));
   }
   return [...m.values()];
 }
 const SCALARS = ['orderCount', 'cancelledCount', 'totalAmount', 'thaliCount', 'extraAmount', 'grossAmount', 'discountAmount', 'discountOrders',
   'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount', 'parcelCount', 'parcelAmount'] as const;
-const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount'] as const;
+const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra'] as const;
 
 /** Adds summary `b` into `a` (both shaped like summarize(); older stored docs may miss newer fields). */
 export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
@@ -318,7 +321,9 @@ export type PeriodSummary = Summary & {
   openingCash?: number; openingCashByShift?: Partial<Record<ShiftKey, number>>;
 };
 /** dailyStats document: the whole day, one summary per shift (shift report for waiters) and per hall. */
-export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>> };
+export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>> };
+/** One print of a shift report: when (ISO time) and who. */
+export interface ShiftPrint { at: string; by: string }
 
 const HALL_KEYS: PriceCategory[] = ['ac', 'nonac'];
 const hallOf = (o: Order) => o.priceCategory ?? 'nonac';
@@ -353,7 +358,7 @@ export function applyToDay(day: Partial<DaySummary> | undefined, before: Order |
     const a = after && hallOf(after) === h ? after : null;
     if (b || a) halls[h] = step(halls[h], b, a);
   }
-  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift };
+  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift, prints: day?.prints };
   return { ...step(day as Summary | undefined, before, after), shifts, halls, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== undefined)) };
 }
 
@@ -381,14 +386,43 @@ export function mergePeriods(a: PeriodSummary | undefined, b: PeriodSummary): Pe
     openingCash: addNum(a?.openingCash, b.openingCash),
   };
 }
+/** The shift an expense counts in: chosen when it was added (newer entries), else from its time. */
+export const expenseShift = (e: { time: string; shift?: number }): Shift => (e.shift === 1 || e.shift === 2 ? e.shift : shiftOf(e.time));
+/** The shift that comes after this one: Shift 1 → Shift 2 the same day, Shift 2 → Shift 1 the next day. */
+export const nextShift = (date: string, shift: Shift): { date: string; shift: Shift } => (shift === 1 ? { date, shift: 2 } : { date: addDays(date, 1), shift: 1 });
+
+/** Merging bills: the lowest order number stays, whichever bill the merge was started from. */
+export const mergeKeeper = <T extends Pick<Order, 'date' | 'orderNo' | 'billNo'>>(bills: T[]): T =>
+  [...bills].sort((a, b) => a.date.localeCompare(b.date) || (a.orderNo ?? Number(a.billNo)) - (b.orderNo ?? Number(b.billNo)))[0]!;
+/** One bill out of several (first = the one that stays). Throws when they cannot be one bill. */
+export function mergeBills([keep, ...rest]: Order[]) {
+  const all = [keep!, ...rest];
+  if (new Set(all.map((o) => o.priceCategory ?? 'nonac')).size > 1) throw new HttpError(400, 'Only bills of the same hall can be merged');
+  if (new Set(all.map((o) => !!o.guest)).size > 1) throw new HttpError(400, 'A guest bill cannot be merged with a normal bill');
+  if (new Set(all.map((o) => !!o.parcel)).size > 1) throw new HttpError(400, 'A parcel bill cannot be merged with a table bill');
+  const items = rest.reduce((xs, o) => mergeItems(xs, o.items).items, keep!.items);
+  const price = priceOrder(items, all.reduce((s, o) => s + Math.round((o.discount ?? 0) * 100), 0) / 100, !!keep!.guest);
+  // Paid the same way → kept; otherwise nobody can tell how the whole bill was paid.
+  const payment = all.every((o) => (o.payment ?? null) === (keep!.payment ?? null)) ? keep!.payment ?? null : null;
+  const persons = all.reduce((s, o) => s + (o.persons ?? 0), 0);
+  return { items, ...price, payment, ...(persons ? { persons } : {}) };
+}
+/** Splits items off a bill: `take[i]` = how many of line i move to the new bill. Both bills must keep something. */
+export function splitItems(items: OrderItem[], take: number[]) {
+  const part = (q: (i: OrderItem, k: number) => number) => items.map((i, k) => { const n = q(i, k); return { ...i, quantity: n, amount: Math.round(i.unitPrice * 100) * n / 100 }; }).filter((i) => i.quantity > 0);
+  if (items.some((i, k) => !Number.isInteger(take[k] ?? 0) || (take[k] ?? 0) < 0 || (take[k] ?? 0) > i.quantity)) throw new HttpError(400, 'Invalid quantity');
+  const moved = part((_, k) => take[k] ?? 0), left = part((i, k) => i.quantity - (take[k] ?? 0));
+  if (!moved.length || !left.length) throw new HttpError(400, 'Both bills need at least one item');
+  return { moved, left };
+}
 /** Adds a day's expenses / opening cash entries (before those entries are deleted) to its day totals. */
-export function withDayExtras<T extends PeriodSummary>(day: T, expenses: { description: string; amount: number; time: string }[], cash: { shift: number; amount: number }[]): T {
+export function withDayExtras<T extends PeriodSummary>(day: T, expenses: { description: string; amount: number; time: string; shift?: number }[], cash: { shift: number; amount: number }[]): T {
   const byShift = (xs: { amount: number; shift: ShiftKey }[]) => xs.reduce<Partial<Record<ShiftKey, number>>>((m, x) => ({ ...m, [x.shift]: addNum(m[x.shift], x.amount) }), {});
   return {
     ...day,
     expensesTotal: addNum(day.expensesTotal, expenses.reduce((t, e) => addNum(t, e.amount), 0)),
     expenseItems: groupExpenses([...(day.expenseItems ?? []), ...expenses.map((e) => ({ name: e.description, amount: e.amount }))]),
-    expensesByShift: addMap(day.expensesByShift, byShift(expenses.map((e) => ({ amount: e.amount, shift: String(shiftOf(e.time)) as ShiftKey })))),
+    expensesByShift: addMap(day.expensesByShift, byShift(expenses.map((e) => ({ amount: e.amount, shift: String(expenseShift(e)) as ShiftKey })))),
     openingCash: addNum(day.openingCash, cash.reduce((t, c) => addNum(t, c.amount), 0)),
     openingCashByShift: addMap(day.openingCashByShift, byShift(cash.map((c) => ({ amount: c.amount, shift: String(c.shift) as ShiftKey })))),
   };

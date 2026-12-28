@@ -11,7 +11,7 @@ export const validMoney = (v: string, min = 0) => /^\d+(\.\d{1,2})?$/.test(v.tri
 
 /** Morning / shift start: cash kept at the counter for giving change. Counted in "Cash in counter", never as income. */
 /** Opening cash of one shift (default: today, current shift). Shown at the top of the Shift report. */
-export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved }: { date?: string; shift?: 1 | 2; onSaved?: () => void }) {
+export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, title, testId = 'opening-cash' }: { date?: string; shift?: 1 | 2; onSaved?: () => void; title?: string; testId?: string }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
   const today = date;
@@ -27,23 +27,23 @@ export function OpeningCashCard({ date = istToday(), shift = currentShift(), onS
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (
-    <div className={`card p-3 flex items-center gap-3 ${cur ? '' : 'border-warning bg-accent-soft/40'}`} data-testid="opening-cash">
+    <div className={`card p-3 flex items-center gap-3 ${cur ? '' : 'border-warning bg-accent-soft/40'}`} data-testid={testId}>
       <span aria-hidden className="text-2xl">💵</span>
       <div className="flex-1 min-w-0">
-        <div className="text-sm font-semibold text-muted">{t('cash.title', { shift })}</div>
+        <div className="text-sm font-semibold text-muted">{title ?? t('cash.title', { shift })}</div>
         <div className="text-xl font-bold tabular-nums">{cur ? inr(cur.amount) : t('cash.notSet')}</div>
         {cur && <div className="text-xs text-muted">{t('cash.by', { name: cur.byName })}</div>}
       </div>
-      <button className={cur ? 'btn-ghost bg-white !min-h-10' : 'btn-primary !min-h-10'} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid="opening-cash-edit">
+      <button className={cur ? 'btn-ghost bg-white !min-h-10' : 'btn-primary !min-h-10'} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid={`${testId}-edit`}>
         {cur ? `✏️ ${t('common.edit')}` : `＋ ${t('cash.add')}`}</button>
-      <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={t('cash.title', { shift })}
+      <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={title ?? t('cash.title', { shift })}
         footer={<><button className="btn-ghost" disabled={saving} onClick={() => setEdit(null)}>{t('common.cancel')}</button>
-          <button className="btn-primary" disabled={saving || edit === null || !validMoney(edit)} onClick={save} data-testid="opening-cash-save">{saving ? <Spinner /> : '✓'} {t('common.save')}</button></>}>
+          <button className="btn-primary" disabled={saving || edit === null || !validMoney(edit)} onClick={save} data-testid={`${testId}-save`}>{saving ? <Spinner /> : '✓'} {t('common.save')}</button></>}>
         <p className="text-sm text-muted mb-3">{t('cash.help')}</p>
         <div className="relative">
           <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted text-xl">₹</span>
           <input className="input pl-8 text-2xl font-bold tabular-nums" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoFocus placeholder="0"
-            value={edit ?? ''} onChange={(e) => setEdit(e.target.value.replace(/[^\d.]/g, ''))} data-testid="opening-cash-amount" />
+            value={edit ?? ''} onChange={(e) => setEdit(e.target.value.replace(/[^\d.]/g, ''))} data-testid={`${testId}-amount`} />
         </div>
       </Modal>
     </div>

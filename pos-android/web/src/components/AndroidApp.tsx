@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n, type Key } from '../i18n';
 import { useApi } from '../hooks';
-import { api } from '../services/api';
-import { Field, Modal, Spinner, useUi } from './ui';
+import { Modal, Spinner, useUi } from './ui';
+import { PublishApk } from './PublishApk';
 import { printerErrorKey } from './PrinterStatus';
 import { connectPrinter, PrinterError, usePrinter } from '../printing/printer';
 import { call, nativeBridge, nativeInfo, nativeUpdateStatus, type BluetoothResult, type NativeInfo, type UpdateStatus } from '../printing/native';
@@ -81,12 +81,14 @@ export function AppSetup() {
 
 const SHOWN = 'srbh.setupShown'; // once per app start (session storage survives page reloads, not an app restart)
 const wasShown = () => { try { return !!sessionStorage.getItem(SHOWN); } catch { return false; } };
-/** After login: opens App setup by itself when something needed is missing. */
+/** After login: opens App setup by itself when something needed is missing. Never for the admin (dashboard only; Settings has it). */
 export function AppSetupPrompt() {
   const { t } = useI18n();
+  const { user } = useAuth();
   const { missing } = useSetupRows();
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (!wasShown() && missing.length) { try { sessionStorage.setItem(SHOWN, '1'); } catch { /* ignore */ } setOpen(true); } }, [missing.length]);
+  const staff = user?.role === 'waiter';
+  useEffect(() => { if (staff && !wasShown() && missing.length) { try { sessionStorage.setItem(SHOWN, '1'); } catch { /* ignore */ } setOpen(true); } }, [missing.length, staff]);
   if (!nativeBridge()) return null;
   return (
     <Modal open={open} onClose={() => setOpen(false)} title={`⚙️ ${t('appSetup.title')}`}
@@ -97,14 +99,29 @@ export function AppSetupPrompt() {
   );
 }
 
+const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const put = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const DONE = 'srbh.apkDone', TRY = 'srbh.apkTry'; // link already installed here · link being installed + the version it started from
+/** The link this phone needs no more: its app was installed, or it turned out to be the version already on the phone. */
+function doneLink(installed: number | undefined) {
+  try {
+    const x = JSON.parse(get(TRY) ?? 'null') as { url: string; from: number } | null;
+    if (x && installed !== undefined && (installed > x.from || nativeUpdateStatus()?.state === 'latest')) { put(DONE, x.url); localStorage.removeItem(TRY); }
+  } catch { /* ignore */ }
+  return get(DONE);
+}
+
 /** Published app version (all staff read it; checked every 30 min). */
 export function useApkUpdate() {
   const app = !!nativeBridge();
   const latest = useApi<ApkUpdate | null>(app ? '/apk-update' : null, undefined, { cache: true, poll: 30 * 60_000 });
   const info = app ? nativeInfo() : null;
-  return { latest, info, newer: isNewer(latest.data, info?.versionCode) };
+  return { latest, info, newer: app && isNewer(latest.data, info?.versionCode, doneLink(info?.versionCode)) };
 }
-export const startApkUpdate = (url: string) => nativeBridge()?.downloadUpdate(directDownload(url));
+export const startApkUpdate = (url: string) => {
+  put(TRY, JSON.stringify({ url, from: nativeInfo()?.versionCode ?? 0 }));
+  return nativeBridge()?.downloadUpdate(directDownload(url));
+};
 
 /** Header banner in the app: a newer version was published. */
 export function ApkUpdateBanner() {
@@ -135,7 +152,7 @@ export function ApkUpdateCard() {
     <div className="space-y-3" data-testid="apk-update">
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         <dt className="text-muted">{t('update.installed')}</dt><dd className="font-bold tabular-nums" data-testid="apk-installed">{info ? `v${info.versionName} (${info.versionCode})` : '—'}</dd>
-        <dt className="text-muted">{t('apk.latest')}</dt><dd className="font-bold tabular-nums" data-testid="apk-latest">{l ? `v${l.versionName} (${l.versionCode})` : latest.loading ? '…' : t('apk.none')}</dd>
+        <dt className="text-muted">{t('apk.latest')}</dt><dd className="font-bold tabular-nums" data-testid="apk-latest">{l ? l.versionName : latest.loading ? '…' : t('apk.none')}</dd>
       </dl>
       {l?.notes && <p className="text-sm rounded-xl bg-bg px-3 py-2">{l.notes}</p>}
       {busy ? (
@@ -144,45 +161,14 @@ export function ApkUpdateCard() {
           <div className="h-3 rounded-full bg-line overflow-hidden"><div className="h-full bg-primary transition-all" style={{ width: `${st!.state === 'installing' ? 100 : pct}%` }} /></div>
         </div>
       ) : newer && l ? (
-        <button className="btn-primary w-full !min-h-12" onClick={() => { startApkUpdate(l.url); setSt(nativeUpdateStatus()); }} data-testid="apk-update-now">⬇️ {t('app.updateNow')} · v{l.versionName}</button>
+        <button className="btn-primary w-full !min-h-12" onClick={() => { startApkUpdate(l.url); setSt(nativeUpdateStatus()); }} data-testid="apk-update-now">⬇️ {t('app.updateNow')} · {l.versionName}</button>
       ) : l && <p className="rounded-xl bg-success/15 text-success px-3 py-2 text-sm font-semibold">✓ {t('update.latest')}</p>}
       {st?.state === 'failed' && (st.error === 'allowInstall'
         ? <div role="alert" className="rounded-xl bg-warning/15 p-3 text-sm space-y-2"><div className="font-semibold">{t('appSetup.installHint')}</div>
             <button className="btn-secondary w-full" onClick={() => nativeBridge()?.openInstallSettings()} data-testid="apk-allow">{t('appSetup.allow')}</button></div>
         : <p role="alert" className="rounded-xl bg-error/10 text-error px-3 py-2 text-sm font-semibold" data-testid="apk-failed">{t('apk.failed', { error: st.error ?? '' })}</p>)}
       <p className="text-xs text-muted">{t('apk.help')}</p>
-      {user?.role === 'admin' && <PublishApk current={l} onSaved={() => void latest.reload(true)} />}
+      {user?.role === 'admin' && <div className="rounded-xl border border-line bg-white p-3"><div className="mb-2 font-semibold">📤 {t('apk.publish')}</div><PublishApk onSaved={() => void latest.reload(true)} /></div>}
     </div>
-  );
-}
-
-/** Admin: publish a new APK (Google Drive link). Every phone then sees "New app version" and can update. */
-function PublishApk({ current, onSaved }: { current: ApkUpdate | null; onSaved: () => void }) {
-  const { t } = useI18n();
-  const { toast, errorText } = useUi();
-  const [f, setF] = useState({ versionCode: '', versionName: '', url: '', notes: '' });
-  const [saving, setSaving] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault(); setSaving(true);
-    try {
-      await api('/apk-update', { method: 'PUT', body: { ...f, versionCode: Number(f.versionCode) } });
-      toast(t('common.saved'), 'success'); setF({ versionCode: '', versionName: '', url: '', notes: '' }); onSaved();
-    } catch (err) { toast(errorText(err), 'error'); } finally { setSaving(false); }
-  };
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  return (
-    <details className="rounded-xl border border-line bg-white p-3" data-testid="apk-publish">
-      <summary className="font-semibold cursor-pointer">📤 {t('apk.publish')}</summary>
-      <form onSubmit={submit} className="mt-3 grid gap-x-3 sm:grid-cols-2">
-        <Field label={t('apk.code')} hint={current ? `> ${current.versionCode}` : undefined}>
-          <input className="input" type="number" inputMode="numeric" min={1} max={1000000} step={1} required value={f.versionCode} onChange={set('versionCode')} data-testid="apk-code" /></Field>
-        <Field label={t('apk.name')}><input className="input" maxLength={20} required placeholder="1.2.0" value={f.versionName} onChange={set('versionName')} data-testid="apk-name" /></Field>
-        <div className="sm:col-span-2"><Field label={t('apk.link')}>
-          <input className="input" type="url" required placeholder="https://drive.google.com/file/d/…" value={f.url} onChange={set('url')} data-testid="apk-url" /></Field></div>
-        <div className="sm:col-span-2"><Field label={t('apk.notes')}><input className="input" maxLength={200} value={f.notes} onChange={set('notes')} data-testid="apk-notes" /></Field></div>
-        <p className="sm:col-span-2 text-xs text-muted mb-3">{t('apk.publishHelp')}</p>
-        <button className="btn-primary sm:col-span-2" disabled={saving} data-testid="apk-save">{saving ? <Spinner /> : '💾'} {t('apk.publishBtn')}</button>
-      </form>
-    </details>
   );
 }

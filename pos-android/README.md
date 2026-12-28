@@ -41,9 +41,14 @@ export JAVA_HOME="C:/Java/jdk-18.0.1.1" GRADLE_USER_HOME="D:/Android/gradle-home
 
 ## Updating
 - Change both places when a fix should reach both versions: `web/src/...` (website) and `pos-android/web/src/...` (app).
-- New app version: raise `versionCode` (+1) and `versionName` in `android/app/build.gradle.kts`, rebuild, upload the APK to
-  Google Drive ("Anyone with the link"), then as admin: Settings → App update → **Publish new app version** (version code,
-  name, Drive link). Every app shows "New app version … Update"; Update downloads it and Android asks to install.
+- New app version:
+  1. Raise the version code by 1 in **both** `versionCode` (`android/app/build.gradle.kts`) and `APK_CODE`
+     (`src/utils/apkUpdate.ts`, in `web/` and `pos-android/web/`); a unit test fails if the two app values differ. Raise `versionName` too.
+  2. Rebuild and upload the APK to Google Drive as a **new file**, shared as "Anyone with the link".
+  3. As admin, on the website or in the app: Settings → App update → paste the Drive link → Save. Nothing else to fill in.
+
+  Every installed app shows "New app version … Update"; Update downloads it and Android asks to install.
+  Always use a new link: a phone does not offer a link again that it has already installed.
 - The app's web files come with the APK: website deploys do not change the app.
 
 ## Tests

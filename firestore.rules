@@ -21,6 +21,13 @@ service cloud.firestore {
         || (bootstrapping() && u == uname() && request.resource.data.uid == request.auth.uid && request.resource.data.role == 'admin' && request.resource.data.active == true);
       allow update: if staff() && u == uname() && changes(['language', 'lastSeenAt', 'lastLoginAt']);
     }
+    // Staff passwords for the admin's Users page: only an admin can read them (not even the person themselves).
+    // staff() also checks the Auth account, so a stranger who signs up with a look-alike email can neither read nor write.
+    match /credentials/{u} {
+      allow read, delete: if admin();
+      allow create, update: if (admin() || (staff() && u == uname())) && request.resource.data.keys().hasOnly(['password', 'updatedAt'])
+        && request.resource.data.password is string && request.resource.data.password.size() <= 128;
+    }
     // Only the hidden login email, so the login screen can turn a username into it.
     match /logins/{u} {
       allow get: if true;
@@ -42,12 +49,13 @@ service cloud.firestore {
     match /orders/{id} {
       allow get: if admin() || (staff() && (resource == null || resource.data.waiterId == uname()));
       allow list: if admin() || (staff() && resource.data.waiterId == uname());
-      allow create: if staff() && request.resource.data.waiterId == uname()
+      // (admin: also for another waiter — splitting that waiter's bill)
+      allow create: if (admin() || (staff() && request.resource.data.waiterId == uname()))
         && request.resource.data.status == 'confirmed' && request.resource.data.printCount == 0;
       allow update: if admin()
-        // waiter edits their own bill: items, discount, payment (cash/online), guest bill; never the waiter, print count or cancel
+        // waiter edits their own bill: items, discount, payment (cash/online), guest bill, tables (merge / split); never the waiter, print count or cancel
         || (staff() && resource.data.waiterId == uname() && resource.data.status != 'cancelled'
-            && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'guestName', 'payment', 'paidAt', 'tableLabel', 'tableIds', 'persons'])
+            && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'guestName', 'payment', 'paidAt', 'tableId', 'tableLabel', 'tableIds', 'persons'])
             && request.resource.data.status in ['confirmed', resource.data.status]
             && request.resource.data.get('discount', 0) is number && request.resource.data.get('discount', 0) >= 0)
         // any staff marks the table free by hand: the open, unprinted bill gets "freed without printing" (who / when)

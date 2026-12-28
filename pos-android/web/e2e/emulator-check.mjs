@@ -14,7 +14,7 @@ const ok = (s) => console.log('  ✓ ' + s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, seq = 0; const pending = new Map(); const errors = [];
 async function connect() {
-  for (let i = 0; i < 20; i++) { try {
+  for (let i = 0; i < 45; i++) { try {
     const pid = adb('shell pidof com.srbh.pos').trim(); if (!pid) throw 0;
     adb(`forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
     const list = await (await fetch('http://127.0.0.1:9333/json')).json(); const pg = list.find((p) => p.type === 'page'); if (!pg) throw 0;
@@ -45,9 +45,9 @@ async function login(user) {
 
 adb('shell pm clear com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect();
 const info = JSON.parse(await js('return SRBHAndroid.info()')); console.log('    info():', JSON.stringify(info));
-assert.equal(info.versionCode, 1); ok('native bridge info() answers (version, built-in, Bluetooth, install permission)');
+assert.equal(info.versionCode, 2); ok('native bridge info() answers (version, built-in, Bluetooth, install permission)');
 await until($('input[name=username]')); shot('01-login'); ok('fresh install → login screen');
-await login('ramesh'); shot('02-setup-dialog');
+await until(`/login/.test(location.pathname)`); await login('ramesh'); shot('02-setup-dialog');
 assert.match(await dialogText(), /setup|printer/i); ok('after login: App setup dialog (what is missing + buttons)');
 await closeDialogs(); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); ok('Android Back closes the setup dialog');
 assert.equal(await js(`return document.querySelectorAll('[data-testid=back]').length`), 0); ok('no on-screen ← Back buttons');
@@ -90,15 +90,22 @@ if (await js(`return history.state?.drawer === true`)) { adb('shell input keyeve
 await go('/settings'); await until(`document.body.innerText.length > 200`); shot('06-settings');
 const st = await js('return document.body.innerText'); assert.match(st, /setup/i); ok('Settings: App setup section + app update card');
 // admin publishes an update → waiter sees banner
-await login('owner'); await closeDialogs(); await go('/settings'); await sleep(1000);
-await until($('[data-testid=apk-publish]')); await js(`document.querySelector('[data-testid=apk-publish]').open = true`); await sleep(400);
-await type('[data-testid=apk-code]', '2'); await type('[data-testid=apk-name]', '1.0.1'); await type('[data-testid=apk-url]', 'https://drive.google.com/file/d/FAKEID123/view?usp=sharing'); await type('[data-testid=apk-notes]', 'test');
+await login('owner'); await sleep(1500); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); shot('06a-admin-no-setup'); ok('admin: no setup / Bluetooth dialog after login');
+adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect(); await until($('[data-testid=profile-button]')); await sleep(1500);
+assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); ok('admin: still none after the app is closed and opened again');
+await go('/settings'); await sleep(1000);
+const LINK = 'https://drive.google.com/file/d/1FakeFakeFakeFake/view?usp=sharing';
+await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK); await sleep(300);
 await js(`document.querySelector('[data-testid=apk-save]').scrollIntoView({block:'center'})`); await sleep(300); shot('06b-admin-publish');
-await click('[data-testid=apk-save]'); await sleep(1500); ok('admin publishes app version 1.0.1 (code 2) with a Drive link from Settings');
-await login('ramesh'); await closeDialogs(); await go('/orders'); await sleep(2000); shot('07-update-banner');
-const bannerTxt = await js('return document.body.innerText'); assert.match(bannerTxt, /1\.0\.1/); ok('published version 1.0.1 → waiter sees the update banner');
+await click('[data-testid=apk-save]'); await sleep(1500); const NAME = await js(`return document.querySelector('[data-testid=apk-latest]').textContent`); assert.match(NAME, /^\d\d-\d\d-\d{4}$/); ok('admin publishes an update by pasting only the Drive link → version ' + NAME);
+// The first link is version 2 = the app on this phone: nothing to offer. The next link is version 3: offered.
+const BANNER = '[data-testid=apk-banner]';
+await go('/orders'); await sleep(1500); assert.equal(await js(`return !!${$(BANNER)}`), false); ok('same version as installed → no update offered');
+await go('/settings'); await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK.replace('1Fake', '2Fake')); await sleep(300); await click('[data-testid=apk-save]'); await sleep(1500);
+await login('ramesh'); await closeDialogs(); await go('/orders'); await until($(BANNER)); shot('07-update-banner');
+assert.ok((await js(`return ${$(BANNER)}.textContent`)).includes(NAME)); ok('waiter sees the update banner');
 await go('/settings'); await sleep(1500);
-await js(`[...document.querySelectorAll('button')].find(b=>/update now/i.test(b.textContent))?.click()`); await sleep(5000); shot('08-update-click');
+await click('[data-testid=apk-update-now]'); await sleep(5000); shot('08-update-click');
 const us = JSON.parse(await js('return SRBHAndroid.updateStatus()')); console.log('    updateStatus():', JSON.stringify(us));
 assert.ok(['failed', 'downloading', 'installing'].includes(us.state)); const ut = await js('return document.body.innerText');
 assert.ok(/allow|link|download|failed|%/i.test(ut)); ok(`Update now → native download started, state "${us.state}" shown with a clear message`);

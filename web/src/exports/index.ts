@@ -1,5 +1,6 @@
 import type { Order, Settings, ShiftReport, Summary } from '../types';
 import { shiftHours } from '../utils/shift';
+import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
 
 // All exported files are English-only, regardless of the UI language.
@@ -160,14 +161,19 @@ export function whatsappText(text: string) {
   else window.open(`https://web.whatsapp.com/send?text=${t}`, '_blank', 'noopener');
 }
 
-/** Shift closing report in the same A4 layout as the sales report (preview + PDF). */
-export function shiftReportModel(r: ShiftReport): ReportModel {
+/** Shift closing report in the same A4 layout as the sales report (preview + PDF); cash part = the admin's chosen rows. */
+export function shiftReportModel(r: ShiftReport, settings?: Pick<Settings, 'shiftReport'>): ReportModel {
   const s = r.summary, n = (v: number | undefined) => v ?? 0;
-  const counter = Math.round((r.openingCash + n(s.cashAmount) - n(r.expensesTotal ?? 0)) * 100) / 100;
+  const calc = shiftCalc(r, shiftSetup(settings)), money = (v: number) => (v < 0 ? `- ${rs(-v)}` : rs(v));
+  const line = (x: ShiftRow) => [`${x.op ? `${x.op} ` : ''}${SHIFT_ROW_LABEL[x.key]}${x.thalis !== undefined ? ` (${x.thalis} thalis)` : ''}`, x.notSet ? 'not set' : money(x.amount)];
   const hours = shiftHours(r.shift);
   const sections: Section[] = [
+    { title: 'Cash in hand', tone: 'gold', summary: true, right: [1], body: [
+      ['Orders', s.orderCount], ['Total thalis', s.thaliCount], ...calc.groups.flat().map(line),
+      [`Cash in hand${calc.beforeExpenses ? ' (before expenses)' : ''}`, money(calc.final)],
+    ] },
     { title: 'Shift totals', tone: 'brand', right: [1], body: [
-      ['Bills', s.orderCount], ['Total thalis', s.thaliCount], ['Gross sales (all items)', rs(n(s.grossAmount) || s.totalAmount)],
+      ['Gross sales (all items)', rs(n(s.grossAmount) || s.totalAmount)],
       [`Discount (${n(s.discountOrders)} bills, ${n(s.discountThalis)} thalis)`, `- ${rs(n(s.discountAmount))}`],
       [`Guest bills - no charge (${n(s.guestCount)} bills)`, `- ${rs(n(s.guestAmount))}`],
       ['Total sales', rs(s.totalAmount)], [`Parcels (${n(s.parcelCount)} bills, inside total sales)`, rs(n(s.parcelAmount))], ['Cancelled bills (not counted)', s.cancelledCount],
@@ -175,11 +181,6 @@ export function shiftReportModel(r: ShiftReport): ReportModel {
     { title: 'Payments', tone: 'green', right: [1], body: [['Cash', rs(n(s.cashAmount))], ['Online', rs(n(s.onlineAmount))], ['Not marked paid', rs(n(s.unpaidAmount))]], foot: ['Total sales', rs(s.totalAmount)] },
     { title: 'AC & Non-AC hall', tone: 'brand', head: ['Hall', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4],
       body: (['ac', 'nonac'] as const).map((k) => { const b = s.byCategory?.find((x) => x.key === k); return [k === 'ac' ? 'AC Hall' : 'Non-AC Hall', b?.orders ?? 0, b?.thalis ?? 0, rs(b?.discount ?? 0), rs(b?.amount ?? 0)]; }) },
-    { title: 'Cash in counter', tone: 'gold', summary: true, right: [1], body: [
-      ['Opening cash (not income)', rs(r.openingCash)], ['+ Cash sales', rs(n(s.cashAmount))],
-      ...(r.expensesTotal != null ? [['- Expenses (this shift)', rs(r.expensesTotal)]] : []),
-      ['Cash expected in counter', counter < 0 ? `- ${rs(-counter)}` : rs(counter)],
-    ] },
     { title: 'Item-wise', tone: 'green', head: ['Item', 'Quantity', 'Amount'], right: [1, 2],
       body: s.byItem.length ? s.byItem.map((i) => [ascii(i.name) + (i.isThali ? ' (thali)' : ''), i.quantity, rs(i.amount)]) : [['No bills in this shift', '', '']] },
   ];

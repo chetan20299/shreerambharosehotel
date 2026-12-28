@@ -235,7 +235,7 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const tables = [...data.layout.halls[hall].tables].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  type Opt = { key: string; label: string; sub: string; free: boolean; locked: boolean };
+  type Opt = { key: string; label: string; sub: string; free: boolean; locked: boolean; no?: number };
   const opts = new Map<string, Opt>();
   const fromTables: string[] = [];
   for (const tb of tables) {
@@ -245,11 +245,12 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
       const label = ss.length > 1 ? `${tb.label}-${s.seat}` : tb.label;
       if (s.orderId === from.orderId) { fromTables.push(label); continue; }
       const k = `o:${s.orderId}`, prev = opts.get(k); // a merged bill covers several tables → one tile
-      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `#${s.orderNo} · ${s.waiterName}`, free: false, locked: !isAdmin && s.waiterId !== userId });
+      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `#${s.orderNo} · ${s.waiterName}`, no: s.orderNo, free: false, locked: !isAdmin && s.waiterId !== userId });
     }
   }
   const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const result = [...fromTables, ...[...opts.values()].filter((o) => picked.has(o.key)).map((o) => o.label)].join('+');
+  const number = Math.min(from.orderNo, ...[...opts.values()].filter((o) => o.no && picked.has(o.key)).map((o) => o.no!)); // the lowest order number stays
   const save = async () => {
     setSaving(true);
     try {
@@ -264,7 +265,7 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
       footer={<>
         {/* Result stays in view while picking (long table lists scroll above it) */}
         <div className={`w-full rounded-xl px-3 py-1.5 text-sm font-bold ${picked.size ? 'text-white' : 'bg-bg text-muted'}`} style={picked.size ? { background: MERGE_COLOR } : undefined} data-testid="merge-result">
-          {picked.size ? t('tables.mergeResult', { n: from.orderNo, tables: result }) : t('tables.mergeHint')}</div>
+          {picked.size ? t('tables.mergeResult', { n: number, tables: result }) : t('tables.mergeHint')}</div>
         <button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-confirm">{saving ? <Spinner /> : '🔗'} {t('tables.merge')}{picked.size ? ` (${picked.size})` : ''}</button></>}>
       <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-4 sm:grid-cols-5" data-testid="merge-options">

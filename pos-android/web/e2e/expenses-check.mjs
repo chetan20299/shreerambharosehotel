@@ -1,15 +1,16 @@
 // Expenses + PDF + responsive check against the local emulators (no real data touched).
 // Run: npm run local (other terminal), then: node web/e2e/expenses-check.mjs
 // Starts Vite in emulator mode on :5173, creates an owner + waiter + orders, then drives the UI at
-// phone / tablet / laptop sizes: add several expenses with different prices, check totals, dashboard
-// net profit, PDF with/without expenses, admin list management, and no horizontal overflow anywhere.
+// phone / tablet / laptop sizes: add expenses (amount, optional name, shift), check totals, dashboard
+// net profit, PDF with/without expenses, and no horizontal overflow anywhere.
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { spawn, execSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const APP = 'http://localhost:5173', AUTH = 'http://127.0.0.1:9099', FS = 'http://127.0.0.1:8080', PROJECT = 'demo-srbh';
-const OUT = new URL('../../docs/screens/expenses/', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
+const OUT = fileURLToPath(new URL('../../docs/screens/audit-v2/expenses/', import.meta.url));
 mkdirSync(OUT, { recursive: true });
 const step = (s) => console.log(`  ✓ ${s}`);
 
@@ -20,7 +21,7 @@ for (let i = 0; i < 60 && !(await fetch(APP).then((r) => r.ok, () => false)); i+
 await fetch(`${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
 await fetch(`${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: process.env.AUDIT_CHANNEL ?? 'msedge' });
 const ctx = await browser.newContext({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
 const page = await ctx.newPage();
 await page.goto(`${APP}/login`);
@@ -46,61 +47,33 @@ const noOverflow = async (label) => {
 };
 const shot = async (name) => { await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}${name}.png`, fullPage: true }); };
 
-// ---- add 3 expenses with different prices in one go (phone) ----
+// ---- add expenses: amount + optional name, for the chosen shift (phone) ----
 await page.goto(`${APP}/expenses`);
-await page.getByTestId('expense-search').click();
-await page.getByTestId('expense-options').waitFor();
-await page.getByTestId('expense-search').fill('veg');
-await page.getByTestId('opt-Vegetables').click();
-await page.getByTestId('expense-search').fill('gas');
-await page.getByTestId('opt-Gas cylinder').click();
-await page.getByTestId('expense-search').fill('Bread');
-await page.getByTestId('expense-custom').click(); // not in the list → used just for this entry
-await page.getByRole('button', { name: 'Done' }).click();
-assert.equal(await page.getByTestId('picked').locator('.chip').count(), 3);
-const today = await page.getByTestId('expense-date').inputValue(), time = await page.getByTestId('expense-time').inputValue();
-assert.match(today, /^\d{4}-\d{2}-\d{2}$/); assert.match(time, /^\d{2}:\d{2}$/);
-await page.getByTestId('amount-Vegetables').fill('450');
-await page.getByTestId('amount-Gas cylinder').fill('1100');
-await page.getByTestId('amount-Bread').fill('60.50');
-await page.getByTestId('expense-amounts').getByText('₹1,610.5').waitFor();
-await shot('1-phone-add-expenses');
-await noOverflow('phone add form');
-await page.getByTestId('expense-save').click();
+await page.getByTestId('expense-form').waitFor();
+const today = await page.getByTestId('expense-date').inputValue(); assert.match(today, /^\d{4}-\d{2}-\d{2}$/);
+const add = async (amount, name, shift) => {
+  await page.getByTestId(`expense-shift-${shift}`).click();
+  await page.getByTestId('expense-amount').fill(amount); await page.getByTestId('expense-name').fill(name);
+  await page.getByTestId('expense-save').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid=expense-amount]').value === ''); // saved
+};
+assert.equal(await page.getByTestId('expense-save').isDisabled(), true, 'no amount → cannot add');
+await add('450', 'Vegetables', 1); await add('1100', 'Gas cylinder', 2); await add('60.50', '', 2);
 await page.getByTestId('expense-total').getByText('₹1,610.5').waitFor();
-await shot('2-phone-expense-list');
-step('phone: 3 expenses with different prices added together; date/time prefilled; total ₹1,610.5');
-
-// changed time is saved
-await page.getByTestId('expense-search').click();
-await page.getByTestId('opt-Milk').click();
-await page.getByRole('button', { name: 'Done' }).click();
-await page.getByTestId('amount-Milk').fill('120');
-await page.getByTestId('expense-time').fill('07:15');
-await page.getByTestId('expense-save').click();
-await page.getByText('07:15').first().waitFor();
-const spent = 1730.5;
-step('user can change the time (07:15 saved)');
-
-// ---- admin manages the list ----
-await page.getByTestId('manage-items').click();
-await page.getByTestId('item-name').fill('Ice');
-await page.getByTestId('item-add').click();
-await page.getByRole('dialog').getByRole('button', { name: 'Delete Rent' }).click();
-await shot('3-phone-manage-list');
-await page.getByTestId('items-save').click();
-const items = (await must('/expense-items')).items;
-assert.ok(items.includes('Ice') && !items.includes('Rent'));
-step('admin added "Ice" and removed "Rent" from the list');
-
-// a waiter can add expenses but not manage the list
-const asWaiter = await api('/expense-items', { method: 'PUT', body: { items: ['x'] } });
-assert.equal(asWaiter.ok, true, 'admin call sanity');
+for (const [n, sum, count] of [[1, '₹450', 1], [2, '₹1,160.5', 2]]) {
+  await page.getByTestId(`expense-tab-${n}`).getByText(sum).click();
+  assert.equal(await page.getByTestId('expense-row').count(), count);
+}
+await page.getByTestId('expense-tab-0').click();
+await shot('1-phone-expenses'); await noOverflow('phone expenses');
+assert.deepEqual((await must('/expenses')).expenses.map((e) => [e.amount, e.shift]).sort((a, b) => a[0] - b[0]), [[60.5, 2], [450, 1], [1100, 2]]);
+const spent = 1610.5;
+step('phone: 3 expenses (one without a name) in the chosen shifts; totals per shift and together');
 
 // ---- dashboard: income, expenses, net profit ----
 await page.goto(`${APP}/dashboard`);
 const profit = page.getByTestId('dash-profit');
-await profit.getByText(`₹${(1730.5).toLocaleString('en-IN')}`).waitFor();
+await profit.getByText(`₹${spent.toLocaleString('en-IN')}`).waitFor();
 const net = Math.round((income - spent) * 100) / 100;
 await profit.getByText(net >= 0 ? 'Net profit' : 'Net loss').waitFor();
 await shot('4-phone-dashboard');
@@ -121,13 +94,13 @@ const pdfText = async () => {
   return { name: f.suggestedFilename(), buf };
 };
 let pdf = await pdfText();
-assert.match(pdf.name, /Report_with_expenses_.*\.pdf$/);
-for (const s of ['Expenses', 'Vegetables', 'Gas cylinder', 'Total expenses', 'Total income']) assert.ok(pdf.buf.includes(s), `PDF with expenses has "${s}"`);
-assert.ok(pdf.buf.includes('Net profit') || pdf.buf.includes('Net loss'));
+assert.match(pdf.name, /^\d{2}-\d{2}-\d{4}.*\.pdf$/);
+for (const s of ['Expenses', 'Vegetables', 'Gas cylinder', 'Total expenses', 'Net sales']) assert.ok(pdf.buf.includes(s), `PDF with expenses has "${s}"`);
+assert.ok(/Gross profit|\(Loss\)/.test(pdf.buf));
 step('PDF with expenses: Expenses table + Summary (income, expenses, net profit/loss)');
 await page.getByTestId('pdf-without-expense').click();
 pdf = await pdfText();
-assert.ok(!pdf.buf.includes('Total expenses') && !pdf.buf.includes('Net profit'), 'PDF without expenses has no expense tables');
+assert.ok(!pdf.buf.includes('Total expenses') && !pdf.buf.includes('Gross profit'), 'PDF without expenses has no expense tables');
 step('PDF without expenses: sales only');
 
 // ---- tablet + laptop: same screens, no sideways scroll ----
@@ -139,24 +112,18 @@ for (const [name, w, h] of [['tablet', 768, 1024], ['laptop', 1366, 768]]) {
     await noOverflow(`${name} ${path}`);
     await shot(`${name}-${path.slice(1)}`);
   }
-  await page.goto(`${APP}/expenses`);
-  await page.getByTestId('expense-search').click();
-  await page.getByTestId('expense-options').waitFor();
-  await shot(`${name}-picker-open`);
-  step(`${name} (${w}px): expenses, dashboard, reports fit; picker opens`);
+  step(`${name} (${w}px): expenses, dashboard, reports fit`);
 }
 
-// ---- waiter: sees Expenses, adds own, cannot manage the list ----
+// ---- waiter: adds and sees only own expenses ----
 await page.setViewportSize({ width: 360, height: 780 });
 await must('/auth/login', { method: 'POST', body: { username: 'ramesh', password: 'Waiter@123' } });
 await page.goto(`${APP}/expenses`);
 await page.getByTestId('expense-form').waitFor();
-assert.equal(await page.getByTestId('manage-items').count(), 0, 'waiter has no Manage button');
-assert.equal((await api('/expense-items', { method: 'PUT', body: { items: ['x'] } })).ok, false, 'waiter cannot change the list');
-await must('/expenses', { method: 'POST', body: { description: 'Milk', amount: 30, date: today, time } });
+await must('/expenses', { method: 'POST', body: { description: 'Milk', amount: 30, date: today, shift: 1, time: '12:00' } });
 const mine = await must('/expenses', { query: { from: today, to: today } });
 assert.equal(mine.expenses.length, 1, 'waiter sees only own expenses');
-step('waiter: adds own expense, sees only own, cannot manage the list');
+step('waiter: adds own expense, sees only own');
 
 await browser.close();
 console.log('EXPENSES CHECK PASSED');

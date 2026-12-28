@@ -54,11 +54,11 @@ export const toOrderBody = (p: Pick<PendingOrder, 'idempotencyKey' | 'items' | '
 export interface PendingOp { key: string; userId: string; method: string; path: string; body?: Record<string, unknown>; createdAt: string }
 const OPS_KEY = 'srbh.pendingOps';
 const QUEUEABLE: [string, RegExp][] = [
-  ['POST', /^\/expenses$/], ['DELETE', /^\/expenses\/[\w-]+$/],
+  ['POST', /^\/(expenses|shift-report\/printed)$/], ['DELETE', /^\/expenses\/[\w-]+$/],
   ['POST', /^\/orders\/[\w-]+\/(printed|cancel|settle)$/],
   ['PATCH', /^\/menu\/(categories\/)?[\w-]+$/], ['DELETE', /^\/menu\/(categories\/)?[\w-]+$/],
   // auth/preferences: a language changed offline must still reach the user's profile (it follows them to every phone)
-  ['PUT', /^\/(settings|expense-items|opening-cash|auth\/preferences)$/], ['PATCH', /^\/users\/[\w-]+$/],
+  ['PUT', /^\/(settings|opening-cash|auth\/preferences)$/], ['PATCH', /^\/users\/[\w-]+$/],
 ];
 export function getPendingOps(): PendingOp[] {
   try { return JSON.parse(localStorage.getItem(OPS_KEY) ?? '[]'); } catch { return []; }

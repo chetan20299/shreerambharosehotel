@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { inPosApp } from '../printing/native';
 import { useNavigate, useParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
@@ -7,6 +7,7 @@ import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Loader } from '../components/Brand';
 import { BillView } from '../components/BillView';
+import { MergeBills, SplitBill } from '../components/BillTools';
 import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { parseQty } from './OrderEntry';
 import { inr, ampm } from '../utils/format';
@@ -26,6 +27,15 @@ export function BillPage() {
   const { data: order, loading, error, setData } = useApi<Order>(`/orders/${id}`);
   const [editing, setEditing] = useState(false);
   const [discountOnly, setDiscountOnly] = useState(false);
+  const [tool, setTool] = useState<'merge' | 'split' | null>(null);
+
+  // Merged into a lower order number: open that bill — after the dialog closed (its own "history.back()" comes first).
+  const [movedTo, setMovedTo] = useState('');
+  useEffect(() => {
+    if (!movedTo) return;
+    const id = setTimeout(() => { setMovedTo(''); nav(`/orders/${movedTo}`, { replace: true }); }, 60);
+    return () => clearTimeout(id);
+  }, [movedTo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading && !order) return <Loader label={t('loader.loading')} />;
   if (error || !order) return <div className="card p-6 text-center"><p className="mb-3">{error ? errorText(error) : t('bill.notFound')}</p>{!inPosApp() && <button className="btn-ghost" onClick={() => nav(-1)}>{t('common.back')}</button>}</div>; // app: phone Back
@@ -56,6 +66,13 @@ export function BillPage() {
           title={canEdit ? undefined : t('bill.editLocked')}><span aria-hidden>✏️</span> {t('bill.edit')}</button>
         <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print"><span aria-hidden>✕</span> {t('bill.cancelPrint')}</button>
       </div>
+      {/* Orders made separately by mistake → one bill; one bill for two groups → two bills */}
+      {!cancelled && <div className="-mt-1.5 mb-4 grid grid-cols-2 gap-2.5">
+        <button className="btn-ghost bg-white" disabled={!canEdit} onClick={() => setTool('merge')} data-testid="bill-merge"><span aria-hidden>🔗</span> {t('bill.merge')}</button>
+        <button className="btn-ghost bg-white" disabled={!canEdit || order.items.reduce((n, i) => n + i.quantity, 0) < 2} onClick={() => setTool('split')} data-testid="bill-split"><span aria-hidden>✂</span> {t('bill.split')}</button>
+      </div>}
+      {tool === 'merge' && <MergeBills order={order} onClose={() => setTool(null)} onDone={(o) => { setTool(null); if (o.id === order.id) setData(o); else setMovedTo(o.id); }} />}
+      {tool === 'split' && <SplitBill order={order} onClose={() => setTool(null)} onDone={(o) => { setTool(null); setData(o); }} />}
       {freedUnprinted(order) && <div className="mb-3 rounded-xl border-2 border-error bg-error/10 px-3 py-2 text-sm font-semibold text-error" data-testid="freed-banner">
         ⚠️ {t('bill.freedInfo', { name: order.freedByName ?? '', time: order.freedAt ? new Date(order.freedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true }) : '' })}</div>}
       {!canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}

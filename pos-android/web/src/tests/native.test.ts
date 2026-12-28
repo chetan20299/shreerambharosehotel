@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { checkApkUpdate, directDownload, isNewer } from '../utils/apkUpdate';
+import { APK_CODE } from '../utils/apkUpdate';
 
 type Done = (id: string, p: unknown) => void;
 /** Fake Android app bridge: records calls; async answers come back through window.srbhNative.done like the real app. */
@@ -75,24 +75,10 @@ describe('Android app printing through the native bridge', () => {
   });
 });
 
-describe('APK update', () => {
-  it('newer only when the published version code is higher', () => {
-    const u = { versionCode: 2, versionName: '1.1', url: 'https://x', notes: '' };
-    expect(isNewer(u, 1)).toBe(true);
-    expect(isNewer(u, 2)).toBe(false);
-    expect(isNewer(null, 1)).toBe(false);
-    expect(isNewer(u, undefined)).toBe(false);
-  });
-  it('publish form is validated', () => {
-    expect(checkApkUpdate({ versionCode: 3, versionName: '1.2', url: 'https://drive.google.com/file/d/abc', notes: '' })).toMatchObject({ versionCode: 3 });
-    expect(typeof checkApkUpdate({ versionCode: 1.5, versionName: '1', url: 'https://a.b' })).toBe('string');
-    expect(typeof checkApkUpdate({ versionCode: 0, versionName: '1', url: 'https://a.b' })).toBe('string');
-    expect(typeof checkApkUpdate({ versionCode: 2, versionName: 'x'.repeat(21), url: 'https://a.b' })).toBe('string');
-    expect(typeof checkApkUpdate({ versionCode: 2, versionName: '1', url: 'http://a.b' })).toBe('string');
-    expect(typeof checkApkUpdate({ versionCode: 2, versionName: '1', url: 'https://a.b', notes: 'n'.repeat(201) })).toBe('string');
-  });
-  it('Google Drive share link → direct download', () => {
-    expect(directDownload('https://drive.google.com/file/d/1AbCdEfGhIjK_lm/view?usp=sharing')).toBe('https://drive.usercontent.google.com/download?id=1AbCdEfGhIjK_lm&export=download&confirm=t');
-    expect(directDownload('https://example.com/app.apk')).toBe('https://example.com/app.apk');
+describe('APK update', async () => {
+  const { readFileSync } = await import('node:fs' as string);
+  const gradle: string = readFileSync('../android/app/build.gradle.kts', 'utf8');
+  it('APK_CODE is the version code of the app that is built', () => {
+    expect(Number(gradle.match(/versionCode = (\d+)/)![1])).toBe(APK_CODE);
   });
 });

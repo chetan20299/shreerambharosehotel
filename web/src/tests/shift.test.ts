@@ -1,0 +1,108 @@
+import { describe, it, expect } from 'vitest';
+import { applyToDay, daySummary, expenseShift, mergeBills, mergeKeeper, nextShift, splitItems, summarize, withDayExtras, type Order } from '../../../functions/src/orders';
+import { DEFAULT_SHIFT_SETUP, SHIFT_ROWS, countsTwice, shiftCalc, shiftSetup } from '../utils/shiftReport';
+import { APK_CODE, directDownload, isNewer, nextApkUpdate } from '../utils/apkUpdate';
+import { orderNumbers } from '../components/ShiftPayments';
+import { receiptLines, shiftLines, columns } from '../printing/receipt';
+import type { Settings, ShiftReport, ShiftSetup } from '../types';
+
+const thali = (q: number, p = 100) => ({ menuItemId: 'm', name: 'Thali', type: 'fixed' as const, isThali: true, quantity: q, unitPrice: p, amount: q * p, description: '' });
+const extra = (a: number, d = '') => ({ menuItemId: 'extra', name: 'Extra', type: 'custom' as const, isThali: false, quantity: 1, unitPrice: a, amount: a, description: d });
+const bill = (id: string, x: Partial<Order> = {}): Order => {
+  const items = x.items ?? [thali(1)], subtotal = items.reduce((s, i) => s + i.amount, 0);
+  return { id, billNo: id, orderNo: Number(id), date: '2026-12-02', time: '12:00:00', shift: 1, waiterId: 'w', waiterName: 'W', tableId: '', tableLabel: '', createdAt: '', status: 'billed',
+    priceCategory: 'nonac', items, subtotal, discount: 0, total: subtotal - (x.discount ?? 0), ...x } as Order;
+};
+const report = (orders: Order[], x: Partial<ShiftReport> = {}) => ({ date: '2026-12-02', shift: 1, summary: summarize(orders), openingCash: 0, expensesTotal: 0, nextOpening: 0, ...x }) as unknown as ShiftReport;
+const day = [bill('1', { items: [thali(2), extra(50)], payment: 'cash' }), bill('2', { items: [thali(3, 150), extra(20.5)], priceCategory: 'ac', payment: 'online' }), bill('3', { payment: 'cash' })];
+
+describe('shift report calculation', () => {
+  it('extras are separate: halls + extras = everything sold', () => {
+    const c = shiftCalc(report(day), DEFAULT_SHIFT_SETUP), v = Object.fromEntries(c.groups.flat().map((x) => [x.key, x.amount]));
+    expect(v).toMatchObject({ nonac: 300, ac: 450, extra: 70.5, online: 470.5, cash: 350 });
+    expect(v.nonac! + v.ac! + v.extra!).toBe(v.online! + v.cash!);
+    // discount bigger than the thali part, guest bill: extras never exceed what was billed
+    const d = shiftCalc(report([bill('1', { items: [thali(1), extra(50)], discount: 120 }), bill('2', { items: [extra(40)], guest: true, total: 0 })]), DEFAULT_SHIFT_SETUP);
+    expect(d.groups[0]!.filter((x) => ['nonac', 'extra'].includes(x.key)).map((x) => x.amount)).toEqual([0, 30]);
+  });
+  it('default: cash + opening − expenses − next opening', () => {
+    const c = shiftCalc(report(day, { openingCash: 500, expensesTotal: 120.25, nextOpening: 400 }), DEFAULT_SHIFT_SETUP);
+    expect(c.final).toBe(329.75);
+    expect(c.groups.map((g) => g.map((x) => x.op + x.key))).toEqual([['ac', 'nonac', 'extra'], ['+cash', 'online'], ['+opening', '-expenses', '-nextOpening']]);
+    const slip = shiftLines(report(day, { openingCash: 500, expensesTotal: 120.25, nextOpening: 400 }), { hotelName: 'H', footer: '', paperWidth: 58 } as Settings, 'now').map((l) => l.text).join('\n');
+    expect(slip).toMatch(/Orders +3\nTotal thalis +6\n-+\n +Thali AC \(3\).*450\n +Thali Non-AC \(3\).*300\n +Extras.*70\.50\n-+\n\+ Cash payment.*350\n +Online payment.*470\.50\n-+\n\+ Opening cash.*500\n- Expenses.*120\.25\n- Next shift opening.*400\n-+\nCASH IN HAND.*329\.75/);
+  });
+  it('admin setup decides what is shown, added and subtracted', () => {
+    const s: ShiftSetup = shiftSetup({ shiftReport: { rows: { ...DEFAULT_SHIFT_SETUP.rows, online: { show: true, op: '+' }, extra: { show: false, op: '-' }, opening: { show: false, op: '' } }, details: true } } as never);
+    const c = shiftCalc(report(day, { openingCash: 500 }), s);
+    expect(c.final).toBe(750); // a hidden row still counts
+    expect(c.groups.flat().map((x) => x.key)).not.toContain('extra');
+    expect(countsTwice(s)).toBe(false);
+    expect(countsTwice({ ...s, rows: { ...s.rows, nonac: { show: true, op: '+' } } })).toBe(true);
+  });
+  it('broken saved setup → defaults; a waiter gets the amount before expenses', () => {
+    expect(shiftSetup({ shiftReport: { rows: { cash: { show: 1, op: 'x' } } } } as never)).toEqual(DEFAULT_SHIFT_SETUP);
+    expect(Object.keys(shiftSetup(undefined).rows)).toEqual(SHIFT_ROWS);
+    const c = shiftCalc(report(day, { expensesTotal: null, nextOpening: null }), DEFAULT_SHIFT_SETUP);
+    expect(c.beforeExpenses).toBe(true); expect(c.groups[2]).toMatchObject([{ key: 'opening' }, { key: 'nextOpening', notSet: true }]);
+  });
+  it('extras and the print log survive bill changes in the stored day', () => {
+    let d = { ...daySummary(day), prints: { '1': [{ at: 'x', by: 'Owner' }] } };
+    d = applyToDay(d, day[0]!, { ...day[0]!, items: [thali(2)], subtotal: 200, total: 200 }) as typeof d;
+    expect(d.prints['1']).toHaveLength(1);
+    expect(d.shifts['1']!.byCategory.find((b) => b.key === 'nonac')!.extra).toBe(0);
+    expect(d.shifts['1']!.byCategory.find((b) => b.key === 'ac')!.extra).toBe(20.5);
+  });
+  it('expenses count in the chosen shift, older ones by time', () => {
+    expect([expenseShift({ time: '20:00', shift: 1 }), expenseShift({ time: '20:00' }), expenseShift({ time: '11:00', shift: 9 })]).toEqual([1, 2, 1]);
+    expect(withDayExtras(daySummary([]), [{ description: 'Milk', amount: 30, time: '20:00', shift: 1 }], []).expensesByShift).toEqual({ '1': 30 });
+    expect([nextShift('2026-12-31', 1), nextShift('2026-12-31', 2)]).toEqual([{ date: '2026-12-31', shift: 2 }, { date: '2027-01-01', shift: 1 }]);
+  });
+  it('several order numbers', () => expect(orderNumbers(' 12 7, 012  x9 7')).toEqual(['12', '7', '9']));
+});
+
+describe('merge / split bills', () => {
+  it('lowest order number stays, by number not text', () => expect(mergeKeeper([bill('10'), bill('9'), bill('11')]).id).toBe('9'));
+  it('adds items, discount and persons; mixed payments become unmarked', () => {
+    const m = mergeBills([bill('1', { payment: 'cash', persons: 2, discount: 10 }), bill('2', { items: [thali(2), extra(5)], payment: 'online', persons: 3 })]);
+    expect(m).toMatchObject({ subtotal: 305, discount: 10, total: 295, payment: null, persons: 5 });
+    expect(m.items.find((i) => i.isThali)!.quantity).toBe(3);
+    expect(mergeBills([bill('1', { payment: 'cash' }), bill('2', { payment: 'cash' })]).payment).toBe('cash');
+  });
+  it.each([[{ priceCategory: 'ac' }], [{ guest: true }], [{ parcel: true }]] as Partial<Order>[][])('refuses %o with a normal bill', (x) => {
+    expect(() => mergeBills([bill('1'), bill('2', x)])).toThrow();
+  });
+  it('split keeps the total and refuses an empty bill', () => {
+    const items = [thali(3), extra(25)], s = splitItems(items, [1, 1]);
+    expect([s.moved, s.left].map((xs) => xs.reduce((t, i) => t + i.amount, 0))).toEqual([125, 200]);
+    for (const bad of [[0, 0], [3, 1], [4, 0], [-1, 0], [1.5, 0]]) expect(() => splitItems(items, bad)).toThrow();
+  });
+});
+
+describe('APK update: admin gives only the link', () => {
+  const link = 'https://drive.google.com/file/d/1AbCdEfGhIjK_lm/view?usp=sharing';
+  it('always a higher version than before; bad links refused', () => {
+    expect(nextApkUpdate(` ${link} `, 0, new Date('2026-12-28T20:00:00Z'))).toMatchObject({ versionCode: APK_CODE, versionName: '29-12-2026', url: link });
+    expect(nextApkUpdate(link, 7)).toMatchObject({ versionCode: 8 });
+    for (const bad of ['', 'abc', 'http://a.b/x.apk', 'https://drive.google.com/drive/folders/1AbCdEfGhIjK_lm']) expect(typeof nextApkUpdate(bad)).toBe('string');
+  });
+  it('offered once per link, only to older apps', () => {
+    const u = { versionCode: 3, versionName: '1', url: link, notes: '' };
+    expect([isNewer(u, 2), isNewer(u, 3), isNewer(u, 2, link), isNewer(null, 1), isNewer(u, undefined)]).toEqual([true, false, false, false, false]);
+  });
+  it('Drive share link → direct download', () => {
+    expect(directDownload(link)).toBe('https://drive.usercontent.google.com/download?id=1AbCdEfGhIjK_lm&export=download&confirm=t');
+    expect(directDownload('https://example.com/app.apk')).toBe('https://example.com/app.apk');
+  });
+});
+
+describe('Paid line on the bill', () => {
+  it('size is set by the admin and always fits', () => {
+    const s = { hotelName: 'H', address: '', phone: '', gstin: '', footer: '', paperWidth: 58 } as Settings;
+    const paid = (payment?: 1 | 2 | 3) => receiptLines(bill('1', { payment: 'online' }), { ...s, ...(payment ? { printFont: { name: 2, order: 2, items: 2, total: 2, payment } } : {}) }).find((l) => /ONLINE/.test(l.text))!;
+    expect([!!paid(1).tall, !!paid(1).big]).toEqual([false, false]);
+    expect(paid(2).tall).toBe(true); expect(paid(3).big).toBe(true);
+    expect(paid(3).text.length).toBeLessThanOrEqual(columns(58) / 2);
+    expect(paid().tall || paid().big).toBe(true); // larger by default
+  });
+});

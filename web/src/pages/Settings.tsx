@@ -7,7 +7,9 @@ import { LanguagePicker } from '../components/LanguagePicker';
 import { PrinterStatus } from '../components/PrinterStatus';
 import { PrintStationCard } from '../components/PrintStation';
 import { AppUpdateCard } from '../components/AppUpdate';
+import { PublishApk } from '../components/PublishApk';
 import { DEFAULT_SETTINGS } from '../components/BillView';
+import { ShiftReportSetup } from '../components/ShiftReportSetup';
 import { Field, PageHeader, useUi } from '../components/ui';
 import { download, toJson, reportFileName } from '../exports';
 import { folderName, folderSupported, forgetFolder, pickFolder } from '../utils/saveFolder';
@@ -35,8 +37,9 @@ export function SettingsPage() {
       <Section title={t('station.title')}><PrintStationCard /></Section>
       <ReportFolder />
       <Section title={t('update.title')}><AppUpdateCard /></Section>
+      {isAdmin && <Section title={`📱 ${t('apk.publish')}`}><PublishApk /></Section>}
       <ChangePassword />
-      {isAdmin && <><HotelSettings /><ShiftTimesCard /><BillFont /><Retention /><DataManagement /><Logs /></>}
+      {isAdmin && <><HotelSettings /><ShiftTimesCard /><Section title={`🧾 ${t('srow.title')}`}><ShiftReportSetup /></Section><BillFont /><Retention /><DataManagement /><Logs /></>}
       <Section title={t('dev.about')}><DevCredit /></Section>
     </div>
   );
@@ -85,6 +88,7 @@ function ChangePassword() {
         <Field label={t('settings.current')}><input className="input" type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
         <Field label={t('settings.new')} hint="8+"><input className="input" type="password" autoComplete="new-password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
         <Field label={t('settings.confirmNew')}><input className="input" type="password" autoComplete="new-password" value={f.again} onChange={(e) => setF({ ...f, again: e.target.value })} /></Field>
+        <p className="mb-3 text-xs text-muted sm:col-span-3">ℹ️ {t('users.adminSees')}</p>
         <button className="btn-primary sm:col-span-3" disabled={!f.current || f.next.length < 8}>{t('common.save')}</button>
       </form>
     </Section>
@@ -98,7 +102,7 @@ function HotelSettings() {
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
   useEffect(() => { if (data) setS(data); }, [data]);
   const save = async () => {
-    const { printFont: _f, shiftTimes: _t, ...hotel } = s; // other sections save their own parts
+    const { printFont: _f, shiftTimes: _t, shiftReport: _r, ...hotel } = s; // other sections save their own parts
     try { await api('/settings', { method: 'PUT', body: hotel }); toast(t('common.saved'), 'success'); } catch (e) { toast(errorText(e), 'error'); }
   };
   const text = (k: keyof Settings, label: string, max: number) => (
@@ -167,7 +171,7 @@ const SAMPLE: Order = {
     { menuItemId: 'b', name: 'Water Bottle (1L)', type: 'fixed', isThali: false, quantity: 2, unitPrice: 20, amount: 40, description: '' },
   ],
 };
-const SIZE_KEYS = ['name', 'order', 'items', 'total'] as const;
+const SIZE_KEYS = ['name', 'order', 'items', 'total', 'payment'] as const;
 
 /** Admin: printed text size for each part of the bill (− / +), with a live preview of the slip. */
 function BillFont() {
