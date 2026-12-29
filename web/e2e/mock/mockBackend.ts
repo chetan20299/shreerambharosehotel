@@ -16,7 +16,7 @@ interface DB {
   menu: { categories: { id: string; name: string; active: boolean; sort: number }[]; items: (MenuItem & { categoryId: string; description: string; sort: number })[] };
   layout: { halls: Record<'ac' | 'nonac', { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] }> };
   status: Record<string, { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string; persons?: number; seatName?: string; group?: string }>;
-  cash: { date: string; shift: number; amount: number; byName: string }[];
+  cash: { date: string; shift: number; amount: number; byName: string }[]; adjust?: Record<string, number>;
   expenses: { id: string; description: string; amount: number; date: string; time: string; shift?: number; addedBy: string; addedByName: string }[];
   prints?: { date: string; shift: number; at: string; by: string }[];
   settings: Json;
@@ -150,9 +150,10 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const u = me(); const d = q.date ?? istToday(), sh = Number(q.shift) || 1;
     const os = db.orders.filter((o) => o.date === d && orderShift(o) === sh);
     const cash = (day: string, s: number) => db.cash.find((c) => c.date === day && c.shift === s)?.amount, nx = nextShift(d, sh);
-    return { date: d, shift: sh, summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, dayShifts: [...new Set(db.orders.filter((o) => o.date === d).map((o) => orderShift(o)))], expensesTotal: db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0),
+    return { date: d, shift: sh, summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, cashAdjust: db.adjust?.[`${d}_${sh}`] ?? 0, dayShifts: [...new Set(db.orders.filter((o) => o.date === d).map((o) => orderShift(o)))], expensesTotal: db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0),
       ...(u.role === 'admin' ? { prints: (db.prints ?? []).filter((p) => p.date === d && p.shift === sh) } : {}) };
   }
+  if (key === 'PUT /shift-report/adjust') { me(); (db.adjust ??= {})[`${b.date}_${b.shift}`] = Number(b.amount); return { ok: true }; }
   if (key === 'POST /shift-report/printed') { const u = me(); (db.prints ??= []).push({ date: String(b.date), shift: Number(b.shift), at: String(b.at), by: u.displayName }); return { ok: true }; }
   if (key === 'GET /monthly' || key === 'GET /history') {
     admin();

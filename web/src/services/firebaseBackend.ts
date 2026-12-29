@@ -388,7 +388,7 @@ async function compactDay(date: string) {
   const all = orders.docs.map(toOrder);
   // First close: totals recomputed from the bills. Already closed (a late offline bill / expense arrived):
   // bills were already added to the totals when saved, so only the new expenses / cash are added.
-  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.seqs ? { seqs: day.seqs, seqShift: day.seqShift } : {}), ...(day?.prints ? { prints: day.prints } : {}) } as DaySummary;
+  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.seqs ? { seqs: day.seqs, seqShift: day.seqShift } : {}), ...(day?.prints ? { prints: day.prints } : {}), ...(day?.cashAdjust ? { cashAdjust: day.cashAdjust } : {}) } as DaySummary;
   const next = withDayExtras(base, exps.docs.map((d) => d.data() as { description: string; amount: number; time: string; shift?: number }), cash.docs.map((d) => d.data() as { shift: number; amount: number }));
   // Unprinted bills of that day still holding a table: free the table.
   for (const o of all) if (o.tableId && o.status === 'confirmed') await freeTable(o.tableId, o.id).catch(() => undefined);
@@ -1164,7 +1164,16 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
     const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
     const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift)] ?? null;
-    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), ...(admin ? { prints: day?.prints?.[sk] ?? [] } : {}) };
+    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), ...(admin ? { prints: day?.prints?.[sk] ?? [] } : {}) };
+  }
+  // Round off of the cash in hand (+ / −), kept in the day record like the print log (1 write, no extra read). 0 removes it.
+  if (key === 'PUT /shift-report/adjust') {
+    await me();
+    const date = String(b.date ?? ''), shift = Number(b.shift), amount = Number(b.amount);
+    need(DATE.test(date) && validShift(shift), 'Invalid shift');
+    need(Number.isFinite(amount) && Math.abs(amount) <= 1_000_000 && Math.abs(Math.round(amount * 100) - amount * 100) < 1e-6, 'Enter an amount between ₹0 and ₹10,00,000');
+    await updateDoc(dayRef(date), { [`cashAdjust.${shift}`]: amount });
+    return { ok: true };
   }
   // A shift report was printed: noted in the day record (1 write), so the admin sees when and by whom.
   if (key === 'POST /shift-report/printed') {

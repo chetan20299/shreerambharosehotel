@@ -131,6 +131,7 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
     ...sum('TOTAL (+)', calc.sum, { bold: true, tall: true }),
     ...minus!.flatMap(line),
     hr,
+    ...(calc.adjust ? [...sum('  Calculated cash', calc.counted, { tall: true }), ...sum(`${calc.adjust < 0 ? '-' : '+'} Round off`, Math.abs(calc.adjust), { tall: true })] : []),
     ...sum('CASH IN HAND', calc.final, { bold: true, tall: true }),
     // Shown only: this money was never taken, so it is in no sum above.
     ...(info!.length ? [hr, { text: 'NOT IN CASH', bold: true }, ...info!.flatMap(line)] : []),

@@ -246,6 +246,7 @@ await must('/opening-cash', { method: 'PUT', body: { date: tomorrow, shift: 1, a
 await must('/opening-cash', { method: 'PUT', body: { ...next, amount: 400 } }); // last: in Shift 2 this is the same record as the line above
 await denied('/opening-cash', 'PUT', { date: tomorrow, shift: 2, amount: 500 }, 400);
 const printedAt = new Date().toISOString();
+await must('/shift-report/adjust', { method: 'PUT', body: { date, shift, amount: -7.35 } }); await denied('/shift-report/adjust', 'PUT', { date, shift, amount: 'x' }, 400); // waiter rounds the cash in hand
 await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: printedAt } });
 const wr = await shiftNow();
 assert.deepEqual([wr.nextOpening, wr.expensesTotal, wr.prints], [400, 30.5, undefined]); // a waiter sees the shift's expenses (the POS prints the report), not the print log
@@ -254,6 +255,7 @@ await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: p
 await order([small(1)]); // a later bill must not wipe the print log
 const ar = await shiftNow();
 assert.deepEqual([ar.nextOpening, ar.expensesTotal, ar.prints], [400, 30.5, [{ at: printedAt, by: 'Ramesh' }, { at: printedAt, by: 'Owner' }]]);
+assert.equal(ar.cashAdjust, -7.35, 'round off survives new bills');
 const ex = ar.summary.byCategory.find((c) => c.key === 'nonac').extra;
 assert.equal(ex, 35, 'extras (15 + 20) are counted separately');
 step('shift report: chosen-shift expense, next opening cash, extras, print log (admin only, survives new bills)');
@@ -289,7 +291,7 @@ assert.equal((await fetch(dayUrl, { method: 'PATCH', headers: adminDb, body: JSO
 const adds = (m) => ['cash', 'online'].every((k) => Math.abs(m.byCategory.reduce((t, c) => t + (c[k] ?? 0), 0) - m[`${k}Amount`]) < 0.001);
 assert.ok(adds(ref.summary), JSON.stringify([ref.summary.cashAmount, ref.summary.onlineAmount, ref.summary.byCategory]));
 const healed = await shiftNow(), after = await (await fetch(dayUrl, { headers: adminDb })).json();
-assert.ok(adds(healed.summary)); assert.deepEqual(healed.summary.byCategory, ref.summary.byCategory); assert.deepEqual([healed.summary.totalAmount, healed.prints], [ref.summary.totalAmount, ref.prints]);
+assert.ok(adds(healed.summary)); assert.deepEqual(healed.summary.byCategory, ref.summary.byCategory); assert.deepEqual([healed.summary.totalAmount, healed.prints, healed.cashAdjust], [ref.summary.totalAmount, ref.prints, -7.35]);
 assert.match(JSON.stringify(after.fields), /thalisOnline/); assert.deepEqual(after.fields.seq, saved.fields.seq);
 step('a day saved without the cash / online split is counted again for the admin; print log and order numbers stay');
 

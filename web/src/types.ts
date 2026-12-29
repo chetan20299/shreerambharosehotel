@@ -105,6 +105,8 @@ export interface ShiftReport {
   dayShifts?: number[];
   /** Opening cash of the shift after this one; null = not entered yet. */
   nextOpening?: number | null;
+  /** Round off of the cash in hand: added (+) or taken off (−); 0 = none. */
+  cashAdjust?: number;
   /** Each time this report was printed (admin only). */
   prints?: { at: string; by: string }[];
 }

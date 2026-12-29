@@ -47,6 +47,8 @@ describe('shift report calculation', () => {
     expect(shiftSetup({ shiftReport: { rows: { cash: { show: 1, op: 'x' } } } } as never)).toEqual(DEFAULT_SHIFT_SETUP);
     expect(Object.keys(shiftSetup(undefined).rows)).toEqual(SHIFT_ROWS);
     expect(shiftSetup({ shiftReport: { rows: { extra: { show: false, op: '' } } } } as never).rows).toMatchObject({ extraCash: { show: false }, extraOnline: { show: false }, acCash: { show: true } });
+    const base = shiftCalc(report(day), DEFAULT_SHIFT_SETUP), less = shiftCalc(report(day, { cashAdjust: -0.35 }), DEFAULT_SHIFT_SETUP);
+    expect([base.adjust, less.counted, less.adjust]).toEqual([0, base.final, -0.35]); expect(less.final).toBeCloseTo(base.final - 0.35, 5);
     expect(shiftCalc(report(day, { nextOpening: null }), DEFAULT_SHIFT_SETUP).groups[4]).toMatchObject([{ key: 'expenses' }, { key: 'nextOpening', notSet: true }]);
     const s = shiftSetup({ shiftReport: { rows: { guest: { show: true, op: '+' }, discount: { show: false, op: '-' } } } } as never); expect(s.rows).toMatchObject({ guest: { show: true, op: '' }, discount: { show: false, op: '' } });
   });

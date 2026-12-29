@@ -61,7 +61,10 @@ export function shiftCalc(r: ShiftReport, setup: ShiftSetup) {
     groups: GROUPS.map((g) => all.filter((x) => x.show && g.includes(x.key))),
     /** Everything added (default: cash + opening). */
     sum: total('+') / 100,
-    final: (total('+') - total('-')) / 100,
+    /** Cash in hand as calculated, then the round off (+ / −) and the final amount. */
+    counted: (total('+') - total('-')) / 100,
+    adjust: p(r.cashAdjust) / 100,
+    final: (total('+') - total('-') + p(r.cashAdjust)) / 100,
     /** Bills from before the cash / online split was kept: the thali and extra rows are not complete. */
     splitMissing: !paidSplitOk({ cashAmount: m.cashAmount ?? 0, onlineAmount: m.onlineAmount ?? 0, byCategory: m.byCategory }),
   };

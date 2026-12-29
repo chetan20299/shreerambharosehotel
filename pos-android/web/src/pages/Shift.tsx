@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
@@ -8,6 +8,7 @@ import { ShiftPick } from '../components/ShiftPick';
 import { ExpenseForm } from '../components/ExpenseForm';
 import { Amount } from '../components/Amount';
 import { ShiftPayments } from '../components/ShiftPayments';
+import { CashAdjust } from '../components/CashAdjust';
 import { OpeningCashCard } from '../components/OpeningCash';
 import { PrinterHelp, PrinterStatus, printerErrorKey } from '../components/PrinterStatus';
 import { nativeBridge } from '../printing/native';
@@ -120,7 +121,7 @@ export default function ShiftPage() {
               <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="font-bold text-secondary"><Amount n={data.summary.onlineAmount ?? 0} /></div></div>
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
-            {calc && <CashTable calc={calc} summary={data.summary} />}
+            {calc && <CashTable calc={calc} summary={data.summary}>{!empty && <CashAdjust key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
             {isAdmin && (
               <div className="card p-3 text-sm" data-testid="shift-prints">
                 <div className="font-semibold">🖨️ {t('shift.printLog')}</div>
@@ -155,7 +156,7 @@ export default function ShiftPage() {
 }
 
 /** The same rows and sums as on the slip, in the chosen language. */
-function CashTable({ calc, summary }: { calc: ReturnType<typeof shiftCalc>; summary: ShiftReport['summary'] }) {
+function CashTable({ calc, summary, children }: { calc: ReturnType<typeof shiftCalc>; summary: ShiftReport['summary']; /** The round-off button. */ children?: ReactNode }) {
   const { t } = useI18n();
   const row = (x: ShiftRow) => (
     <div key={x.key} className="flex items-baseline justify-between gap-3 py-1.5" data-testid={`cash-row-${x.key}`}>
@@ -170,7 +171,12 @@ function CashTable({ calc, summary }: { calc: ReturnType<typeof shiftCalc>; summ
         <div key={l} className="flex justify-between gap-3 py-1 font-bold"><span>{l}</span><span className="tabular-nums">{v}</span></div>))}
       {calc.groups.slice(0, 5).map((g, i) => (g.length > 0 || i === 3) && <div key={i} className={i === 4 ? '' : 'border-t-2 border-dashed border-ink/30'}>{g.map(row)}
         {i === 3 && <div className="flex justify-between gap-3 border-y border-ink/30 py-1.5 font-bold"><span>{t('shift.sum')}</span><span className="tabular-nums" data-testid="cash-sum">{inr(calc.sum)}</span></div>}</div>)}
+      {calc.adjust !== 0 && <div className="border-t-2 border-dashed border-ink/30">
+        <div className="flex justify-between gap-3 py-1.5"><span className="ml-[1.125rem]">{t('adjust.before')}</span><b className="shrink-0 tabular-nums" data-testid="cash-counted">{inr(calc.counted)}</b></div>
+        <div className="flex justify-between gap-3 py-1.5" data-testid="cash-row-adjust"><span><b aria-hidden className={`mr-1.5 inline-block w-3 text-center ${calc.adjust < 0 ? 'text-error' : 'text-success'}`}>{calc.adjust < 0 ? '−' : '+'}</b>{t('adjust.title')}</span><b className="shrink-0 tabular-nums">{inr(Math.abs(calc.adjust))}</b></div>
+      </div>}
       <div className="mt-1 flex justify-between gap-3 rounded-xl bg-primary px-3 py-2 text-lg font-bold text-white"><span>{t('shift.cashInHand')}</span><span className="tabular-nums" data-testid="cash-final">{inr(calc.final)}</span></div>
+      {children}
       {calc.groups[5]!.length > 0 && <div className="mt-2 rounded-xl bg-bg px-3 py-1" data-testid="cash-info"><div className="pt-1 text-xs font-semibold text-muted">{t('shift.notInCash')}</div>{calc.groups[5]!.map(row)}</div>}
       {calc.splitMissing && <p className="mt-1 text-xs font-semibold text-warning" role="status" data-testid="split-missing">⚠️ {t('shift.splitMissing')}</p>}
     </section>

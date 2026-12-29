@@ -358,7 +358,7 @@ export type PeriodSummary = Summary & {
   openingCash?: number; openingCashByShift?: Partial<Record<ShiftKey, number>>;
 };
 /** dailyStats document: the whole day, one summary per shift (shift report for waiters) and per hall. */
-export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>> } & OrderCounters;
+export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>>; /** Round off added to (+) or taken off (−) the shift's cash in hand. */ cashAdjust?: Partial<Record<ShiftKey, number>> } & OrderCounters;
 /** Last order number given out: per shift (`seqs`), and the very last one (`seq`, in shift `seqShift`). */
 export interface OrderCounters { seq?: number; seqShift?: Shift; seqs?: Partial<Record<ShiftKey, number>> }
 /**
@@ -411,7 +411,7 @@ export function applyToDay(day: Partial<DaySummary> | undefined, before: Order |
     const a = after && hallOf(after) === h ? after : null;
     if (b || a) halls[h] = step(halls[h], b, a);
   }
-  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift, prints: day?.prints };
+  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift, prints: day?.prints, cashAdjust: day?.cashAdjust };
   return { ...step(day as Summary | undefined, before, after), shifts, halls, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== undefined)) };
 }
 
