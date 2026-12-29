@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { ShiftNotice } from '../components/ShiftNotice';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n, type Key } from '../i18n';
@@ -249,7 +250,7 @@ export function AppLayout() {
       </header>
 
       {/* Bottom padding = bottom bar + breathing room, so the last item of every screen can be scrolled into view. */}
-      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><Outlet /></main>
+      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><ShiftNotice /><Outlet /></main>
 
       {/* ===== Bottom bar (phones): docked to the bottom edge, full width, "New order" in the centre ===== */}
       {!focusMode && (

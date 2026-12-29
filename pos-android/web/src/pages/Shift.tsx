@@ -6,6 +6,7 @@ import { SlipPreview } from '../components/SlipPreview';
 import { DateStepper } from '../components/DateStepper';
 import { ShiftPick } from '../components/ShiftPick';
 import { ExpenseForm } from '../components/ExpenseForm';
+import { Amount } from '../components/Amount';
 import { ShiftPayments } from '../components/ShiftPayments';
 import { OpeningCashCard } from '../components/OpeningCash';
 import { PrinterHelp, PrinterStatus, printerErrorKey } from '../components/PrinterStatus';
@@ -18,7 +19,7 @@ import { linesText, shiftLines } from '../printing/receipt';
 import { reportPdf, shareOrDownload, shiftReportModel, whatsappText, HOTEL, type ReportModel } from '../exports';
 import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
-import { currentShift, reportName, type Shift } from '../utils/shift';
+import { reportName, reportShift, shiftLabel, type Shift } from '../utils/shift';
 import { shiftCalc, shiftSetup, type ShiftRow } from '../utils/shiftReport';
 import { nextShift } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
@@ -38,8 +39,9 @@ export default function ShiftPage() {
   const { toast, errorText } = useUi();
   const isAdmin = useAuth().user?.role === 'admin';
   const printer = usePrinter();
-  const [date, setDate] = useState(istToday());
-  const [shift, setShift] = useState<Shift>(currentShift());
+  const [first] = useState(reportShift); // between shifts: the one that just ended, ready to close
+  const [date, setDate] = useState(first.date);
+  const [shift, setShift] = useState<Shift>(first.shift);
   const { data, loading, error, reload } = useApi<ShiftReport>('/shift-report', { date, shift: String(shift) });
   const settings = useApi<Settings>('/settings', undefined, { cache: true }).data ?? DEFAULT_SETTINGS;
   const [busy, setBusy] = useState('');
@@ -75,7 +77,7 @@ export default function ShiftPage() {
   const share = async () => {
     setBusy('share');
     try {
-      const r = await shareOrDownload(await pdf(), reportName(shift), `${HOTEL} - Shift ${shift} ${date}`);
+      const r = await shareOrDownload(await pdf(), reportName(shift), `${HOTEL} - ${shiftLabel(shift)} ${date}`);
       if (r !== 'cancelled') toast(r === 'shared' ? t('bill.shared') : t('bill.downloaded'), 'success');
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(''); }
   };
@@ -93,7 +95,7 @@ export default function ShiftPage() {
       <PageHeader title={t('shift.title')} />
       <div className="card p-3 grid gap-3 lg:grid-cols-2 items-start">
         <DateStepper label={t('common.date')} value={date} onChange={setDate} testId="shift-date" />
-        <ShiftPick value={shift} onChange={setShift} />
+        <ShiftPick value={shift} onChange={setShift} also={[shift, ...(data?.dayShifts ?? [])]} />
       </div>
 
       {/* Side by side: opening cash (added to the cash in hand) and closing cash = what stays for the next shift (taken off) */}
@@ -102,20 +104,20 @@ export default function ShiftPage() {
         {after.date >= istToday() && <OpeningCashCard key={`n-${date}-${shift}`} date={after.date} shift={after.shift} closing testId="next-cash" onSaved={() => void reload(true)} />}
       </div>
 
-      {/* Closing step 1: mark the Online bills (rest = Cash); step 2: the report below */}
-      <ShiftPayments date={date} shift={shift} onSaved={() => void reload(true)} />
-
-      {/* Step 2: this shift's expenses (they come off the cash in hand) */}
+      {/* This shift's expenses (they come off the cash in hand) */}
       <ExpenseForm key={`e-${date}-${shift}`} fixed={{ date, shift }} onSaved={() => void reload(true)} />
+
+      {/* Closing: which bills were paid online / in cash; the report is below */}
+      <ShiftPayments date={date} shift={shift} onSaved={() => void reload(true)} />
 
       {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : data && (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">
           <div className="space-y-3 order-2 md:order-1">
             <div className="grid grid-cols-2 gap-2">
               <div className="card p-3"><div className="text-sm text-muted">{t('dash.thalis')}</div><div className="text-2xl font-bold tabular-nums">{data.summary.thaliCount}</div></div>
-              <div className="card p-3"><div className="text-sm text-muted">{t('reports.collection')}</div><div className="text-2xl font-bold tabular-nums text-primary">{inr(data.summary.totalAmount)}</div></div>
-              <div className="card p-3"><div className="text-sm text-muted">💵 {t('pay.cash')}</div><div className="text-xl font-bold tabular-nums text-success">{inr(data.summary.cashAmount ?? 0)}</div></div>
-              <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="text-xl font-bold tabular-nums text-secondary">{inr(data.summary.onlineAmount ?? 0)}</div></div>
+              <div className="card p-3"><div className="text-sm text-muted">{t('reports.collection')}</div><div className="font-bold text-primary"><Amount n={data.summary.totalAmount} /></div></div>
+              <div className="card p-3"><div className="text-sm text-muted">💵 {t('pay.cash')}</div><div className="font-bold text-success"><Amount n={data.summary.cashAmount ?? 0} /></div></div>
+              <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="font-bold text-secondary"><Amount n={data.summary.onlineAmount ?? 0} /></div></div>
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
             {calc && <CashTable calc={calc} summary={data.summary} />}
@@ -126,7 +128,6 @@ export default function ShiftPage() {
                   : <p className="text-muted">{t('shift.notPrinted')}</p>}
               </div>
             )}
-            {data.expensesTotal == null && <p className="text-xs text-muted">{t('shift.noExpenses')}</p>}
             {!rawbt && printer.status !== 'connected' && printer.status !== 'unsupported' && <PrinterStatus variant="card" />}
             <button className="btn-primary w-full !min-h-14 text-lg" disabled={!!busy || empty || (!rawbt && printer.status === 'unsupported')} onClick={print} data-testid="shift-print">
               {busy === 'print' ? <Spinner /> : '🖨️'} {t('shift.print')}</button>
@@ -158,7 +159,7 @@ function CashTable({ calc, summary }: { calc: ReturnType<typeof shiftCalc>; summ
   const { t } = useI18n();
   const row = (x: ShiftRow) => (
     <div key={x.key} className="flex items-baseline justify-between gap-3 py-1.5" data-testid={`cash-row-${x.key}`}>
-      <span className="min-w-0"><b aria-hidden className={`mr-1.5 inline-block w-3 text-center ${x.op === '-' ? 'text-error' : 'text-success'}`}>{x.op === '-' ? '−' : x.op}</b>{t(`srow.${x.key}`)}{x.thalis !== undefined && <span className="text-muted"> · 🍽️ {x.thalis}</span>}</span>
+      <span className="min-w-0"><b aria-hidden className={`mr-1.5 inline-block w-3 text-center ${x.op === '-' ? 'text-error' : 'text-success'}`}>{x.op === '-' ? '−' : x.op}</b>{t(`srow.${x.key}`)}{x.thalis !== undefined && <span className="text-muted"> · 🍽️ {x.thalis}</span>}{x.bills !== undefined && <span className="text-muted"> · 🧾 {x.bills}</span>}</span>
       <b className="shrink-0 tabular-nums">{x.notSet ? <span className="font-semibold text-warning">{t('cash.notSet')}</span> : inr(x.amount)}</b>
     </div>
   );
@@ -167,11 +168,11 @@ function CashTable({ calc, summary }: { calc: ReturnType<typeof shiftCalc>; summ
       <h2 className="mb-1 font-bold">🗄️ {t('shift.cashTitle')}</h2>
       {[[t('dash.orders'), summary.orderCount], [t('shift.totalThalis'), summary.thaliCount]].map(([l, v]) => (
         <div key={l} className="flex justify-between gap-3 py-1 font-bold"><span>{l}</span><span className="tabular-nums">{v}</span></div>))}
-      {calc.groups.map((g, i) => (g.length > 0 || i === 3) && <div key={i} className={i === 4 ? '' : 'border-t-2 border-dashed border-ink/30'}>{g.map(row)}
+      {calc.groups.slice(0, 5).map((g, i) => (g.length > 0 || i === 3) && <div key={i} className={i === 4 ? '' : 'border-t-2 border-dashed border-ink/30'}>{g.map(row)}
         {i === 3 && <div className="flex justify-between gap-3 border-y border-ink/30 py-1.5 font-bold"><span>{t('shift.sum')}</span><span className="tabular-nums" data-testid="cash-sum">{inr(calc.sum)}</span></div>}</div>)}
       <div className="mt-1 flex justify-between gap-3 rounded-xl bg-primary px-3 py-2 text-lg font-bold text-white"><span>{t('shift.cashInHand')}</span><span className="tabular-nums" data-testid="cash-final">{inr(calc.final)}</span></div>
+      {calc.groups[5]!.length > 0 && <div className="mt-2 rounded-xl bg-bg px-3 py-1" data-testid="cash-info"><div className="pt-1 text-xs font-semibold text-muted">{t('shift.notInCash')}</div>{calc.groups[5]!.map(row)}</div>}
       {calc.splitMissing && <p className="mt-1 text-xs font-semibold text-warning" role="status" data-testid="split-missing">⚠️ {t('shift.splitMissing')}</p>}
-      {calc.beforeExpenses && <p className="mt-1 text-xs text-muted">{t('shift.beforeExpenses')}</p>}
     </section>
   );
 }

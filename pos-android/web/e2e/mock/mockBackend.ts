@@ -3,7 +3,7 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShiftTimes, setShiftTimes, shiftTimes, type MenuItem, type Order } from '../../../functions/src/orders';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, addDays } from '../../../functions/src/time';
 const istToday = () => bizToday();
 import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
@@ -17,7 +17,7 @@ interface DB {
   layout: { halls: Record<'ac' | 'nonac', { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] }> };
   status: Record<string, { orderId: string; orderNo: number; waiterId: string; waiterName: string; since: string; persons?: number; seatName?: string; group?: string }>;
   cash: { date: string; shift: number; amount: number; byName: string }[];
-  expenses: { id: string; description: string; amount: number; date: string; time: string; shift?: 1 | 2; addedBy: string; addedByName: string }[];
+  expenses: { id: string; description: string; amount: number; date: string; time: string; shift?: number; addedBy: string; addedByName: string }[];
   prints?: { date: string; shift: number; at: string; by: string }[];
   settings: Json;
 }
@@ -118,8 +118,8 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (x && method === 'DELETE') { if (admin().id === x[1]) fail(400, 'You cannot delete your own account'); db.users = db.users.filter((v) => v.id !== x![1]); return { ok: true }; }
   if (key === 'GET /users') { admin(); return db.users; }
   if (key === 'GET /menu') { const u = me(); return u.role === 'admin' ? db.menu : { categories: db.menu.categories.filter((c) => c.active), items: db.menu.items.filter((i) => db.menu.categories.find((c) => c.id === i.categoryId)?.active) }; }
-  if (key === 'GET /settings') { setShiftTimes(db.settings.shiftTimes); return { ...db.settings, shiftTimes: shiftTimes() }; }
-  if (key === 'PUT /settings') { admin(); const n = { ...db.settings, ...b }; if (b.shiftTimes !== undefined) n.shiftTimes = checkShiftTimes(b.shiftTimes) ?? fail(400, 'Check the shift times'); db.settings = n; setShiftTimes(n.shiftTimes); return n; }
+  if (key === 'GET /settings') { setShifts(db.settings.shifts); return { ...db.settings, shifts: shifts() }; }
+  if (key === 'PUT /settings') { admin(); const n = { ...db.settings, ...b }; if (b.shifts !== undefined) n.shifts = checkShifts(b.shifts) ?? fail(400, 'Check the shift times'); db.settings = n; setShifts(n.shifts); return n; }
   if (key === 'GET /tables') { me(); return { layout: db.layout, status: db.status }; }
   if (key === 'PUT /layout') { admin(); db.layout = b as DB['layout']; return b; }
   if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { const oid = db.status[x[1]!]?.orderId; for (const k of Object.keys(db.status)) if (k === x[1] || (b.orderId && db.status[k]!.orderId === b.orderId && oid === b.orderId)) delete db.status[k]; const fo = db.orders.find((v) => v.id === b.orderId && v.status === 'confirmed' && !v.printCount); if (fo) { fo.freedAt = new Date().toISOString(); fo.freedByName = me().displayName; } return { ok: true }; }
@@ -147,10 +147,10 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
       expensesTotal: ex.reduce((s, e) => s + e.amount, 0), expenseItems: ex.map((e) => ({ name: e.description, amount: e.amount })) };
   }
   if (key === 'GET /shift-report') {
-    const u = me(); const d = q.date ?? istToday(), sh = q.shift === '2' ? 2 : 1;
+    const u = me(); const d = q.date ?? istToday(), sh = Number(q.shift) || 1;
     const os = db.orders.filter((o) => o.date === d && orderShift(o) === sh);
     const cash = (day: string, s: number) => db.cash.find((c) => c.date === day && c.shift === s)?.amount, nx = nextShift(d, sh);
-    return { date: d, shift: sh, summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, expensesTotal: u.role === 'admin' ? db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0) : null,
+    return { date: d, shift: sh, summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, dayShifts: [...new Set(db.orders.filter((o) => o.date === d).map((o) => orderShift(o)))], expensesTotal: db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0),
       ...(u.role === 'admin' ? { prints: (db.prints ?? []).filter((p) => p.date === d && p.shift === sh) } : {}) };
   }
   if (key === 'POST /shift-report/printed') { const u = me(); (db.prints ??= []).push({ date: String(b.date), shift: Number(b.shift), at: String(b.at), by: u.displayName }); return { ok: true }; }
@@ -173,7 +173,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /backups') { admin(); return [{ name: 'monthly_2026-10_backup.json', size: 20480, created: new Date().toISOString() }]; }
   if (key === 'GET /print-station') return { station: null, pending: 0 };
   if (key === 'POST /orders') {
-    const u = me(); const hall = b.hall === 'ac' ? 'ac' : 'nonac'; const biz = bizNow(); const picked = biz.inShift ? undefined : biz.choices.find((c) => c.date === String(b.date) && c.shift === Number(b.shift)); const { date: d, shift } = picked ?? biz, time = biz.time;
+    const u = me(); const hall = b.hall === 'ac' ? 'ac' : 'nonac'; const { date: d, shift, time } = bizNow();
     const tb = db.layout.halls[hall].tables.find((t) => t.id === b.tableId);
     const taken = tb ? Object.keys(db.status).filter((k) => k === tb.id || k.startsWith(`${tb.id}__`)) : [];
     const seat = b.split && tb ? [...'ABCDEFGH'.slice(0, tb.seats)].find((l) => !taken.includes(l === 'A' ? tb.id : `${tb.id}__${l}`)) ?? fail(409, 'All parts in use') : 'A';

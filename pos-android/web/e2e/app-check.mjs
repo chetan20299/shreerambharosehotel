@@ -51,9 +51,9 @@ async function session(ua, user, { app = false, w = 360 } = {}) {
 }
 async function newOrder(page) {
   await page.goto(`${APP}/new`); await page.getByTestId('hall-nonac').click(); await page.getByTestId('no-table').click();
+  await page.waitForTimeout(400); if (await page.getByTestId('ask-shift').isVisible()) await page.getByTestId('ask-shift-ok').click(); // no shift running now
   const full = page.getByTestId('menu-thali-full'); await full.getByRole('button', { name: '+' }).click(); await full.getByRole('button', { name: '+' }).click();
   await page.locator('button.btn-primary.px-6').click();
-  if (await page.getByTestId('ask-shift').isVisible().catch(() => false)) await page.locator('[data-testid^=ask-shift-]').first().click();
   await page.getByTestId('confirm-order').click(); await page.waitForURL(/\/orders\/[0-9a-f-]{36}/);
 }
 
@@ -68,7 +68,7 @@ async function newOrder(page) {
   await page.screenshot({ path: OUT + 'setup-dialog.png' });
   await page.getByTestId('setup-printer').click();
   await page.locator('[data-testid=setup-row-printer][data-ok=true]').waitFor();
-  await page.getByTestId('setup-later').click(); await page.getByTestId('app-setup').waitFor({ state: 'detached' });
+  await page.getByTestId('setup-later').click(); await page.getByTestId('app-setup').waitFor({ state: 'detached' }); await page.waitForTimeout(300); // the closed dialog steps back in history
   assert.equal(await page.getByTestId('printer-pill').getAttribute('aria-label'), 'Built-in printer');
   ok('app: setup dialog after login, Choose printer → built-in printer chosen, header pill green with its name');
 

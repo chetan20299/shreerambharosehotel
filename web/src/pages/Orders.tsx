@@ -10,7 +10,7 @@ import { BillView } from '../components/BillView';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { PROVISIONAL } from '../printing/receipt';
 import { inr, ampm, istToday } from '../utils/format';
-import { orderShift } from '../utils/shift';
+import { dmy, orderShiftName, soldOn } from '../utils/shift';
 import type { Order, Summary } from '../types';
 import { freedUnprinted } from '../types';
 
@@ -178,7 +178,7 @@ export function OrdersPage() {
                         {o.guest ? `🎁 ${o.guestName || t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
                     </div>
                   </div>
-                  <div className="mt-2 text-sm sm:text-base font-semibold text-muted tabular-nums" data-testid="order-when">🕒 {o.date.split('-').reverse().join('-')} · {t('shift.name', { n: orderShift(o) })} · {ampm(o.time)}</div>
+                  <div className="mt-2 text-sm sm:text-base font-semibold text-muted tabular-nums" data-testid="order-when">🕒 {dmy(soldOn(o))} · {orderShiftName(t, o)} · {ampm(o.time)}</div>
                   {(freedUnprinted(o) || o.seatName || o.conflict) && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       {freedUnprinted(o) && <span className="chip bg-error text-white text-sm font-bold !py-0.5" data-testid="freed-unprinted">⚠️ {t('bill.freedShort')}</span>}

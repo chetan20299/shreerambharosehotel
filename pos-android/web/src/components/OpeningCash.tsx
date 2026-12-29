@@ -3,18 +3,19 @@ import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Modal, Spinner, useUi } from './ui';
-import { inr, istToday } from '../utils/format';
-import { currentShift } from '../utils/shift';
+import { istToday } from '../utils/format';
+import { Amount } from './Amount';
+import { currentShift, shiftIcon, shiftName } from '../utils/shift';
 
 type Cash = { entries: { date: string; shift: number; amount: number; byName: string }[]; total: number };
 export const validMoney = (v: string, min = 0) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) >= min && Number(v) <= 1_000_000;
 
 /** Morning / shift start: cash kept at the counter for giving change. Counted in "Cash in counter", never as income. */
 /** Opening cash of one shift (default: today, current shift). `closing`: the same record of the next shift = the cash this shift leaves. Side by side on the Shift report. */
-export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, closing = false, testId = 'opening-cash' }: { date?: string; shift?: 1 | 2; onSaved?: () => void; closing?: boolean; testId?: string }) {
+export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, closing = false, testId = 'opening-cash' }: { date?: string; shift?: number; onSaved?: () => void; closing?: boolean; testId?: string }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
-  const today = date, title = t(closing ? 'cash.next' : 'cash.title', { shift });
+  const today = date, head = t(closing ? 'cash.closing' : 'cash.opening'), sub = closing ? t('cash.forShift', { shift: shiftName(t, shift) }) : shiftName(t, shift), title = `${head} · ${sub}`;
   const { data, reload } = useApi<Cash>('/opening-cash', { from: today, to: today }, { cache: true });
   const cur = data?.entries.find((e) => e.shift === shift);
   const [edit, setEdit] = useState<string | null>(null);
@@ -29,9 +30,11 @@ export function OpeningCashCard({ date = istToday(), shift = currentShift(), onS
   return (
     <div className={`card p-3 flex min-w-0 flex-col gap-2 ${cur ? '' : 'border-warning bg-accent-soft/40'}`} data-testid={testId}>
       <div className="flex-1 min-w-0 leading-snug">
-        <div className="text-sm font-semibold text-muted">{closing ? '🌙' : '☀️'} {title}</div>
-        <div className={`mt-1 font-bold tabular-nums [overflow-wrap:anywhere] ${cur ? 'text-xl' : 'text-base'}`}>{cur ? inr(cur.amount) : t('cash.notSet')}</div>
-        {cur && <div className="text-xs text-muted [overflow-wrap:anywhere]">{t('cash.by', { name: cur.byName })}</div>}
+        {/* One line each on every phone: what it is, which shift, the amount, who */}
+        <div className="truncate text-[13px] font-bold min-[400px]:text-sm sm:text-base">{head}</div>
+        <div className="truncate text-xs font-semibold text-muted">{shiftIcon(shift)} {sub}</div>
+        <div className="mt-1 truncate font-bold">{cur ? <Amount n={cur.amount} /> : <span className="text-sm text-warning">{t('cash.notSet')}</span>}</div>
+        {cur && <div className="truncate text-xs text-muted">{t('cash.by', { name: cur.byName })}</div>}
       </div>
       <button className={`w-full !px-2 !min-h-11 ${cur ? 'btn-ghost bg-white' : 'btn-primary'}`} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid={`${testId}-edit`}>
         {cur ? `✏️ ${t('common.edit')}` : `＋ ${t('cash.add')}`}</button>

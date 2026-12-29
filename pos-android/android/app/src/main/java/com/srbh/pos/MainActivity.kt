@@ -46,6 +46,12 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // First start after an update: before the web view exists, delete every file it kept from the old version
+        // (page cache, compiled scripts, service workers, the open page). Login, unsent orders and the printer stay.
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+        val updated = prefs.getLong("installed", 0L) != installed
+        if (updated) forgetOldVersion()
         printers = Printers(this).apply { bind() }
         updater = Updater(this)
         web = WebView(this).apply { setBackgroundColor(0xFFFBF6EE.toInt()) } // cream while the page loads (no white flash)
@@ -67,13 +73,14 @@ class MainActivity : Activity() {
                 loader.shouldInterceptRequest(request.url)
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = openOutside(request.url.toString())
         }
-        // First start after an update: drop the web view's copy of the old app files and its saved page, start fresh.
-        // (Login, offline orders and the chosen printer are kept: they are not in that cache.)
-        val prefs = getSharedPreferences("app", MODE_PRIVATE)
-        val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
-        val updated = prefs.getLong("installed", 0L) != installed
         if (updated) { web.clearCache(true); prefs.edit().putLong("installed", installed).apply() }
         if (state == null || updated) web.loadUrl("https://$HOST/") else web.restoreState(state)
+    }
+
+    private fun forgetOldVersion() {
+        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        val data = File(dataDir, "app_webview")
+        for (dir in listOf(data, File(data, "Default"))) for (n in OLD_FILES) File(dir, n).deleteRecursively()
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.saveState(out) }
@@ -167,7 +174,9 @@ class MainActivity : Activity() {
                 if (p.substringAfterLast('/').contains('.')) null else try { file("index.html") } catch (e: FileNotFoundException) { null }
             }
         }
-        private fun file(p: String) = WebResourceResponse(mime(p), if (mime(p).startsWith("text/") || p.endsWith(".js") || p.endsWith(".json")) "utf-8" else null, assets.open("www/$p"))
+        private fun file(p: String) = WebResourceResponse(mime(p), if (mime(p).startsWith("text/") || p.endsWith(".js") || p.endsWith(".json")) "utf-8" else null, assets.open("www/$p")).apply {
+            responseHeaders = mapOf("Cache-Control" to "no-store") // always read from the installed app
+        }
         private fun mime(p: String) = when (p.substringAfterLast('.').lowercase()) {
             "html" -> "text/html"; "js", "mjs" -> "text/javascript"; "css" -> "text/css"; "json" -> "application/json"
             "webmanifest" -> "application/manifest+json"; "svg" -> "image/svg+xml"; "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
@@ -261,6 +270,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOST = "appassets.androidplatform.net"
+        /** Web view folders tied to one app version. NOT here: Local Storage + IndexedDB (login, unsent orders, language, printer). */
+        private val OLD_FILES = listOf("Cache", "Code Cache", "GPUCache", "Service Worker", "CacheStorage", "Application Cache", "Session Storage", "blob_storage")
         private const val RC_BT = 41
         private const val RC_BT_ON = 42
     }

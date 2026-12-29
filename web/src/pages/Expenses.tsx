@@ -4,6 +4,8 @@ import { useI18n } from '../i18n';
 import { useApi, usePendingOps } from '../hooks';
 import { api } from '../services/api';
 import { removePendingOp } from '../services/offlineQueue';
+import { Amount } from '../components/Amount';
+import { shiftName, useShifts } from '../utils/shift';
 import { ExpenseForm } from '../components/ExpenseForm';
 import { Filters, initialFilters } from '../components/Filters';
 import { Pager, usePaged } from '../components/Pager';
@@ -21,7 +23,8 @@ export default function ExpensesPage() {
   const { toast, confirm, errorText } = useUi();
   const isAdmin = user?.role === 'admin';
   const [f, setF] = useState(initialFilters('today'));
-  const [shift, setShift] = useState<0 | 1 | 2>(0); // 0 = both
+  const [shift, setShift] = useState(0); // 0 = all
+  const list = useShifts().map((s) => s.id);
   const { data, loading, error, reload } = useApi<{ expenses: Expense[]; total: number }>('/expenses', { from: f.from, to: f.to }, { cache: true });
   const pendingExp = usePendingOps().filter((x) => x.userId === user?.id && x.method === 'POST' && x.path === '/expenses');
   const all = data?.expenses ?? [], rows = shift ? all.filter((x) => x.shift === shift) : all;
@@ -49,7 +52,7 @@ export default function ExpensesPage() {
                 <li key={x.key} className="flex items-center gap-3 py-2">
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold truncate">{label(b)} <span className="chip bg-warning text-white text-xs ml-1">{t('net.pendingBadge')}</span></div>
-                    <div className="text-xs text-muted">{b.date} · {b.shift ? t('shift.name', { n: b.shift }) : b.time}</div>
+                    <div className="text-xs text-muted">{b.date} · {b.shift ? shiftName(t, b.shift) : b.time}</div>
                   </div>
                   <b className="tabular-nums shrink-0">{inr(b.amount)}</b>
                   <button className="btn-ghost !min-h-10 !px-3 text-error shrink-0" aria-label={t('net.discard')}
@@ -64,11 +67,11 @@ export default function ExpensesPage() {
       {loading && !data ? <SkeletonList rows={4} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : !all.length ? <Empty text={t('exp.none')} /> : (
         <section className="card p-4">
           <div className="grid grid-cols-3 gap-2 mb-3 tabular-nums" role="tablist" aria-label={t('shift.which')}>
-            {([0, 1, 2] as const).map((n) => (
+            {[0, ...list, ...new Set(all.flatMap((x) => (x.shift && !list.includes(x.shift) ? [x.shift] : [])))].map((n) => (
               <button key={n} type="button" role="tab" aria-selected={shift === n} onClick={() => setShift(n)} data-testid={`expense-tab-${n}`}
                 className={`rounded-xl border px-2 py-2 text-left leading-snug ${shift === n ? 'bg-ink text-white border-ink' : 'bg-white border-line'}`}>
-                <span className="block text-xs font-semibold">{n ? t('shift.name', { n }) : t('common.total')}</span>
-                <b className="text-base" data-testid={n ? undefined : 'expense-total'}>{inr(sumOf(n ? all.filter((x) => x.shift === n) : all))}</b></button>
+                <span className="block truncate text-xs font-semibold">{n ? shiftName(t, n) : t('common.total')}</span>
+                <b data-testid={n ? undefined : 'expense-total'}><Amount small n={sumOf(n ? all.filter((x) => x.shift === n) : all)} /></b></button>
             ))}
           </div>
           <ul className="divide-y divide-line">
@@ -76,7 +79,7 @@ export default function ExpensesPage() {
               <li key={x.id} className="flex items-center gap-3 py-2" data-testid="expense-row">
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold truncate">{label(x)}</div>
-                  <div className="text-xs text-muted">{x.date} · {x.shift ? `${t('shift.name', { n: x.shift })} · ` : ''}{x.time}{isAdmin ? ` · ${x.addedByName}` : ''}</div>
+                  <div className="text-xs text-muted">{x.date} · {x.shift ? `${shiftName(t, x.shift)} · ` : ''}{x.time}{isAdmin ? ` · ${x.addedByName}` : ''}</div>
                 </div>
                 <b className="tabular-nums shrink-0">{inr(x.amount)}</b>
                 {(isAdmin || x.addedBy === user?.id) && (

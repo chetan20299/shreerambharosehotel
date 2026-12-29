@@ -69,9 +69,10 @@ service cloud.firestore {
       allow delete: if admin() || (staff() && resource.data.waiterId == uname() && resource.data.status == 'confirmed'
         && resource.data.get('printCount', 0) == 0);
     }
-    // Daily hotel expenses: everyone adds their own; admin sees/deletes all, a waiter only their own.
+    // Daily hotel expenses: everyone adds their own and deletes only their own (admin: all). All staff can read them,
+    // because the shift report on every phone takes the shift's expenses off the cash in hand.
     match /expenses/{id} {
-      allow read: if admin() || (staff() && resource.data.addedBy == uname());
+      allow read: if staff();
       allow create: if staff() && request.resource.data.addedBy == uname()
         && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 1000000
         && request.resource.data.date is string && request.resource.data.description is string;
@@ -84,7 +85,7 @@ service cloud.firestore {
       allow read: if staff();
       allow create, update: if staff() && request.resource.data.amount is number
         && request.resource.data.amount >= 0 && request.resource.data.amount <= 1000000
-        && request.resource.data.shift in [1, 2] && request.resource.data.by == uname()
+        && request.resource.data.shift is int && request.resource.data.shift >= 1 && request.resource.data.shift <= 99 && request.resource.data.by == uname()
         && id == request.resource.data.date + '_' + string(request.resource.data.shift);
       allow delete: if admin();
     }

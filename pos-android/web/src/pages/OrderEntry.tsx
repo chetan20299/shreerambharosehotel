@@ -11,7 +11,9 @@ import { ActionOverlay, pause } from '../components/ActionOverlay';
 import { FloorPlan, MERGE_COLOR } from '../components/FloorPlan';
 import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
-import { bizNow, currentShift, shiftHours } from '../utils/shift';
+import { bizNow, currentShift, shiftIcon, shiftHours, shiftName, shiftPos, useShifts } from '../utils/shift';
+import { AskShift } from '../components/ShiftNotice';
+import type { ShiftDay } from '../../../functions/src/orders';
 import { inHall, mergeGroups, PARTS, priceFor, slotsAt, type LayoutTable, type TableSlot, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
@@ -55,6 +57,8 @@ function HallStep() {
   const { user } = useAuth();
   const nav = useNavigate();
   const { data } = useTables();
+  useShifts();
+  const now = bizNow();
   const freeIn = (h: PriceCategory) => {
     const ts = data?.layout.halls[h].tables ?? [];
     return { free: ts.filter((x) => !data || !slotsAt(data.status, x.id).length).length, total: ts.length };
@@ -64,6 +68,7 @@ function HallStep() {
       {/* Waiters start here (home); the admin came from the dashboard → Back */}
       <div className="flex items-center gap-2">{user?.role === 'admin' && <BackButton fallback="/dashboard" />}<h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1></div>
       <p className="text-muted">{t('neworder.choose')}</p>
+      <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${now.inShift ? 'bg-secondary-soft' : 'bg-warning/15'}`} data-testid="shift-now">{now.inShift ? `${shiftIcon(now.shift)} ${t('shift.running')}` : `⏰ ${t('shift.outside')} · ${t('shift.next')}`}: {shiftName(t, now.shift)} · <span className="whitespace-nowrap tabular-nums">{shiftHours(now.shift)}</span></p>
       <div className="grid gap-3 sm:grid-cols-2">
         {(['ac', 'nonac'] as const).map((h) => {
           const c = freeIn(h);
@@ -204,7 +209,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
                   <span className={`grid shrink-0 place-items-center rounded-full font-extrabold text-white ${many ? 'h-9 w-9 text-lg' : 'h-12 w-12 text-2xl'} ${on ? 'bg-primary' : 'bg-ink'}`}>{slots.length > 1 ? s.seat : '🧾'}</span>
                   <span className="min-w-0 flex-1 leading-snug">
                     <span className={`flex flex-wrap items-baseline gap-x-2 font-bold ${many ? 'text-sm' : 'text-base'}`}>
-                      <span>{many ? `#${s.orderNo}` : t('tables.orderNo', { n: s.orderNo })}{s.shift && s.shift !== currentShift() ? ` · ${t('shift.name', { n: s.shift })}` : ''}</span>
+                      <span>{many ? `#${s.orderNo}` : t('tables.orderNo', { n: s.orderNo })}{s.shift && s.shift !== currentShift() ? ` · ${shiftName(t, s.shift)}` : ''}</span>
                       {s.persons ? <span className="font-semibold text-muted">👥 {s.persons}</span> : null}
                     </span>
                     {/* Name (who sits here) and the waiter — never cut on rows; compact grid shows the name only */}
@@ -251,7 +256,7 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
   const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const result = [...fromTables, ...[...opts.values()].filter((o) => picked.has(o.key)).map((o) => o.label)].join('+');
   const number = [{ no: from.orderNo, shift: from.shift }, ...[...opts.values()].filter((o) => o.no && picked.has(o.key))]
-    .sort((a, b) => (a.shift ?? 0) - (b.shift ?? 0) || a.no! - b.no!)[0]!.no!; // the lowest order number (of the earlier shift) stays
+    .sort((a, b) => shiftPos(a.shift ?? 0) - shiftPos(b.shift ?? 0) || a.no! - b.no!)[0]!.no!; // the lowest order number (of the earlier shift) stays
   const save = async () => {
     setSaving(true);
     try {
@@ -294,8 +299,7 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   // Each hall has its own menu (items + prices). Adding to a bill uses that bill's hall (passed in the URL).
   const priceHall: PriceCategory = hall ?? (sp.get('hall') === 'ac' ? 'ac' : 'nonac');
   const { user } = useAuth();
-  const { t, lang } = useI18n();
-  const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(`${lang}-IN`, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const nav = useNavigate();
   const menu = useApi<MenuData>('/menu', undefined, { cache: true });
@@ -329,11 +333,10 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   });
   const [extra, setExtra] = useState<{ itemId: string; amount: string; note: string } | null>(null);
   const [review, setReview] = useState(false);
-  // Outside shift hours: which hotel day + shift this new bill goes to (asked in the review sheet).
-  const [pick, setPick] = useState<{ date: string; shift: 1 | 2 } | null>(null);
-  const now = review && !addTo ? bizNow() : null;
-  const askShift = !!now && !now.inShift;
-  const when = askShift && pick && now.choices.some((c) => c.date === pick.date && c.shift === pick.shift) ? pick : undefined;
+  // A new bill goes to the running shift. No shift running → asked before the order starts (only the next one can be
+  // chosen); the shift ended while the order was being made → asked again before it is saved.
+  const [goesTo, setGoesTo] = useState<ShiftDay | null>(() => { const n = bizNow(); return n.inShift ? { date: n.date, shift: n.shift } : null; });
+  const [shiftWas, setShiftWas] = useState<ShiftDay | null>(null);
   const [saving, setSaving] = useState(false);
   const [doneMsg, setDoneMsg] = useState('');
   const idem = useRef(sessionStorage.getItem(`${draftKey}.key`) ?? uuid());
@@ -384,7 +387,9 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
 
   const clearDraft = () => { sessionStorage.removeItem(draftKey); sessionStorage.removeItem(`${draftKey}.key`); };
   const finish = (path: string) => { clearDraft(); nav(path, { replace: true }); };
-  const submit = async () => {
+  const submit = async (agreed = goesTo) => {
+    const n = bizNow();
+    if (!addTo && (agreed?.date !== n.date || agreed.shift !== n.shift)) { setShiftWas(agreed); setGoesTo(null); return; }
     setSaving(true);
     try {
       if (addTo) {
@@ -393,12 +398,13 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
         finish(`/orders/${addTo}`);
         return;
       }
-      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId, split, persons, seatName, parcel: !tableId, joinTables: join, ...when }) });
+      const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId, split, persons, seatName, parcel: !tableId, joinTables: join, ...agreed }) });
+      if (!n.inShift) toast(t('shift.savedIn', { no: r.order.billNo, shift: shiftName(t, r.order.shift ?? n.shift) }), 'success');
       setDoneMsg(t('anim.orderDone', { bill: r.order.billNo })); await pause(900);
       finish(`/orders/${r.order.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 0 && !addTo) {
-        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total, split, persons, seatName, parcel: !tableId, joinTables: join, ...when });
+        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total, split, persons, seatName, parcel: !tableId, joinTables: join, ...agreed });
         toast(t('order.savedOffline'), 'info');
         finish(`/orders?print=${idem.current}`);
       } else if (e instanceof ApiError && e.status === 409 && !addTo) { // table taken meanwhile → choose again, keep the items
@@ -532,18 +538,7 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
 
       <Modal open={review} onClose={() => !saving && setReview(false)} title={where ? `${t('order.review')} · ${where}` : t('order.review')}
         footer={<><button className="btn-ghost" disabled={saving} onClick={() => setReview(false)}>{t('common.back')}</button>
-          <button className="btn-primary" disabled={saving || (askShift && !when)} onClick={submit} data-testid="confirm-order">{saving ? <><Spinner /> {t('order.saving')}</> : `✓ ${t('order.confirm')}`}</button></>}>
-        {askShift && <div className="mb-4 rounded-xl border-2 border-accent bg-accent-soft p-3" data-testid="ask-shift">
-          <div className="font-bold">⏰ {t('shift.outside')}</div>
-          <div className="text-sm text-muted mb-2">{t('shift.chooseFor')}</div>
-          <div className="grid gap-2">{now.choices.map((c) => {
-            const on = when?.date === c.date && when.shift === c.shift;
-            return <button key={`${c.date}-${c.shift}`} type="button" aria-pressed={on} data-testid={`ask-shift-${c.date}-${c.shift}`} onClick={() => setPick(c)}
-              className={`flex items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 text-left ${on ? 'border-primary bg-primary text-white' : 'border-line bg-white'}`}>
-              <span className="font-bold">{c.shift === 1 ? '☀️' : '🌙'} {dayLabel(c.date)} · {t('shift.name', { n: c.shift })}</span>
-              <span className={`text-xs tabular-nums ${on ? 'text-white/90' : 'text-muted'}`}>{shiftHours(c.shift)}</span></button>;
-          })}</div>
-        </div>}
+          <button className="btn-primary" disabled={saving} onClick={() => void submit()} data-testid="confirm-order">{saving ? <><Spinner /> {t('order.saving')}</> : `✓ ${t('order.confirm')}`}</button></>}>
         <table className="w-full text-sm">
           <thead><tr><th className="th">{t('common.item')}</th><th className="th text-right">{t('common.qty')}</th><th className="th text-right">{t('common.rate')}</th><th className="th text-right">{t('common.amount')}</th></tr></thead>
           <tbody>{lines.map((l) => (
@@ -573,6 +568,8 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
           </Field>
         </div>}
       </Modal>
+      <AskShift open={!addTo && !goesTo} was={shiftWas} onClose={() => { if (shiftWas) { setGoesTo(shiftWas); setShiftWas(null); } else void leave(); }}
+        onPick={(d) => { setGoesTo(d); if (shiftWas) { setShiftWas(null); void submit(d); } }} />
       <ActionOverlay kind={doneMsg ? 'done' : saving ? 'saving' : null} label={doneMsg || (addTo ? t('anim.addingItems') : t('anim.placing'))} />
     </div>
   );

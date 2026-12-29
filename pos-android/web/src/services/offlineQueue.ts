@@ -17,7 +17,7 @@ export interface PendingOrder {
   /** Parcel / take-away (no table). */
   parcel?: boolean;
   /** Outside shift hours: the hotel day + shift the waiter chose for this bill. */
-  date?: string; shift?: 1 | 2;
+  date?: string; shift?: number;
   /** Merge before ordering: more free tables joined to this bill. */
   joinTables?: string[];
 }

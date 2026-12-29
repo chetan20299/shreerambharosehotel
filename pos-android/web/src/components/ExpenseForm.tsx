@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import { Field, Spinner, useUi } from './ui';
 import { ShiftPick } from './ShiftPick';
 import { inr, istToday } from '../utils/format';
-import { currentShift, type Shift } from '../utils/shift';
+import { reportShift, shiftName, type Shift } from '../utils/shift';
 
 /** Current time in India as HH:mm. */
 const istNow = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
@@ -16,7 +16,7 @@ export function ExpenseForm({ fixed, onSaved }: { fixed?: { date: string; shift:
   const { toast, errorText } = useUi();
   const [amount, setAmount] = useState('');
   const [name, setName] = useState('');
-  const [picked, setPicked] = useState<{ date: string; shift: Shift }>({ date: istToday(), shift: currentShift() });
+  const [picked, setPicked] = useState<{ date: string; shift: Shift }>(reportShift);
   const [saving, setSaving] = useState(false);
   const when = fixed ?? picked;
   const add = async (e: FormEvent) => {
@@ -24,13 +24,13 @@ export function ExpenseForm({ fixed, onSaved }: { fixed?: { date: string; shift:
     setSaving(true);
     try {
       await api('/expenses', { method: 'POST', body: { amount: Number(amount), description: name.trim(), date: when.date, shift: when.shift, time: istNow() } });
-      toast(t('exp.addedTo', { amount: inr(Number(amount)), shift: when.shift }), 'success');
+      toast(t('exp.addedTo', { amount: inr(Number(amount)), shift: shiftName(t, when.shift) }), 'success');
       setAmount(''); setName(''); onSaved();
     } catch (err) { toast(errorText(err), 'error'); } finally { setSaving(false); }
   };
   return (
     <form onSubmit={add} className="card p-4" data-testid="expense-form">
-      <h2 className="font-bold mb-2">➕ {t('exp.add')}{fixed ? ` · ${t('shift.name', { n: fixed.shift })}` : ''}</h2>
+      <h2 className="font-bold mb-2">➕ {t('exp.add')}{fixed ? ` · ${shiftName(t, fixed.shift)}` : ''}</h2>
       {!fixed && (
         <div className="grid gap-x-4 sm:grid-cols-2">
           <Field label={`📅 ${t('common.date')}`}>

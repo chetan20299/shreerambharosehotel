@@ -7,14 +7,14 @@ import { SlipPreview } from './SlipPreview';
 import { useUi } from './ui';
 import { shiftLines } from '../printing/receipt';
 import { istToday } from '../utils/format';
-import { countsTwice, DEFAULT_SHIFT_SETUP, SHIFT_ROWS, shiftSetup } from '../utils/shiftReport';
+import { countsTwice, DEFAULT_SHIFT_SETUP, INFO_ROWS, SHIFT_ROWS, shiftSetup } from '../utils/shiftReport';
 import type { Settings, ShiftOp, ShiftReport, ShiftRowKey, ShiftSetup } from '../types';
 
 /** Sample shift for the preview (never saved): sales 5,000 = cash 3,000 + online 2,000. */
 const SAMPLE: ShiftReport = {
   date: istToday(), shift: 1, openingCash: 1000, expensesTotal: 500, nextOpening: 800,
   summary: {
-    orderCount: 20, cancelledCount: 0, totalAmount: 5000, thaliCount: 34, extraAmount: 200, cashAmount: 3000, onlineAmount: 2000, unpaidAmount: 0,
+    orderCount: 20, cancelledCount: 0, totalAmount: 5000, thaliCount: 34, extraAmount: 200, cashAmount: 3000, onlineAmount: 2000, unpaidAmount: 0, discountAmount: 120, discountOrders: 3, guestAmount: 300, guestCount: 1,
     byCategory: [{ key: 'ac', label: 'AC Hall', orders: 8, amount: 2100, thalis: 14, extra: 100, cash: 1200, online: 900, extraCash: 60, extraOnline: 40, thalisCash: 8, thalisOnline: 6 }, { key: 'nonac', label: 'Non-AC Hall', orders: 12, amount: 2900, thalis: 20, extra: 100, cash: 1800, online: 1100, extraCash: 60, extraOnline: 40, thalisCash: 12, thalisOnline: 8 }],
     byItem: [{ menuItemId: 'a', name: 'Gujarati Thali - Full', isThali: true, type: 'fixed', quantity: 34, amount: 4800 }], byDay: [], byWaiter: [], byTable: [],
   },
@@ -47,13 +47,13 @@ export function ShiftReportSetup() {
               <div key={k} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-white px-3 py-2">
                 <label className="flex min-h-11 min-w-0 flex-1 basis-32 cursor-pointer items-center gap-3 font-semibold">
                   <input type="checkbox" className="h-6 w-6 shrink-0 accent-primary" checked={r.show} onChange={(e) => set(k, { show: e.target.checked })} data-testid={`srow-${k}-show`} />{t(`srow.${k}`)}</label>
-                <div className="flex shrink-0 gap-1" role="radiogroup" aria-label={t(`srow.${k}`)}>
+                {!INFO_ROWS.includes(k) && <div className="flex shrink-0 gap-1" role="radiogroup" aria-label={t(`srow.${k}`)}>
                   {ops.map(([op, sign]) => (
                     <button key={sign} type="button" role="radio" aria-checked={r.op === op} aria-label={t(op === '+' ? 'srow.add' : op === '-' ? 'srow.minus' : 'srow.info')} onClick={() => set(k, { op })}
                       data-testid={`srow-${k}-${op === '+' ? 'plus' : op === '-' ? 'minus' : 'none'}`}
                       className={`grid h-11 w-11 place-items-center rounded-xl border text-xl font-bold ${r.op === op ? (op === '+' ? 'border-success bg-success text-white' : op === '-' ? 'border-error bg-error text-white' : 'border-ink bg-ink text-white') : 'border-line bg-white text-muted'}`}>{sign}</button>
                   ))}
-                </div>
+                </div>}
               </div>
             );
           })}

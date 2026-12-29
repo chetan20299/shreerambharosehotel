@@ -9,7 +9,7 @@ import { toCsv, toJson, reportFileName } from '../exports';
 import { cartTotal, validExtra } from '../pages/OrderEntry';
 import { nextTableLabel, rotPt, unrotPt } from '../components/FloorPlan';
 import { presetRange, inr, addDays } from '../utils/format';
-import { summarize, bizNow, checkShiftTimes, shiftOf, daySummary, applyToDay, type ShiftTimes } from '../../../functions/src/orders';
+import { summarize, bizNow, checkShifts, nextShift, oldShiftTimes, shiftOf, soldOn, daySummary, applyToDay } from '../../../functions/src/orders';
 import { istRange } from '../../../functions/src/time';
 import { priceFor, keysToFree, keysToMerge, slotKey, slotsAt, type Order, type Settings, type TableBusy } from '../types';
 
@@ -251,14 +251,40 @@ describe('free-plan daily reset time (midnight US Pacific, shown in IST)', async
 });
 
 describe('shift hours (admin): Shift 2 till 1 AM stays on the previous day', () => {
-  const T: ShiftTimes = { s1: ['10:00', '16:00'], s2: ['18:00', '01:00'] };
-  const at = (iso: string) => bizNow(new Date(`${iso}+05:30`), T);
-  it('validates times', () => {
-    expect(checkShiftTimes(T)).toEqual(T);
-    expect(checkShiftTimes({ s1: ['10:00', '16:00'], s2: ['18:00', '00:00'] })).not.toBeNull();
-    expect(checkShiftTimes({ s1: ['10:00', '16:00'], s2: ['15:00', '23:00'] })).toBeNull(); // overlaps Shift 1
-    expect(checkShiftTimes({ s1: ['10:00', '16:00'], s2: ['18:00', '11:00'] })).toBeNull(); // runs into tomorrow's Shift 1
-    expect(checkShiftTimes({ s1: ['10:00'], s2: ['18:00', '01:00'] })).toBeNull();
+  const T = checkShifts({ s1: ['10:00', '16:00'], s2: ['18:00', '01:00'] })!; // the setting as older versions saved it
+  const at = (iso: string, list = T) => bizNow(new Date(`${iso}+05:30`), list);
+  const day = (...xs: [string, string][]) => xs.map(([start, end], i) => ({ id: i + 1, start, end }));
+  it('validates times, also for more shifts and shifts after midnight', () => {
+    expect(T).toEqual(day(['10:00', '16:00'], ['18:00', '01:00']));
+    for (const ok of [day(['10:00', '16:00'], ['18:00', '00:00']), day(['10:00', '16:00'], ['18:00', '01:00'], ['01:00', '02:00']), day(['06:00', '10:00'], ['10:00', '16:00'], ['18:00', '23:00']), day(['10:00', '22:00'])]) expect(checkShifts(ok)).toEqual(ok);
+    expect(checkShifts(day(['10:00', '16:00'], ['15:00', '23:00']))).toBeNull(); // overlaps Shift 1
+    expect(checkShifts(day(['10:00', '16:00'], ['18:00', '11:00']))).toBeNull(); // runs into tomorrow's Shift 1
+    expect(checkShifts(day(['10:00', '16:00'], ['18:00', '02:00'], ['01:00', '03:00']))).toBeNull(); // Shift 3 overlaps Shift 2
+    for (const bad of [null, [], [{ id: 1, start: '10:00' }], [...day(['10:00', '16:00']), { id: 1, start: '18:00', end: '20:00' }], { s1: ['10:00'], s2: ['18:00', '01:00'] }]) expect(checkShifts(bad)).toBeNull();
+    expect(oldShiftTimes(T)).toEqual({ s1: ['10:00', '16:00'], s2: ['18:00', '01:00'] }); expect(oldShiftTimes(day(['10:00', '22:00']))).toBeUndefined();
+  });
+  it('29 Dec with three shifts: Shift 2 till 1 AM and Shift 3 from 1 to 2 AM on the 30th all belong to the 29th', () => {
+    const D = day(['10:00', '16:00'], ['18:00', '01:00'], ['01:00', '02:00']);
+    const cases: [string, string, number, boolean][] = [
+      ['2026-12-29T09:59:00', '2026-12-29', 1, false], ['2026-12-29T10:00:00', '2026-12-29', 1, true], ['2026-12-29T15:59:59', '2026-12-29', 1, true],
+      ['2026-12-29T16:00:00', '2026-12-29', 2, false], ['2026-12-29T18:00:00', '2026-12-29', 2, true], ['2026-12-30T00:59:59', '2026-12-29', 2, true],
+      ['2026-12-30T01:00:00', '2026-12-29', 3, true], ['2026-12-30T01:59:59', '2026-12-29', 3, true], ['2026-12-30T02:00:00', '2026-12-30', 1, false], ['2026-12-30T10:00:00', '2026-12-30', 1, true]];
+    for (const [t, date, shift, inShift] of cases) expect(at(t, D), t).toMatchObject({ date, shift, inShift, time: t.slice(11) });
+    expect([at('2026-12-29T17:00:00', D).ended, at('2026-12-30T02:30:00', D).ended]).toEqual([{ date: '2026-12-29', shift: 1 }, { date: '2026-12-29', shift: 3 }]);
+    expect([nextShift('2026-12-29', 2, D), nextShift('2026-12-29', 3, D)]).toEqual([{ date: '2026-12-29', shift: 3 }, { date: '2026-12-30', shift: 1 }]);
+    // the bill keeps its real date and time
+    expect(soldOn({ date: '2026-12-29', createdAt: new Date('2026-12-30T01:30:00+05:30').toISOString() })).toBe('2026-12-30'); expect(soldOn({ date: '2026-12-29', createdAt: '' })).toBe('2026-12-29');
+  });
+  it('every minute of the day: never a finished shift, for any kind of day', () => {
+    for (const list of [T, day(['10:00', '16:00'], ['18:00', '23:00']), day(['06:00', '10:00'], ['10:00', '16:00'], ['18:00', '01:00'], ['01:00', '02:00']), day(['10:00', '10:00'])]) {
+      let prev = ''; const seen = new Set<string>();
+      for (let m = 0; m < 2880; m++) {
+        const n = bizNow(new Date(Date.parse('2026-12-29T00:00:00+05:30') + m * 60_000), list), key = `${n.date}#${list.findIndex((s) => s.id === n.shift)}`;
+        expect(key >= prev).toBe(true); prev = key; seen.add(key); // only ever forward
+        expect(`${n.ended.date}#${list.findIndex((s) => s.id === n.ended.shift)}` < key).toBe(true);
+      }
+      expect(seen.size).toBeGreaterThanOrEqual(list.length * 2);
+    }
   });
   it('9 Dec 6 PM … 10 Dec 12:59 AM = 9 Dec Shift 2', () => {
     for (const t of ['2026-12-09T18:00:00', '2026-12-09T23:59:00', '2026-12-10T00:00:00', '2026-12-10T00:59:00']) {
@@ -266,22 +292,11 @@ describe('shift hours (admin): Shift 2 till 1 AM stays on the previous day', () 
     }
     expect(at('2026-12-09T12:00:00')).toMatchObject({ date: '2026-12-09', shift: 1, inShift: true });
   });
-  it('outside the shifts: asks, offering the shift just ended and the next one', () => {
-    expect(at('2026-12-10T01:30:00')).toMatchObject({ date: '2026-12-10', inShift: false, choices: [{ date: '2026-12-09', shift: 2 }, { date: '2026-12-10', shift: 1 }] });
-    expect(at('2026-12-10T17:00:00')).toMatchObject({ inShift: false, choices: [{ date: '2026-12-10', shift: 1 }, { date: '2026-12-10', shift: 2 }] });
-    const early = { s1: ['10:00', '16:00'], s2: ['18:00', '23:00'] } as ShiftTimes; // ends before midnight: tomorrow never offered
-    expect(bizNow(new Date('2026-12-09T23:30:00+05:30'), early).choices).toEqual([{ date: '2026-12-09', shift: 2 }]);
-  });
-  it('Shift 2 till midnight: from 12:00 AM the order asks (yesterday Shift 2 / today Shift 1)', () => {
-    const M = { s1: ['10:00', '16:00'], s2: ['18:00', '00:00'] } as ShiftTimes;
-    const m = (iso: string) => bizNow(new Date(`${iso}+05:30`), M);
-    expect(m('2026-12-09T23:59:00')).toMatchObject({ date: '2026-12-09', shift: 2, inShift: true });
-    for (const t of ['2026-12-10T00:00:00', '2026-12-10T00:30:00', '2026-12-10T09:59:00'])
-      expect(m(t)).toMatchObject({ date: '2026-12-10', inShift: false, choices: [{ date: '2026-12-09', shift: 2 }, { date: '2026-12-10', shift: 1 }] });
-    expect(m('2026-12-10T10:00:00')).toMatchObject({ shift: 1, inShift: true });
-    for (const t of ['2026-12-10T16:00:00', '2026-12-10T17:59:00']) // between the shifts: choose Shift 1 or 2
-      expect(m(t)).toMatchObject({ inShift: false, choices: [{ date: '2026-12-10', shift: 1 }, { date: '2026-12-10', shift: 2 }] });
-    expect(m('2026-12-10T18:00:00')).toMatchObject({ shift: 2, inShift: true });
+  it('outside the shifts: the next one, never the one that ended', () => {
+    expect(at('2026-12-10T01:30:00')).toMatchObject({ date: '2026-12-10', shift: 1, inShift: false, ended: { date: '2026-12-09', shift: 2 } });
+    expect(at('2026-12-10T17:00:00')).toMatchObject({ date: '2026-12-10', shift: 2, inShift: false, ended: { date: '2026-12-10', shift: 1 } });
+    // last shift ends before midnight: from then on it is the next day's first shift
+    expect(at('2026-12-09T23:30:00', day(['10:00', '16:00'], ['18:00', '23:00']))).toMatchObject({ date: '2026-12-10', shift: 1, inShift: false, ended: { date: '2026-12-09', shift: 2 } });
   });
   it('old bills without a saved shift: after midnight = Shift 2', () => {
     expect(shiftOf('00:30', T)).toBe(2); expect(shiftOf('16:59', T)).toBe(1); expect(shiftOf('17:00', T)).toBe(2);
@@ -293,10 +308,11 @@ describe('shift hours (admin): Shift 2 till 1 AM stays on the previous day', () 
     expect(applyToDay(undefined, null, o).shifts['2']?.thaliCount).toBe(2);
   });
   it('a day\'s bill list runs from 1 AM to 1 AM', () => {
-    const r = istRange('2026-12-09', '2026-12-09', undefined, undefined, '01:00');
+    const r = istRange('2026-12-09', '2026-12-09', undefined, undefined, 60);
     expect(r.start.toISOString()).toBe('2026-12-08T19:30:00.000Z'); // 9 Dec 1:00 AM IST
     expect(r.end.toISOString()).toBe('2026-12-09T19:30:00.000Z'); // 10 Dec 1:00 AM IST
-    const late = istRange('2026-12-09', '2026-12-09', '23:00', '00:30', '01:00');
+    const late = istRange('2026-12-09', '2026-12-09', '23:00', '00:30', 60);
     expect(late.end.toISOString()).toBe('2026-12-09T19:01:00.000Z'); // 10 Dec 12:30 AM (+1 min)
+    expect(istRange('2026-12-09', '2026-12-09', undefined, undefined, -60).start.toISOString()).toBe('2026-12-08T17:30:00.000Z'); // last shift ends 11 PM: 8 Dec 11 PM IST
   });
 });

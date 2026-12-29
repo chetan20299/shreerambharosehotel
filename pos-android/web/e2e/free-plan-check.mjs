@@ -248,7 +248,7 @@ await denied('/opening-cash', 'PUT', { date: tomorrow, shift: 2, amount: 500 }, 
 const printedAt = new Date().toISOString();
 await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: printedAt } });
 const wr = await shiftNow();
-assert.deepEqual([wr.nextOpening, wr.expensesTotal, wr.prints], [400, null, undefined]); // a waiter sees neither expenses nor the print log
+assert.deepEqual([wr.nextOpening, wr.expensesTotal, wr.prints], [400, 30.5, undefined]); // a waiter sees the shift's expenses (the POS prints the report), not the print log
 await asOwner();
 await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: printedAt } });
 await order([small(1)]); // a later bill must not wipe the print log
@@ -257,6 +257,23 @@ assert.deepEqual([ar.nextOpening, ar.expensesTotal, ar.prints], [400, 30.5, [{ a
 const ex = ar.summary.byCategory.find((c) => c.key === 'nonac').extra;
 assert.equal(ex, 35, 'extras (15 + 20) are counted separately');
 step('shift report: chosen-shift expense, next opening cash, extras, print log (admin only, survives new bills)');
+
+// the admin adds a third shift: every phone knows it, with its own opening cash, expenses and order numbers
+const three = [{ id: 1, start: '10:00', end: '16:00' }, { id: 2, start: '18:00', end: '01:00' }, { id: 3, name: 'Night', start: '01:00', end: '02:00' }], two = (await must('/settings')).shifts;
+assert.equal((await api('/settings', { method: 'PUT', body: { shifts: [three[0], { ...three[1], start: '15:00' }] } })).ok, false, 'overlapping shifts must be refused');
+await must('/settings', { method: 'PUT', body: { shifts: three } });
+await login('mahesh', 'Mahesh@123');
+assert.deepEqual((await must('/settings')).shifts, three);
+const nightDay = new Date(Date.parse(yday) - 86_400_000).toISOString().slice(0, 10); // 1:30 AM yesterday belongs to the day before
+const n1 = await late('01:30'), n2 = await late('01:40');
+assert.deepEqual([n1, n2].map((o) => [o.date, o.shift, o.orderNo]), [[nightDay, 3, 1], [nightDay, 3, 2]]);
+await must('/opening-cash', { method: 'PUT', body: { date: today0, shift: 3, amount: 700 } });
+await must('/expenses', { method: 'POST', body: { amount: 44, description: 'Tea', date: today0, shift: 3, time: '12:00' } });
+const night = await must('/shift-report', { query: { date: today0, shift: '3' } });
+assert.deepEqual([night.openingCash?.amount ?? night.openingCash, night.expensesTotal], [700, 44]);
+await denied('/settings', 'PUT', { shifts: two });
+await asOwner(); await must('/settings', { method: 'PUT', body: { shifts: two } });
+step('admin adds Shift 3 (1-2 AM): waiter gets it, bills after midnight stay on the day before, own numbers, opening cash and expenses');
 
 // a day saved before halls kept their cash / online part: the admin's report counts it again and saves it
 const pc = await order([small(2), chaas(25)]), po = await order([small(1), chaas(10)]);

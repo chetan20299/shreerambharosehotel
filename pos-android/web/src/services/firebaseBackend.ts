@@ -22,10 +22,10 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, orderShift, expenseShift, nextShift, mergeKeeper, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayStart, shiftTimes, setShiftTimes, checkShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, orderShift, expenseShift, nextShift, mergeKeeper, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
-/** "Today" = the hotel's day (stays yesterday until a Shift 2 that runs past midnight ends). */
+/** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
 const istToday = () => bizToday();
 import { PARTS, keysToFree, keysToMerge, slotKey, type Expense, type Settings } from '../types';
 import { printFont } from '../printing/receipt';
@@ -63,6 +63,7 @@ const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const fail = (status: number, msg: string): never => { throw new HttpError(status, msg); };
+const validShift = (n: number) => Number.isInteger(n) && n >= 1 && n <= 99;
 const need = (ok: unknown, msg: string, status = 400) => { if (!ok) fail(status, msg); };
 const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
 const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -132,9 +133,10 @@ const notePassword = (id: string, password: string) => setDoc(credentials(id), {
 
 // ---------------- live listeners (repeat checks cost 0 reads; only changes are billed) ----------------
 type Live = { data: unknown; ready: Promise<void>; unsub: () => void };
+const SETTINGS = 'hotelSettings/main'; // new shift hours reach every open app at once
 const lives = new Map<string, Live>();
 function liveDoc(path: string): Promise<DocumentData | undefined> {
-  return liveOf(path, (set, err) => onSnapshot(doc(db, path), (s) => set(s.data()), err)) as Promise<DocumentData | undefined>;
+  return liveOf(path, (set, err) => onSnapshot(doc(db, path), (s) => { if (path === SETTINGS && s.exists()) setShifts(s.data().shifts ?? s.data().shiftTimes); set(s.data()); }, err)) as Promise<DocumentData | undefined>;
 }
 function liveOf(key: string, start: (set: (v: unknown) => void, err: (e: unknown) => void) => () => void) {
   let l = lives.get(key);
@@ -186,10 +188,10 @@ async function queryOrders(u: Me, q: Record<string, string>) {
   const to = q.to ?? from;
   need(from <= to, 'Start date is after end date');
   if (u.role === 'waiter' && from < addDays(today, -30)) from = addDays(today, -30); // waiters: last 30 days only
-  const r = istRange(from, to, q.fromTime || undefined, q.toTime || undefined, dayStart());
-  // A bill made after a day ended (before the next Shift 1) may have been put in that day's Shift 2 (asked when
-  // outside shift hours): look until the next Shift 1, then keep bills by their hotel day (`date`).
-  const start = r.start, end = q.toTime ? r.end : istToUtc(addDays(to, 1), shiftTimes().s1[0]);
+  const r = istRange(from, to, q.fromTime || undefined, q.toTime || undefined, dayOffset());
+  // Phones on an older app may put a bill made after the last shift into the day that just ended: look until the
+  // next first shift, then keep bills by their hotel day (`date`).
+  const start = r.start, end = q.toTime ? r.end : istToUtc(addDays(to, 1), shifts()[0]!.start);
   const waiterId = u.role === 'waiter' ? u.id : q.waiterId; // waiters only ever see their own orders (rules enforce it too)
   // Order number search (shift closing, Orders page): equality filters only → 1 read per match, no extra index.
   // Online bills of a day (shift closing) work the same way.
@@ -211,12 +213,12 @@ async function queryOrders(u: Me, q: Record<string, string>) {
   return { orders, from, to, more: !!max && docs.length === max };
 }
 
-/** Expenses in a date range: admin sees everyone's, a waiter only their own (rules enforce it too). */
-async function queryExpenses(u: Me, from: string, to: string): Promise<Expense[]> {
+/** Expenses in a date range: admin sees everyone's, a waiter only their own (`everyone`: for the shift report's total). */
+async function queryExpenses(u: Me, from: string, to: string, everyone = u.role === 'admin'): Promise<Expense[]> {
   need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
   need(from <= to, 'Start date is after end date');
   const cs: QueryConstraint[] = [where('date', '>=', from), where('date', '<=', to)];
-  if (u.role !== 'admin') cs.push(where('addedBy', '==', u.id));
+  if (!everyone) cs.push(where('addedBy', '==', u.id));
   return (await getDocs(query(col('expenses'), ...cs))).docs
     .map((d) => { const e = d.data(); return { id: d.id, description: e.description, amount: e.amount, date: e.date, time: e.time, shift: expenseShift(e as { time: string; shift?: number }), addedBy: e.addedBy, addedByName: e.addedByName }; })
     .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
@@ -434,10 +436,9 @@ async function compactPeriods(today: string) {
 }
 
 async function runCompaction() {
-  // Days before `today` are closed. Before Shift 1 starts, a bill may still go to yesterday's Shift 2 (asked when
-  // outside shift hours), so yesterday stays open until then.
+  // Days before `today` are closed. The day that just ended stays open until its next first shift starts (shift closing).
   const now = bizNow();
-  const today = now.time < shiftTimes().s1[0] ? addDays(now.date, -1) : now.date;
+  const today = now.inShift ? now.date : now.ended.date;
   const dates = new Set<string>();
   // Oldest leftover date per collection: 1 read each (was up to 500 docs read just to learn the dates).
   const oldest = async (c: string) => (await getDocs(query(col(c), where('date', '<', today), orderBy('date'), limit(1)))).docs[0]?.data().date as string | undefined;
@@ -487,9 +488,9 @@ const SEED_ITEMS = {
 };
 const DEFAULT_SETTINGS = { hotelName: HOTEL_NAME, address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 };
 const loadSettings = async () => {
-  const s: DocumentData = { ...DEFAULT_SETTINGS, ...(await liveDoc('hotelSettings/main')), updatedAt: undefined };
-  setShiftTimes(s.shiftTimes); // shift hours are used for every bill's day + shift on this device
-  return { ...s, shiftTimes: shiftTimes() };
+  const s: DocumentData = { ...DEFAULT_SETTINGS, ...(await liveDoc(SETTINGS)), updatedAt: undefined };
+  setShifts(s.shifts ?? s.shiftTimes); // used for every bill's day + shift on this device
+  return { ...s, shifts: shifts() };
 };
 
 // ---------------- print station ----------------
@@ -782,11 +783,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const client = offline && b.clientCreatedAt ? Date.parse(String(b.clientCreatedAt)) : NaN;
       // Offline sale time is trusted only within [-72h, +5min] (phone clocks drift).
       const at = new Date(client > nowMs - 72 * 3600_000 && client < nowMs + 5 * 60_000 ? Math.min(client, nowMs) : nowMs);
-      // The hotel's day + shift (a late Shift 2 bill after midnight keeps yesterday). Outside shift hours the
-      // waiter chose one of the offered day + shift pairs (worked out from the sale time, so offline bills agree).
-      const biz = bizNow(at);
-      const picked = biz.inShift ? undefined : biz.choices.find((c) => c.date === String(b.date) && c.shift === Number(b.shift));
-      const { date, shift } = picked ?? biz, time = biz.time;
+      // The hotel's day + shift from the sale time (so offline bills agree): the running shift, or between shifts the
+      // next one, never a finished one. `createdAt` + `time` keep the real date and time.
+      const { date, shift, time } = bizNow(at);
       const day = (await tx.get(dayRef(date))).data() as (DaySummary & { seq?: number }) | undefined;
       const st = (tableId ? (await tx.get(TABLES())).data()?.t ?? {} : {}) as Record<string, DocumentData>;
       const taken = tableId ? keysOf(st, tableId) : [];
@@ -892,7 +891,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       docs = (await Promise.all(ids.map((i) => getDoc(orderRef(i))))).filter((d) => d.exists());
     } else if (mode === 'range') {
       need(DATE.test(String(b.from ?? '')), 'Date is required');
-      const { start, end } = istRange(String(b.from), String(b.to ?? b.from), undefined, undefined, dayStart());
+      const { start, end } = istRange(String(b.from), String(b.to ?? b.from), undefined, undefined, dayOffset());
       docs = (await getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), limit(5000)))).docs;
     } else if (mode === 'olderThan') {
       const days = Math.max(1, Math.min(3650, Math.round(Number(b.days ?? 30))));
@@ -1132,9 +1131,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   if (key === 'PUT /opening-cash') {
     const u = await me();
     const date = String(b.date ?? istToday()), shift = Number(b.shift ?? bizNow().shift), amount = Number(b.amount);
-    need(shift === 1 || shift === 2, 'Invalid shift');
-    // The cash left for tomorrow's Shift 1 is counted when tonight's Shift 2 is closed.
-    need(DATE.test(date) && (date <= istToday() || (shift === 1 && date === addDays(istToday(), 1))), 'Choose a valid date (not in the future)');
+    need(validShift(shift), 'Invalid shift');
+    // The cash left for tomorrow's first shift is counted when tonight's last one is closed.
+    need(DATE.test(date) && (date <= istToday() || (shift === shifts()[0]!.id && date === addDays(istToday(), 1))), 'Choose a valid date (not in the future)');
     need(Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000 && Math.round(amount * 100) === amount * 100, 'Enter an amount between ₹0 and ₹10,00,000');
     await setDoc(cashRef(date, shift), { date, shift, amount, by: u.id, byName: u.displayName, at: serverTimestamp() });
     return { date, shift, amount, byName: u.displayName };
@@ -1145,8 +1144,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const u = await me();
     const date = q.date ?? istToday();
     need(DATE.test(date), 'Date must be YYYY-MM-DD');
-    const shift = q.shift === '2' ? 2 : q.shift === '1' ? 1 : bizNow().shift;
-    const admin = u.role === 'admin', sk = String(shift) as '1' | '2';
+    const shift = validShift(Number(q.shift)) ? Number(q.shift) : bizNow().shift;
+    const admin = u.role === 'admin', sk = String(shift);
     const after = nextShift(date, shift);
     const dayOf = (d: string) => getDoc(dayRef(d)).then((x) => x.data() as (DaySummary & { closed?: boolean }) | undefined);
     const [day, cash, nextCash, nextDay, expenses] = await Promise.all([
@@ -1154,7 +1153,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       getDoc(cashRef(date, shift)),
       getDoc(cashRef(after.date, after.shift)),
       after.date !== date && after.date < istToday() ? dayOf(after.date) : undefined, // a closed next day keeps its opening cash in its own record
-      admin ? queryExpenses(u, date, date).then((xs) => xs.filter((e) => e.shift === shift)) : Promise.resolve(null),
+      // everyone's expenses, for waiters too (the POS is usually logged in as one): only their sum leaves this function
+      queryExpenses(u, date, date, true).then((xs) => xs.filter((e) => e.shift === shift)),
     ]);
     // The day record keeps each shift's totals up to date with every bill (same transaction), so nobody needs to
     // read the bills themselves (that was up to 2,000 reads per open on a busy day).
@@ -1162,15 +1162,15 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     // Bills counted before halls kept their cash / online part: the admin's report counts that day once more.
     if (admin && day && !day.closed && !paidSplitOk(summary)) summary = (await recountDay(date)).shifts[sk] ?? summary;
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
-    const spent = expenses ? Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100 : null;
-    const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift) as '1' | '2'] ?? null;
-    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, ...(admin ? { prints: day?.prints?.[sk] ?? [] } : {}) };
+    const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
+    const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift)] ?? null;
+    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), ...(admin ? { prints: day?.prints?.[sk] ?? [] } : {}) };
   }
   // A shift report was printed: noted in the day record (1 write), so the admin sees when and by whom.
   if (key === 'POST /shift-report/printed') {
     const u = await me();
     const date = String(b.date ?? ''), shift = Number(b.shift), at = Date.parse(String(b.at ?? ''));
-    need(DATE.test(date) && (shift === 1 || shift === 2), 'Invalid shift');
+    need(DATE.test(date) && validShift(shift), 'Invalid shift');
     need(at > Date.now() - 72 * 3600_000 && at < Date.now() + 5 * 60_000, 'Invalid time');
     await updateDoc(dayRef(date), { [`prints.${shift}`]: arrayUnion({ at: new Date(at).toISOString(), by: u.displayName }) });
     return { ok: true };
@@ -1279,7 +1279,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(DATE.test(from) && DATE.test(to), 'Date must be YYYY-MM-DD');
     need(from <= to, 'Start date is after end date');
     const filtered = !!(q.waiterId || q.tableId || q.menuItemId || q.fromTime || q.toTime || q.status);
-    const { start, end } = istRange(from, to, undefined, undefined, dayStart());
+    const { start, end } = istRange(from, to, undefined, undefined, dayOffset());
     const [range, recent] = await Promise.all([
       rangeSummary(from, to),
       getDocs(query(col('orders'), where('createdAt', '>=', Timestamp.fromDate(start)), where('createdAt', '<', Timestamp.fromDate(end)), orderBy('createdAt', 'desc'), limit(5))), // Dashboard: latest 5 bills
@@ -1355,11 +1355,12 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       footer: text(b.footer, 120), paperWidth: Number(b.paperWidth) === 80 ? 80 : 58,
       printFont: printFont(b as Pick<Settings, 'printFont'>),
       shiftReport: shiftSetup(b as Pick<Settings, 'shiftReport'>),
-      shiftTimes: checkShiftTimes(b.shiftTimes) ?? fail(400, 'Check the shift times: Shift 2 must start after Shift 1 and end before Shift 1 starts.'),
+      shifts: checkShifts(b.shifts) ?? fail(400, 'Check the shift times: each shift must start after the one before it ends, and the last one must end before the first one starts.'),
     };
+    const forOldApps = oldShiftTimes(s.shifts);
     need(s.hotelName, 'Hotel name is required');
-    await setDoc(doc(db, 'hotelSettings/main'), { ...s, updatedAt: serverTimestamp() });
-    setShiftTimes(s.shiftTimes);
+    await setDoc(doc(db, 'hotelSettings/main'), { ...s, ...(forOldApps ? { shiftTimes: forOldApps } : {}), updatedAt: serverTimestamp() });
+    setShifts(s.shifts);
     return s;
   }
   if (key === 'GET /backups') {

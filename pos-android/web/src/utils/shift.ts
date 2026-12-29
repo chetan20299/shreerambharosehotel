@@ -1,8 +1,22 @@
-import { bizNow, orderShift, shiftHours, shiftOf, SHIFTS, type Shift } from '../../../functions/src/orders';
+import { useSyncExternalStore } from 'react';
+import { bizNow, orderShift, shiftHours, shiftLabel, shiftOf, shiftPos, shifts, soldOn, watchShifts, type Order, type Shift } from '../../../functions/src/orders';
+import type { Key } from '../i18n';
 
-export { bizNow, orderShift, shiftHours, shiftOf, SHIFTS, type Shift };
-/** Shift now, by the admin's shift hours (a Shift 2 running past midnight is still Shift 2). */
+export { bizNow, orderShift, shiftHours, shiftLabel, shiftOf, shiftPos, shifts, soldOn, type Shift };
+type T = (k: Key, v?: Record<string, string | number>) => string;
+/** The admin's shifts; the screen follows when they change. */
+export const useShifts = () => useSyncExternalStore(watchShifts, shifts);
+/** The shift running now; between shifts the next one (that is where a new bill goes). */
 export const currentShift = (): Shift => bizNow().shift;
+/** The shift to close or add an expense to: the running one; between shifts the one that just ended. */
+export const reportShift = () => { const n = bizNow(); return n.inShift ? { date: n.date, shift: n.shift } : n.ended; };
+/** Name the admin gave, else "Shift 3" in the person's language. */
+export const shiftName = (t: T, id: Shift | string) => shifts().find((s) => s.id === Number(id))?.name || t('shift.name', { n: id });
+/** ☀️ first shift of the day, 🌙 last one, 🌤️ between. */
+export const shiftIcon = (id: Shift) => { const i = shiftPos(id); return i === 0 ? '☀️' : i >= shifts().length - 1 ? '🌙' : '🌤️'; };
+export const dmy = (date: string) => date.split('-').reverse().join('-');
+/** "Shift 2"; after midnight also the day it counts in: "Shift 2 (29-12)". */
+export const orderShiftName = (t: T, o: Pick<Order, 'date' | 'time' | 'shift' | 'createdAt'>) => `${shiftName(t, orderShift(o))}${soldOn(o) !== o.date ? ` (${dmy(o.date).slice(0, 5)})` : ''}`;
 
 /** File name for a saved report: DD-MM-YYYY-HH_MM-Shift-N.pdf (time it was made + the shift). */
 export function reportName(shift: Shift = currentShift(), now = new Date()) {

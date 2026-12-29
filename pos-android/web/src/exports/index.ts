@@ -1,5 +1,5 @@
 import type { Order, Settings, ShiftReport, Summary } from '../types';
-import { orderShift, shiftHours } from '../utils/shift';
+import { orderShift, shiftHours, shiftLabel } from '../utils/shift';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
 
@@ -57,7 +57,7 @@ export function reportModel(s: Summary, range: string, opts: { expenses?: { name
     { title: 'Payments', tone: 'green', right: [1], body: [['Cash', rs(n(s.cashAmount))], ['Online', rs(n(s.onlineAmount))], ['Not marked paid', rs(n(s.unpaidAmount))]],
       foot: ['Net sales', rs(s.totalAmount)] },
     { title: 'Hall-wise', tone: 'brand', head: ['Hall', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4], body: bucketRows(s.byCategory) },
-    { title: 'Shift-wise', tone: 'brand', head: ['Shift', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4], body: bucketRows(s.byShift) },
+    { title: 'Shift-wise', tone: 'brand', head: ['Shift', 'Bills', 'Thalis', 'Discount', 'Amount'], right: [1, 2, 3, 4], body: bucketRows((s.byShift ?? []).map((b) => ({ ...b, label: shiftLabel(Number(b.key)) }))) },
     { title: 'Item-wise summary', tone: 'green', head: ['Item', 'Quantity', 'Amount'], right: [1, 2],
       body: s.byItem.map((i) => [ascii(i.name) + (i.isThali ? ' (thali)' : ''), i.quantity, rs(i.amount)]),
       foot: ['Total (before discount / guest)', s.byItem.reduce((t, i) => t + i.quantity, 0), rs(s.byItem.reduce((t, i) => t + Math.round(i.amount * 100), 0) / 100)] },
@@ -184,7 +184,7 @@ export function shiftReportModel(r: ShiftReport, settings?: Pick<Settings, 'shif
   const sections: Section[] = [
     { title: 'Cash in hand', tone: 'gold', summary: true, right: [1], body: [
       ['Orders', s.orderCount], ['Total thalis', s.thaliCount], ...calc.groups.slice(0, 4).flat().map(line), ['Total (+)', money(calc.sum)], ...calc.groups[4]!.map(line),
-      [`Cash in hand${calc.beforeExpenses ? ' (before expenses)' : ''}`, money(calc.final)],
+      ['Cash in hand', money(calc.final)],
     ] },
     { title: 'Shift totals', tone: 'brand', right: [1], body: [
       ['Gross sales (all items)', rs(n(s.grossAmount) || s.totalAmount)],
@@ -198,5 +198,5 @@ export function shiftReportModel(r: ShiftReport, settings?: Pick<Settings, 'shif
     { title: 'Item-wise', tone: 'green', head: ['Item', 'Quantity', 'Amount'], right: [1, 2],
       body: s.byItem.length ? s.byItem.map((i) => [ascii(i.name) + (i.isThali ? ' (thali)' : ''), i.quantity, rs(i.amount)]) : [['No bills in this shift', '', '']] },
   ];
-  return { title: `Shift ${r.shift} report`, range: `${r.date.split('-').reverse().join('-')} (${hours})`, generated: `${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`, sections };
+  return { title: `${shiftLabel(r.shift)} report`, range: `${r.date.split('-').reverse().join('-')} (${hours})`, generated: `${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`, sections };
 }

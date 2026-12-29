@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { setRegistration, setUpdateReady } from './utils/appUpdate';
+import { freshAfterUpdate } from './hooks';
 import './index.css';
 import { Root } from './App';
 import './components/InstallApp'; // capture the install prompt before any screen mounts
@@ -17,5 +18,6 @@ const updateSW = registerSW({
     if (reg) setInterval(() => { if (navigator.onLine) void reg.update().catch(() => undefined); }, 60 * 60_000);
   },
 });
+freshAfterUpdate();
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);
 document.getElementById('splash')?.remove();

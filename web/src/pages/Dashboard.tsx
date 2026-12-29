@@ -6,7 +6,7 @@ import { Filters, filterQuery, initialFilters } from '../components/Filters';
 import { SimpleChart } from '../components/Chart';
 import { Empty, PageHeader, SkeletonGrid, Stat, useUi } from '../components/ui';
 import { inr, ampm } from '../utils/format';
-import { orderShift } from '../utils/shift';
+import { orderShiftName, shiftName } from '../utils/shift';
 import type { Bucket, Order, Summary } from '../types';
 
 interface Dash { from: string; to: string; summary: Summary; recent: Order[]; expensesTotal?: number; openingCash?: number; wholeMonths?: boolean }
@@ -76,7 +76,7 @@ export default function DashboardPage() {
             <>
               <div className="grid gap-4 2xl:grid-cols-2">
                 <BucketTable title={t('dash.hallSplit')} rows={s.byCategory ?? []} label={(b) => (b.key === 'ac' || b.key === 'nonac' ? t(`hall.${b.key}`) : b.label)} testId="dash-halls" />
-                <BucketTable title={t('dash.shiftSplit')} rows={s.byShift ?? []} label={(b) => t('shift.name', { n: b.key })} testId="dash-shifts" />
+                <BucketTable title={t('dash.shiftSplit')} rows={s.byShift ?? []} label={(b) => shiftName(t, b.key)} testId="dash-shifts" />
               </div>
               <div className="grid gap-4 lg:grid-cols-2">
                 {s.byDay.length > 1 && (
@@ -108,7 +108,7 @@ export default function DashboardPage() {
                   {data.recent.slice(0, 5).map((o) => ( // latest 5 only
                     <li key={o.id}>
                       <Link to={`/orders/${o.id}`} className={`flex items-center justify-between gap-2 py-2 ${o.status === 'cancelled' ? 'opacity-60 line-through' : ''}`}>
-                        <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{t('shift.name', { n: orderShift(o) })} · {ampm(o.time)}{o.tableLabel ? ` · ${o.tableLabel}` : ''} · {o.waiterName}</span></span>
+                        <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{orderShiftName(t, o)} · {ampm(o.time)}{o.tableLabel ? ` · ${o.tableLabel}` : ''} · {o.waiterName}</span></span>
                         <span className="shrink-0 text-right"><b className="tabular-nums">{inr(o.total)}</b>
                           <span className="block text-xs text-muted">{o.guest ? `🎁 ${t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span></span>
                       </Link>

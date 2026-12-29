@@ -9,7 +9,7 @@ mkdirSync(SHOT, { recursive: true });
 const adb = (c) => execSync(`"${ADB}" ${c}`, { encoding: 'utf8' });
 const shot = (n) => execSync(`"${ADB}" exec-out screencap -p > "${SHOT}${n}.png"`, { shell: 'bash' });
 const top = () => (adb('shell dumpsys activity activities').match(/topResumedActivity=.*? ([\w.]+\/[\w.$]+)/) ?? [])[1] ?? '';
-const ui = () => { adb('shell uiautomator dump /sdcard/ui.xml'); return adb('shell cat /sdcard/ui.xml'); };
+const ui = () => { try { adb('shell uiautomator dump /sdcard/ui.xml'); } catch { adb('shell uiautomator dump /sdcard/ui.xml'); } return adb('shell cat /sdcard/ui.xml'); };
 const tapText = (t) => { const x = ui(); const m = x.match(new RegExp(`text="${t}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`)); assert.ok(m, 'no ' + t); adb(`shell input tap ${(+m[1] + +m[3]) >> 1} ${(+m[2] + +m[4]) >> 1}`); };
 const ok = (s) => console.log('  ✓ ' + s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -54,9 +54,9 @@ await closeDialogs(); assert.equal(await js(`return !!document.querySelector('[r
 assert.equal(await js(`return document.querySelectorAll('[data-testid=back]').length`), 0); ok('no on-screen ← Back buttons');
 assert.equal(await js(`return /RawBT/i.test(document.body.innerText)`), false); ok('no RawBT anywhere');
 await go('/new'); await click('[data-testid=hall-nonac]'); await click('[data-testid=no-table]'); await until($('[data-testid=menu-thali-full]'));
+await sleep(500); if (await js(`return !!${$('[data-testid=ask-shift]')}`)) { await click('[data-testid=ask-shift-ok]'); await sleep(400); } // no shift running now
 await js(`const b=[...${$('[data-testid=menu-thali-full]')}.querySelectorAll('button')].find(x=>x.textContent.trim()==='+'); b.click(); await new Promise(r=>setTimeout(r,200)); b.click();`);
 await click('button.btn-primary.px-6'); await until($('[data-testid=confirm-order]'));
-if (await js(`return !!${$('[data-testid=ask-shift]')}`)) await js(`document.querySelector('[data-testid^=ask-shift-]').click()`);
 await sleep(300); await click('[data-testid=confirm-order]'); await until(`/\\/orders\\/[0-9a-f-]{36}/.test(location.pathname)`, 30000); await sleep(1500); await connect(); ok('order placed'); shot('03-bill');
 // print without a printer → choose printer (native dialog)
 await click('[data-testid=print-bt]'); await sleep(1500);

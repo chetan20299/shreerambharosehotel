@@ -1,5 +1,5 @@
 import { ampm } from '../utils/format';
-import { orderShift, shiftHours } from '../utils/shift';
+import { orderShift, shiftHours, shiftLabel, soldOn } from '../utils/shift';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import type { Order, PrintFont, PrintSize, Settings, ShiftReport } from '../types';
 
@@ -51,6 +51,11 @@ const pair = (l: string, r: string, w: number, extra: Omit<Line, 'text'> = {}): 
   const tail = last.length + r.length + 1 <= w ? [lr(last, r, w)] : [last, lr('', r, w)];
   return [...ls.slice(0, -1), ...tail].map((text) => ({ text, ...extra }));
 };
+/** Label + amount; a large amount drops its "Rs." when that keeps it on one line (never cut off). */
+const pairRs = (l: string, n: number, w: number, extra: Omit<Line, 'text'> = {}) => {
+  const sign = n < 0 ? '-' : '', v = rs(Math.abs(n)), full = `${sign}Rs.${v}`;
+  return pair(l, l.length + full.length + 1 <= w ? full : sign + v, w, extra);
+};
 const ddmmyyyy = (date: string) => date.split('-').reverse().join('-');
 
 /** Bill as text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. `printNo`: which print this is (1 = first). */
@@ -69,8 +74,8 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
     ...(o.guest ? [{ text: '*** GUEST BILL ***', bold: true, tall: true, align: 'center' as const }, ...(o.guestName ? wrap(ascii(`Guest: ${o.guestName}`), w).map((text) => ({ text, bold: true, align: 'center' as const })) : [])] : []),
     ...(o.parcel ? [{ text: '*** PARCEL ***', bold: true, tall: true, align: 'center' as const }] : []),
     ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : o.parcel ? 'PARCEL' : '', od.w, { bold: true, ...od.style }),
-    // Order numbers start at 1 in every shift, so the shift is on the bill too.
-    ...pair(`${ddmmyyyy(o.date)} ${ampm(o.time)}`, o.billNo === PROVISIONAL ? '' : `Shift ${orderShift(o)}`, w),
+    // The real date and time; order numbers start at 1 in every shift, so the shift is on the bill too.
+    ...pair(`${ddmmyyyy(soldOn(o))} ${ampm(o.time)}`, o.billNo === PROVISIONAL ? '' : shiftLabel(orderShift(o)), w),
     ...(o.priceCategory ? [{ text: HALL[o.priceCategory] }] : []),
     hr,
   ];
@@ -81,7 +86,7 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
   lines.push(hr);
   if (disc > 0) lines.push({ text: lr('Subtotal', `Rs.${rs(sub)}`, w) }, { text: lr('Discount', `-Rs.${rs(disc)}`, w) });
   if (o.guest) lines.push({ text: lr('Bill amount', `Rs.${rs(sub)}`, w) }, { text: 'GUEST - NO CHARGE', bold: true, align: 'center' });
-  lines.push(...pair('TOTAL', `Rs.${rs(o.total)}`, tt.w, { bold: true, ...tt.style }));
+  lines.push(...pairRs('TOTAL', o.total, tt.w, { bold: true, ...tt.style }));
   if (o.payment) lines.push({ text: `Paid: ${o.payment === 'cash' ? 'CASH' : 'ONLINE'}`, bold: true, ...pm.style, align: 'center' });
   if (o.status === 'cancelled') lines.push({ text: '*** CANCELLED ***', bold: true, align: 'center' });
   const tag = [copy === 'customer' ? 'CUSTOMER COPY' : copy === 'desk' ? 'DESK COPY' : '', printNo > 1 ? `Print #${printNo}` : ''].filter(Boolean).join(' - ');
@@ -95,20 +100,23 @@ export const printable = (o: Pick<Order, 'items'>) => o.items.length > 0 && o.it
 
 /**
  * Shift closing slip: the rows the admin chose (Settings → Shift report), their sum, what is taken off, and the final
- * cash in hand. "More details" adds bills, thalis, guest, discount and item-wise quantities.
+ * cash in hand. "More details" adds total sales, parcels and item-wise quantities.
  */
 export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line[] {
   const w = columns(s.paperWidth);
   const hr = { text: '-'.repeat(w) };
   const m = r.summary;
   const row = (l: string, v: string | number, extra: Omit<Line, 'text'> = {}) => pair(l, String(v), w, extra);
-  const money = (n: number) => (n < 0 ? `-Rs.${rs(-n)}` : `Rs.${rs(n)}`);
-  const setup = shiftSetup(s), calc = shiftCalc(r, setup), [thalis, extras, pays, opening, minus] = calc.groups;
+  const setup = shiftSetup(s), calc = shiftCalc(r, setup), [thalis, extras, pays, opening, minus, info] = calc.groups;
   const block = (xs: Line[]) => (xs.length ? [...xs, hr] : []);
-  const line = (x: ShiftRow) => row(`${x.op || ' '} ${SHIFT_ROW_LABEL[x.key]}${x.thalis !== undefined ? ` (${x.thalis})` : ''}`, x.notSet ? 'not set' : money(x.amount), { tall: true });
+  const sum = (l: string, n: number, extra: Omit<Line, 'text'> = {}) => pairRs(l, n, w, extra);
+  const line = (x: ShiftRow) => {
+    const n = x.thalis ?? x.bills, l = `${x.op || ' '} ${SHIFT_ROW_LABEL[x.key]}${n !== undefined ? ` (${n})` : ''}`;
+    return x.notSet ? row(l, 'not set', { tall: true }) : sum(l, x.amount, { tall: true });
+  };
   const lines: Line[] = [
     ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
-    { text: `SHIFT ${r.shift} REPORT`, bold: true, tall: true, align: 'center' },
+    ...wrap(`${shiftLabel(r.shift).toUpperCase()} REPORT`, w).map((text) => ({ text, bold: true, tall: true, align: 'center' as const })),
     { text: `${ddmmyyyy(r.date)}  ${shiftHours(r.shift)}`, align: 'center' },
     hr,
     ...row('Orders', m.orderCount, { bold: true, tall: true }), ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
@@ -118,21 +126,20 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
     ...(calc.splitMissing ? block([{ text: '! Older bills not split above' }]) : []),
     ...block([...pays!.flatMap(line),
     // Never hidden: bills not marked Cash/Online are missing from both, so the cash would look too low.
-    ...((m.unpaidAmount ?? 0) > 0 ? row('! Not marked paid', `Rs.${rs(m.unpaidAmount ?? 0)}`, { bold: true }) : [])]),
+    ...((m.unpaidAmount ?? 0) > 0 ? sum('! Not marked paid', m.unpaidAmount ?? 0, { bold: true }) : [])]),
     ...opening!.flatMap(line),
-    ...row('TOTAL (+)', money(calc.sum), { bold: true, tall: true }),
+    ...sum('TOTAL (+)', calc.sum, { bold: true, tall: true }),
     ...minus!.flatMap(line),
     hr,
-    ...row('CASH IN HAND', money(calc.final), { bold: true, tall: true }),
-    ...(calc.beforeExpenses ? [{ text: '(before expenses - see admin)', align: 'center' as const }] : []),
+    ...sum('CASH IN HAND', calc.final, { bold: true, tall: true }),
+    // Shown only: this money was never taken, so it is in no sum above.
+    ...(info!.length ? [hr, { text: 'NOT IN CASH', bold: true }, ...info!.flatMap(line)] : []),
   ];
   if (setup.details) {
     lines.push(
       hr,
-      ...row('Total sales', `Rs.${rs(m.totalAmount)}`),
-      ...row(`Guest bills (${m.guestCount ?? 0})`, `Rs.${rs(m.guestAmount ?? 0)}`),
-      ...row(`Parcels (${m.parcelCount ?? 0})`, `Rs.${rs(m.parcelAmount ?? 0)}`),
-      ...row(`Discount (${m.discountOrders ?? 0} bills)`, `-Rs.${rs(m.discountAmount ?? 0)}`),
+      ...sum('Total sales', m.totalAmount),
+      ...sum(`Parcels (${m.parcelCount ?? 0})`, m.parcelAmount ?? 0),
       ...(m.cancelledCount ? row('Cancelled bills (not counted)', m.cancelledCount) : []),
     );
     if (m.byItem.length) {

@@ -24,11 +24,13 @@ export function addDays(date: string, n: number) {
 
 /**
  * Half-open [start, end) UTC range for an IST date/time filter. toTime is inclusive to the minute.
- * `dayStart`: when the hotel's day begins (a Shift 2 running past midnight); times before it are the next calendar day.
+ * `offset`: minutes the hotel's day starts after 00:00 (dayOffset; negative = the evening before).
  */
-export function istRange(from: string, to: string, fromTime?: string, toTime?: string, dayStart = '00:00') {
-  const at = (d: string, t: string) => istToUtc(t < dayStart ? addDays(d, 1) : d, t);
-  const start = at(from, fromTime ?? dayStart);
-  const end = toTime ? new Date(at(to, toTime).getTime() + 60_000) : istToUtc(addDays(to, 1), dayStart);
+export function istRange(from: string, to: string, fromTime?: string, toTime?: string, offset = 0) {
+  const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const at = (d: string, t: string) => istToUtc(mins(t) < offset ? addDays(d, 1) : mins(t) >= 1440 + offset ? addDays(d, -1) : d, t);
+  const begin = (d: string) => new Date(istToUtc(d).getTime() + offset * 60_000);
+  const start = fromTime ? at(from, fromTime) : begin(from);
+  const end = toTime ? new Date(at(to, toTime).getTime() + 60_000) : begin(addDays(to, 1));
   return { start, end };
 }

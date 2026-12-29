@@ -31,7 +31,7 @@ describe('shift report calculation', () => {
   it('default: cash + opening − expenses − next opening', () => {
     const c = shiftCalc(report(day, { openingCash: 500, expensesTotal: 120.25, nextOpening: 400 }), DEFAULT_SHIFT_SETUP);
     expect([c.sum, c.final]).toEqual([850, 329.75]);
-    expect(c.groups.map((g) => g.map((x) => x.op + x.key))).toEqual([['acCash', 'acOnline', 'nonacCash', 'nonacOnline'], ['extraCash', 'extraOnline'], ['+cash', 'online'], ['+opening'], ['-expenses', '-nextOpening']]);
+    expect(c.groups.map((g) => g.map((x) => x.op + x.key))).toEqual([['acCash', 'acOnline', 'nonacCash', 'nonacOnline'], ['extraCash', 'extraOnline'], ['+cash', 'online'], ['+opening'], ['-expenses', '-nextOpening'], ['discount', 'guest']]);
     const slip = shiftLines(report(day, { openingCash: 500, expensesTotal: 120.25, nextOpening: 400 }), { hotelName: 'H', footer: '', paperWidth: 58 } as Settings, 'now').map((l) => l.text).join('\n');
     expect(slip).toMatch(/Orders +3\nTotal thalis +6\n-+\nTHALI \(quantity\)\n +AC Cash \(0\) +Rs\.0\n +AC Online \(3\) +Rs\.450\n +Non-AC Cash \(3\) +Rs\.300\n +Non-AC Online \(0\) +Rs\.0\n-+\n +Extra Cash +Rs\.50\n +Extra Online +Rs\.20\.50\n-+\n\+ Total Cash +Rs\.350\n +Total Online +Rs\.470\.50\n-+\n\+ Opening cash +Rs\.500\nTOTAL \(\+\) +Rs\.850\n- Expenses.*120\.25\n- Next shift opening.*400\n-+\nCASH IN HAND.*329\.75/);
   });
@@ -43,12 +43,29 @@ describe('shift report calculation', () => {
     expect(countsTwice(s)).toBe(false);
     expect(countsTwice({ ...s, rows: { ...s.rows, nonacOnline: { show: true, op: '+' } } })).toBe(true);
   });
-  it('broken saved setup → defaults; a waiter gets the amount before expenses', () => {
+  it('broken saved setup → defaults; discount and guest can never enter the sum', () => {
     expect(shiftSetup({ shiftReport: { rows: { cash: { show: 1, op: 'x' } } } } as never)).toEqual(DEFAULT_SHIFT_SETUP);
     expect(Object.keys(shiftSetup(undefined).rows)).toEqual(SHIFT_ROWS);
     expect(shiftSetup({ shiftReport: { rows: { extra: { show: false, op: '' } } } } as never).rows).toMatchObject({ extraCash: { show: false }, extraOnline: { show: false }, acCash: { show: true } });
-    const c = shiftCalc(report(day, { expensesTotal: null, nextOpening: null }), DEFAULT_SHIFT_SETUP);
-    expect(c.beforeExpenses).toBe(true); expect(c.groups[4]).toMatchObject([{ key: 'nextOpening', notSet: true }]);
+    expect(shiftCalc(report(day, { nextOpening: null }), DEFAULT_SHIFT_SETUP).groups[4]).toMatchObject([{ key: 'expenses' }, { key: 'nextOpening', notSet: true }]);
+    const s = shiftSetup({ shiftReport: { rows: { guest: { show: true, op: '+' }, discount: { show: false, op: '-' } } } } as never); expect(s.rows).toMatchObject({ guest: { show: true, op: '' }, discount: { show: false, op: '' } });
+  });
+  it('guest bills and discount are only shown, never counted in cash', () => {
+    const more = [...day, bill('4', { items: [thali(5)], guest: true, total: 0, payment: 'cash' }), bill('5', { items: [thali(2)], discount: 30, payment: 'cash' })];
+    const c = shiftCalc(report(more), DEFAULT_SHIFT_SETUP);
+    expect(c.final).toBe(350 + 170); expect(c.groups[5]).toMatchObject([{ key: 'discount', amount: 30, bills: 1, op: '' }, { key: 'guest', amount: 500, bills: 1, op: '' }]);
+    const slip = shiftLines(report(more), { hotelName: 'H', footer: '', paperWidth: 58 } as Settings, 'now').map((l) => l.text).join('\n');
+    expect(slip).toMatch(/CASH IN HAND +Rs\.520\n-+\nNOT IN CASH\n +Discount \(1\) +Rs\.30\n +Guest bills \(1\) +Rs\.500\n/);
+  });
+  it('large amounts: every slip line fits the paper, whole amount on one line', () => {
+    const big = [bill('1', { items: [thali(1234, 99.95), extra(98765.5)], payment: 'cash' }), bill('2', { items: [thali(1500, 80)], payment: 'online' }), bill('3', { items: [thali(9, 11111)], guest: true, total: 0 })];
+    for (const paperWidth of [58, 80] as const) {
+      const r = report(big, { openingCash: 99999.5, expensesTotal: 123456.75, nextOpening: 88888 }), s = { hotelName: 'H', footer: '', paperWidth } as Settings, w = columns(paperWidth), lines = shiftLines(r, s, 'now');
+      expect(Math.max(...lines.map((l) => l.text.length * (l.big ? 2 : 1)))).toBeLessThanOrEqual(w);
+      for (const [k, v] of [['Total Cash', '222103.80'], ['Expenses', '123456.75'], ['Non-AC Cash (1234)', '123338.30'], ['CASH IN HAND', '109758.55']]) expect(lines.some((l) => l.text.includes(k!) && l.text.endsWith(v!)), `${k} ${v}`).toBe(true);
+      for (const total of [1, 2, 3] as const) for (const l of receiptLines(big[0]!, { ...s, printFont: { name: 2, order: 2, items: total, total, payment: 2 } }, 'desk')) expect(l.text.length * (l.big ? 2 : 1)).toBeLessThanOrEqual(w);
+      expect(receiptLines(big[0]!, { ...s, printFont: { name: 2, order: 2, items: 2, total: 3, payment: 2 } }).some((l) => /^TOTAL +(Rs\.)?222103\.80$/.test(l.text))).toBe(true);
+    }
   });
   it('extras and the print log survive bill changes in the stored day', () => {
     let d = { ...daySummary(day), prints: { '1': [{ at: 'x', by: 'Owner' }] } };
@@ -65,7 +82,7 @@ describe('shift report calculation', () => {
     expect(paidSplitOk(old as never)).toBe(false);
   });
   it('expenses count in the chosen shift, older ones by time', () => {
-    expect([expenseShift({ time: '20:00', shift: 1 }), expenseShift({ time: '20:00' }), expenseShift({ time: '11:00', shift: 9 })]).toEqual([1, 2, 1]);
+    expect([expenseShift({ time: '20:00', shift: 1 }), expenseShift({ time: '20:00' }), expenseShift({ time: '11:00', shift: 3 }), expenseShift({ time: '11:00', shift: 0 })]).toEqual([1, 2, 3, 1]);
     expect(withDayExtras(daySummary([]), [{ description: 'Milk', amount: 30, time: '20:00', shift: 1 }], []).expensesByShift).toEqual({ '1': 30 });
     expect([nextShift('2026-12-31', 1), nextShift('2026-12-31', 2)]).toEqual([{ date: '2026-12-31', shift: 2 }, { date: '2027-01-01', shift: 1 }]);
   });
@@ -103,6 +120,11 @@ describe('Order numbers: every shift starts at 1', () => {
   it('update in the middle of a shift: that shift goes on, the next one starts at 1', () => {
     const day = { seq: 12, shifts: { 1: sum(12) } } as Day;
     expect(run([[bill, 1], [bill, 2], [bill, 2]], day)).toEqual({ 1: [13], 2: [1, 2] });
+  });
+  it('a third shift has its own numbers; a shift added in the middle of the day starts at 1', () => {
+    let d: Day = { seq: 12, shifts: { 1: sum(12) } }; const got: number[] = [];
+    for (const s of [2, 3, 2, 3, 3, 1]) { const { no, counters } = nextOrderNo(d, s); got.push(no); d = { shifts: { ...d.shifts, [s]: sum((d.shifts?.[s]?.orderCount ?? 0) + 1) }, ...counters }; }
+    expect(got).toEqual([1, 1, 2, 2, 3, 13]);
   });
   it('phones on the old and the new app together never give the same number twice in a shift', () => {
     for (let mask = 0; mask < 256; mask++) {

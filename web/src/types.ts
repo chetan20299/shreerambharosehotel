@@ -30,7 +30,7 @@ export interface HallLayout { cols: number; rows: number; tables: LayoutTable[];
 export interface Layout { halls: Record<PriceCategory, HallLayout> }
 /** One open order on a table. Status keys: `<tableId>` = part A, `<tableId>__B` = part B … (split table). */
 export interface TableBusy {
-  orderId: string; orderNo: number; shift?: 1 | 2; waiterId: string; waiterName: string; since: string | null;
+  orderId: string; orderNo: number; shift?: number; waiterId: string; waiterName: string; since: string | null;
   /** Split table: persons in this part and who they are (name / remark). */
   persons?: number; seatName?: string;
   /** Merged bill: all its tables, e.g. "3+5". */
@@ -72,7 +72,7 @@ export interface Order {
   status: 'confirmed' | 'billed' | 'cancelled'; createdAt: string; printCount?: number; cancelReason?: string;
   offline?: boolean; conflict?: boolean; priceCategory?: PriceCategory;
   /** Shift it counts in; `date` is the hotel's day (a 12:30 AM bill of a late Shift 2 keeps the previous date). */
-  shift?: 1 | 2;
+  shift?: number;
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
   /** Guest bill: guest's name / remark (optional). */
   guestName?: string;
@@ -99,15 +99,16 @@ export interface Summary {
   byDay: Bucket[]; byWaiter: Bucket[]; byTable: Bucket[]; byCategory?: Bucket[]; byHour?: Bucket[]; byShift?: Bucket[];
 }
 export interface ShiftReport {
-  date: string; shift: 1 | 2; summary: Summary; openingCash: number;
-  /** null = this person may not see the hotel's expenses (waiter). */
-  expensesTotal: number | null;
+  date: string; shift: number; summary: Summary; openingCash: number;
+  expensesTotal: number;
+  /** Shifts that have bills on this day (also ones the admin removed since). */
+  dayShifts?: number[];
   /** Opening cash of the shift after this one; null = not entered yet. */
   nextOpening?: number | null;
   /** Each time this report was printed (admin only). */
   prints?: { at: string; by: string }[];
 }
-export type ShiftRowKey = 'acCash' | 'acOnline' | 'nonacCash' | 'nonacOnline' | 'extraCash' | 'extraOnline' | 'cash' | 'online' | 'opening' | 'expenses' | 'nextOpening';
+export type ShiftRowKey = 'acCash' | 'acOnline' | 'nonacCash' | 'nonacOnline' | 'extraCash' | 'extraOnline' | 'cash' | 'online' | 'opening' | 'expenses' | 'nextOpening' | 'discount' | 'guest';
 /** Added to / subtracted from the final amount, or only shown. */
 export type ShiftOp = '+' | '-' | '';
 export interface ShiftSetup { rows: Record<ShiftRowKey, { show: boolean; op: ShiftOp }>; /** Also print bills, thalis, guest, discount and items. */ details: boolean }
@@ -117,11 +118,11 @@ export interface PrintFont { name: PrintSize; order: PrintSize; items: PrintSize
 export interface Settings {
   hotelName: string; address: string; phone: string; gstin: string; footer: string; paperWidth: 58 | 80;
   printFont?: PrintFont;
-  /** Shift hours [start, end] HH:mm; Shift 2 may end after midnight. */
-  shiftTimes?: { s1: [string, string]; s2: [string, string] };
+  /** The hotel's shifts, in the order of the day (Settings → Shifts). */
+  shifts?: { id: number; name?: string; start: string; end: string }[];
   /** Which rows the shift report shows, adds and subtracts. */
   shiftReport?: ShiftSetup;
 }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 
-export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string; /** Shift it was added for (older entries: from the time). */ shift?: 1 | 2 }
+export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string; /** Shift it was added for (older entries: from the time). */ shift?: number }

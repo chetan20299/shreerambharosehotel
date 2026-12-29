@@ -31,7 +31,7 @@ export interface Order {
   items: OrderItem[]; status: 'confirmed' | 'billed' | 'cancelled';
   createdAt: string; printCount?: number; cancelReason?: string; offline?: boolean; conflict?: boolean;
   priceCategory?: PriceCategory;
-  /** Shift it counts in (its `date` is the hotel's day: a 12:30 AM bill of a late Shift 2 keeps the previous date). */
+  /** Shift it counts in (its `date` is the hotel's day: a 12:30 AM bill of a late shift keeps the previous date). */
   shift?: Shift;
   /** Sum of the items before discount (older orders: missing → same as total). */
   subtotal?: number; discount?: number; guest?: boolean; payment?: Payment | null;
@@ -51,66 +51,92 @@ const isTwoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1
 /** Order number printed on the bill: 1, 2, 3 … restarting with every shift (see nextOrderNo). */
 export const billNumber = (seq: number, _date?: string, _time?: string) => String(seq);
 
-// ---- shifts: times set by the admin (default Shift 1 10 AM – 4 PM, Shift 2 6 PM – midnight). ----
-// Shift 2 may end after midnight (e.g. 1 AM): bills until then still belong to the previous day's Shift 2.
-export type Shift = 1 | 2;
-/** [start, end] as HH:mm. Shift 2's end may be earlier than its start = it ends after midnight. */
-export interface ShiftTimes { s1: [string, string]; s2: [string, string] }
-export const DEFAULT_SHIFT_TIMES: ShiftTimes = { s1: ['10:00', '16:00'], s2: ['18:00', '00:00'] };
+// ---- shifts: set by the admin (Settings → Shifts), as many as needed. ----
+/** A shift's number: given once when it is added and saved on its bills, so it never changes. */
+export type Shift = number;
+/** One shift. The list is in the order of the hotel's day; times are HH:mm. A shift may run past midnight or lie wholly after it. */
+export interface ShiftDef { id: Shift; name?: string; start: string; end: string }
+export const DEFAULT_SHIFTS: ShiftDef[] = [{ id: 1, start: '10:00', end: '16:00' }, { id: 2, start: '18:00', end: '00:00' }];
+export const MAX_SHIFTS = 10;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DAY = 1440;
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-/** Valid times, or null: Shift 1 inside one day, Shift 2 after Shift 1, and Shift 2 ending before Shift 1 starts. */
-export function checkShiftTimes(t: unknown): ShiftTimes | null {
-  const x = t as ShiftTimes | undefined;
-  if (![x?.s1?.[0], x?.s1?.[1], x?.s2?.[0], x?.s2?.[1]].every((v) => typeof v === 'string' && HHMM.test(v))) return null;
-  const [a, b] = x!.s1, [c, d] = x!.s2;
-  const wraps = d <= c; // ends after midnight (00:00 = midnight)
-  return a < b && b <= c && (!wraps || d <= a) ? { s1: [a, b], s2: [c, d] } : null;
-}
-// ponytail: one module-level setting (this app has one hotel); set from hotel settings on every device.
-let times: ShiftTimes = DEFAULT_SHIFT_TIMES;
-const KEY = 'srbh.shiftTimes';
-try { times = checkShiftTimes(JSON.parse(globalThis.localStorage?.getItem(KEY) ?? 'null')) ?? times; } catch { /* no storage */ }
-export const shiftTimes = () => times;
-export function setShiftTimes(t: unknown) {
-  times = checkShiftTimes(t) ?? DEFAULT_SHIFT_TIMES;
-  try { globalThis.localStorage?.setItem(KEY, JSON.stringify(times)); } catch { /* ignore */ }
-}
-/** Time the hotel's day starts: Shift 2's end when it runs past midnight, else 00:00. */
-export const dayStart = (t = times) => (t.s2[1] <= t.s2[0] ? t.s2[1] : '00:00');
-const ampm12 = (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 || 12}:${t.slice(3, 5)} ${h < 12 ? 'AM' : 'PM'}`; };
-/** "6:00 PM - 1:00 AM" */
-export const shiftHours = (s: Shift, t = times) => { const [a, b] = s === 1 ? t.s1 : t.s2; return `${ampm12(a)} - ${ampm12(b)}`; };
-export const SHIFTS: Record<Shift, { label: string }> = { 1: { label: 'Shift 1' }, 2: { label: 'Shift 2' } };
-/** Shift of a clock time (HH:mm[:ss]): after midnight until the day starts = Shift 2; else the nearer shift (gap split in half). */
-export function shiftOf(time: string, t = times): Shift {
-  const m = mins(time);
-  if (m < mins(dayStart(t))) return 2;
-  return m < (mins(t.s1[1]) + mins(t.s2[0])) / 2 ? 1 : 2;
-}
-/** Is a clock time inside Shift 1 or Shift 2 (as set by the admin)? */
-export function inShift(time: string, t = times) {
-  const m = mins(time), [a, b] = t.s1.map(mins) as [number, number], [c, d] = t.s2.map(mins) as [number, number];
-  return (m >= a && m < b) || (d <= c ? m >= c || m < d : m >= c && m < d);
+/** Each shift as minutes from 00:00 of the hotel's day: 1 AM – 2 AM after an evening shift = 1500 – 1560. */
+function spans(list: ShiftDef[]) {
+  let prev = 0;
+  return list.map((s) => {
+    let a = mins(s.start), b = mins(s.end);
+    if (a < prev) a += DAY;
+    while (b <= a) b += DAY;
+    prev = b;
+    return { id: s.id, a, b };
+  });
 }
 /**
- * The hotel's day + shift right now. `date` moves to the next day only when the day starts (Shift 2's end after
- * midnight), so a 12:30 AM bill of a Shift 2 running till 1 AM keeps yesterday's date. Outside both shifts
- * (`inShift` false) the person chooses: `choices` = the shift just ended and the one coming next (never a future day).
+ * Valid shifts, or null: every shift starts when or after the one before it ends, and the last one ends before the first
+ * starts again. Also reads the older setting { s1: [start, end], s2: [start, end] }.
  */
-export function bizNow(at = new Date(), t = times) {
-  const { time } = istParts(at);
-  const date = istParts(new Date(at.getTime() - mins(dayStart(t)) * 60_000)).date;
-  const m = mins(time);
-  const choices: { date: string; shift: Shift }[] =
-    m < mins(t.s1[0]) ? [{ date: addDays(date, -1), shift: 2 }, { date, shift: 1 }] // night / early morning
-      : m < mins(t.s2[0]) ? [{ date, shift: 1 }, { date, shift: 2 }] // between the shifts
-        : [{ date, shift: 2 }]; // after a Shift 2 that ends before midnight (tomorrow is never offered)
-  return { date, time, shift: shiftOf(time, t), inShift: inShift(time, t), choices };
+export function checkShifts(v: unknown): ShiftDef[] | null {
+  const old = v as { s1?: string[]; s2?: string[] } | null | undefined;
+  const list = (Array.isArray(v) ? v : old?.s1 && old.s2 ? [old.s1, old.s2].map(([start, end], i) => ({ id: i + 1, start, end })) : []) as Partial<ShiftDef>[];
+  if (!list.length || list.length > MAX_SHIFTS || new Set(list.map((s) => s?.id)).size < list.length) return null;
+  if (!list.every((s) => Number.isInteger(s?.id) && s.id! >= 1 && s.id! <= 99 && [s.start, s.end].every((t) => typeof t === 'string' && HHMM.test(t)))) return null;
+  const out = list.map((s) => { const name = String(s.name ?? '').trim().slice(0, 20); return { id: s.id!, ...(name ? { name } : {}), start: s.start!, end: s.end! }; });
+  const x = spans(out);
+  return x.every((s, i) => !i || s.a >= x[i - 1]!.b) && x.at(-1)!.b <= x[0]!.a + DAY ? out : null;
+}
+/** The same hours for phones on an older app, which know only Shift 1 and Shift 2 (undefined when they could not read them). */
+export function oldShiftTimes(list: ShiftDef[]) {
+  const [p, q] = [1, 2].map((id) => list.find((s) => s.id === id));
+  return p && q && p.start < p.end && p.end <= q.start && (q.end > q.start || q.end <= p.start) ? { s1: [p.start, p.end], s2: [q.start, q.end] } : undefined;
+}
+// ponytail: one module-level setting (this app has one hotel); set from hotel settings on every device.
+let current: ShiftDef[] = DEFAULT_SHIFTS;
+const KEY = 'srbh.shifts';
+try { current = checkShifts(JSON.parse(globalThis.localStorage?.getItem(KEY) ?? globalThis.localStorage?.getItem('srbh.shiftTimes') ?? 'null')) ?? current; } catch { /* no storage */ }
+const watchers = new Set<() => void>();
+/** Told when the admin changed the shifts (every open screen follows at once). */
+export const watchShifts = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
+export const shifts = () => current;
+export function setShifts(v: unknown) {
+  const next = checkShifts(v) ?? DEFAULT_SHIFTS, text = JSON.stringify(next);
+  if (text === JSON.stringify(current)) return;
+  current = next;
+  try { globalThis.localStorage?.setItem(KEY, text); } catch { /* ignore */ }
+  watchers.forEach((f) => f());
+}
+/** Minutes the hotel's day starts after 00:00: when the last shift ends (2 AM → 120; 11 PM → −60 = the evening before). */
+export const dayOffset = (list = current) => spans(list).at(-1)!.b - DAY;
+const ampm12 = (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 || 12}:${t.slice(3, 5)} ${h < 12 ? 'AM' : 'PM'}`; };
+/** "6:00 PM - 1:00 AM" ('' for a shift the admin removed). */
+export const shiftHours = (id: Shift, list = current) => { const s = list.find((x) => x.id === id); return s ? `${ampm12(s.start)} - ${ampm12(s.end)}` : ''; };
+/** Name on slips and PDFs (English letters only: the printer has no others). */
+export const shiftLabel = (id: Shift, list = current) => (list.find((x) => x.id === id)?.name ?? '').replace(/[^\x20-\x7E]/g, '').trim() || `Shift ${id}`;
+/** Place in the day, for sorting (removed shifts last). */
+export const shiftPos = (id: Shift, list = current) => { const i = list.findIndex((s) => s.id === id); return i < 0 ? 100 + id : i; };
+/** Shift of a clock time, for old entries saved without one: the nearer shift (a gap is split in half). */
+export function shiftOf(time: string, list = current): Shift {
+  const x = spans(list), off = dayOffset(list), m = mins(time) + (mins(time) < off ? DAY : 0);
+  return (x.find((s, i) => i === x.length - 1 || m < (s.b + x[i + 1]!.a) / 2) ?? x[0]!).id;
+}
+export interface ShiftDay { date: string; shift: Shift }
+/**
+ * The hotel's day + shift for a new bill right now. While a shift is running (`inShift`): that one. Otherwise the NEXT
+ * one, never a finished one. `date` is the hotel's day: it moves on when the last shift ends, so with Shift 2 till 1 AM
+ * and Shift 3 till 2 AM a bill at 1:30 AM on the 30th is Shift 3 of the 29th. `ended`: the shift that finished last.
+ */
+export function bizNow(at = new Date(), list = current): ShiftDay & { time: string; inShift: boolean; ended: ShiftDay } {
+  const { date: today, time } = istParts(at), x = spans(list);
+  const date = istParts(new Date(at.getTime() - dayOffset(list) * 60_000)).date;
+  const m = mins(time) + (today > date ? DAY : today < date ? -DAY : 0);
+  const i = Math.max(0, x.findIndex((s) => m < s.b)); // running, or the next to start
+  return { date, time, shift: x[i]!.id, inShift: m >= x[i]!.a, ended: i ? { date, shift: x[i - 1]!.id } : { date: addDays(date, -1), shift: x.at(-1)!.id } };
 }
 export const bizToday = (at = new Date()) => bizNow(at).date;
 /** The shift a bill counts in: saved on the bill (newer bills), else from its time. */
 export const orderShift = (o: Pick<Order, 'time'> & { shift?: Shift }): Shift => o.shift ?? shiftOf(o.time ?? '00:00');
+/** The real calendar date of a bill (its `date` is the hotel's day: a 12:30 AM bill counts in the evening before). */
+export function soldOn(o: Pick<Order, 'date' | 'createdAt'>) { const t = new Date(o.createdAt || NaN); return Number.isNaN(t.getTime()) ? o.date : istParts(t).date; }
 
 /** Adds new lines into existing ones (same item + price + note → quantities add up). */
 export function mergeItems(a: OrderItem[], b: OrderItem[]) {
@@ -207,7 +233,7 @@ export function summarize(orders: Order[]) {
     const cash = oP > 0 && o.payment === 'cash' ? 1 : 0, online = oP > 0 && o.payment === 'online' ? 1 : 0;
     add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP, { extra: exP, cash: cash * oP, online: online * oP, extraCash: cash * exP, extraOnline: online * exP, thalisCash: cash * th, thalisOnline: online * th });
     const sh = orderShift(o);
-    add(byShift, String(sh), SHIFTS[sh].label, oP, th, dP);
+    add(byShift, String(sh), shiftLabel(sh), oP, th, dP);
     const h = (o.time ?? '00').slice(0, 2);
     add(byHour, h, `${h}:00`, oP, th, dP);
     for (const it of o.items) {
@@ -321,7 +347,7 @@ const prune = (s: Summary): Summary => {
 };
 
 /** dailyStats document: the whole day + one summary per shift (shift report for waiters, who cannot read other waiters' bills). */
-type ShiftKey = '1' | '2';
+type ShiftKey = string;
 /**
  * Totals of a closed period (one day, month or year) — the only thing kept once its bills are deleted:
  * the whole hotel + each hall (+ each shift for a day), expenses (total + per item, per shift) and opening cash.
@@ -347,7 +373,7 @@ export function nextOrderNo(day: Partial<DaySummary> | undefined, shift: Shift):
     return day?.seqShift === s ? Math.max(own, day.seq ?? 0) : own;
   };
   const no = last(shift) + 1;
-  return { no, counters: { seq: no, seqShift: shift, seqs: { 1: last(1), 2: last(2), [shift]: no } } };
+  return { no, counters: { seq: no, seqShift: shift, seqs: { ...Object.fromEntries([...new Set(['1', '2', ...Object.keys(day?.seqs ?? {}), ...Object.keys(day?.shifts ?? {})])].map((s) => [s, last(Number(s))])), [shift]: no } } };
 }
 /** One print of a shift report: when (ISO time) and who. */
 export interface ShiftPrint { at: string; by: string }
@@ -357,7 +383,7 @@ const hallOf = (o: Order) => o.priceCategory ?? 'nonac';
 
 export function daySummary(orders: Order[]): DaySummary {
   const shifts: DaySummary['shifts'] = {}, halls: NonNullable<DaySummary['halls']> = {};
-  for (const s of ['1', '2'] as const) { const os = orders.filter((o) => String(orderShift(o)) === s); if (os.length) shifts[s] = summarize(os); }
+  for (const s of new Set(orders.map((o) => String(orderShift(o))))) { const os = orders.filter((o) => String(orderShift(o)) === s); if (os.length) shifts[s] = summarize(os); }
   for (const h of HALL_KEYS) { const os = orders.filter((o) => hallOf(o) === h); if (os.length) halls[h] = summarize(os); }
   return { ...summarize(orders), shifts, halls };
 }
@@ -374,7 +400,7 @@ export function applyToDay(day: Partial<DaySummary> | undefined, before: Order |
     return prune(s ?? summarize([]));
   };
   const shifts: DaySummary['shifts'] = { ...(day?.shifts ?? {}) };
-  for (const k of ['1', '2'] as const) {
+  for (const k of new Set([before, after].flatMap((o) => (o ? [String(orderShift(o))] : [])))) {
     const b = before && String(orderShift(before)) === k ? before : null;
     const a = after && String(orderShift(after)) === k ? after : null;
     if (b || a) shifts[k] = step(shifts[k], b, a);
@@ -414,13 +440,16 @@ export function mergePeriods(a: PeriodSummary | undefined, b: PeriodSummary): Pe
   };
 }
 /** The shift an expense counts in: chosen when it was added (newer entries), else from its time. */
-export const expenseShift = (e: { time: string; shift?: number }): Shift => (e.shift === 1 || e.shift === 2 ? e.shift : shiftOf(e.time));
-/** The shift that comes after this one: Shift 1 → Shift 2 the same day, Shift 2 → Shift 1 the next day. */
-export const nextShift = (date: string, shift: Shift): { date: string; shift: Shift } => (shift === 1 ? { date, shift: 2 } : { date: addDays(date, 1), shift: 1 });
+export const expenseShift = (e: { time: string; shift?: number }): Shift => (Number.isInteger(e.shift) && e.shift! >= 1 && e.shift! <= 99 ? e.shift! : shiftOf(e.time));
+/** The shift that comes after this one: the next of the day; after the last one the first of the next day. */
+export function nextShift(date: string, shift: Shift, list = current): ShiftDay {
+  const i = list.findIndex((s) => s.id === shift), n = i < 0 ? undefined : list[i + 1];
+  return n ? { date, shift: n.id } : { date: addDays(date, 1), shift: list[0]!.id };
+}
 
 /** Merging bills: the lowest order number (of the earlier shift) stays, whichever bill the merge was started from. */
 export const mergeKeeper = <T extends Pick<Order, 'date' | 'time' | 'shift' | 'orderNo' | 'billNo'>>(bills: T[]): T =>
-  [...bills].sort((a, b) => a.date.localeCompare(b.date) || orderShift(a) - orderShift(b) || (a.orderNo ?? Number(a.billNo)) - (b.orderNo ?? Number(b.billNo)))[0]!;
+  [...bills].sort((a, b) => a.date.localeCompare(b.date) || shiftPos(orderShift(a)) - shiftPos(orderShift(b)) || (a.orderNo ?? Number(a.billNo)) - (b.orderNo ?? Number(b.billNo)))[0]!;
 /** One bill out of several (first = the one that stays). Throws when they cannot be one bill. */
 export function mergeBills([keep, ...rest]: Order[]) {
   const all = [keep!, ...rest];
