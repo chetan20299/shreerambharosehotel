@@ -4,7 +4,7 @@ import { DEFAULT_SHIFT_SETUP, SHIFT_ROWS, countsTwice, shiftCalc, shiftSetup } f
 import { APK_CODE, directDownload, isNewer, nextApkUpdate, versionCodeOf } from '../utils/apkUpdate';
 import { appVersion } from '../utils/appUpdate';
 import { nextOrderNo, type DaySummary } from '../../../functions/src/orders';
-import { billSeq, isOrderNo, orderNumbers, shiftEnd, withStart } from '../../../functions/src/orders';
+import { billSeq, isOrderNo, orderNumbers, endIn, shiftEnd, startIn, withStart } from '../../../functions/src/orders';
 import { bizNow, clockSkew, clockStarted, shiftDone, dayOpen, hotelNow, missingNos, openShift, prevShift, setClockSkew, waiterPrints, waiterShifts } from '../../../functions/src/orders';
 import { deviceName } from '../utils/device';
 import { cashRows, cashTotal } from '../utils/cashBook';
@@ -105,6 +105,16 @@ describe('shift report calculation', () => {
     expect(shiftEnd([])).toBeNull();
     expect(shiftEnd([{ at: d('10'), by: 'R' }, { at: d('11'), by: 'O', admin: true }])).toBe(d('10'));
     expect(shiftEnd([{ at: d('12'), by: 'O', admin: true }, { at: d('11'), by: 'O', admin: true }])).toBe(d('11'));
+  });
+  it('shift times stay inside their own day', () => {
+    const at = (s: string) => new Date(`2026-12-${s}:00+05:30`).toISOString(), p = (s: string) => ({ at: at(s), by: 'R' });
+    expect(endIn([p('29T16:10')], '2026-12-29', 1)).toBe(at('29T16:10'));
+    expect(endIn([p('30T00:20')], '2026-12-29', 2)).toBe(at('30T00:20')); // just after midnight: still that evening
+    expect(endIn([p('30T17:10')], '2026-12-29', 1)).toBe(at('29T16:00')); // report given the next day → its planned end
+    expect(endIn([p('29T16:10'), p('30T17:10')], '2026-12-29', 1)).toBe(at('29T16:10')); // printed again the next day
+    expect(endIn([p('29T20:00')], '2026-12-29', 1, at('29T18:05'))).toBe(at('29T16:00')); // the next shift was running already
+    expect(startIn(at('29T23:30'), '2026-12-30', 1)).toBe(at('30T10:00')); // first bill the evening before
+    expect(startIn(at('30T09:40'), '2026-12-30', 1)).toBe(at('30T09:40'));
   });
   it('print limits: bills unlimited and one shift report by default, never for the admin, counted on the phone too', () => {
     expect(printLimits(undefined)).toEqual({ bill: { on: false, max: 1 }, shift: { on: true, max: 1 } });

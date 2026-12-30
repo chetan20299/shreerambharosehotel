@@ -43,10 +43,13 @@ export function SettingsPage() {
   const isAdmin = user?.role === 'admin';
   const limits = printLimits(s ?? undefined), limitText = (k: 'bill' | 'shift') => (limits[k].on ? String(limits[k].max) : '∞');
   const groups: { title: string; rows: Row[] }[] = [
-    { title: t('set.hotel'), rows: [
-      { id: 'hotel', icon: 'hotel', tone: 'bg-primary', title: t('settings.hotel'), sub: s?.hotelName ?? '', admin: true, body: <HotelSettings /> },
-      { id: 'shifts', icon: 'clock', tone: 'bg-[#B7791F]', title: t('shift.times'), sub: shiftList.map((x) => shiftName(t, x.id)).join(', '), admin: true, body: <Section><ShiftSetup /></Section> },
-      { id: 'limits', icon: 'limit', tone: 'bg-secondary', title: t('limit.title'), sub: `${t('limit.bill')}: ${limitText('bill')} · ${t('limit.shift')}: ${limitText('shift')}`, admin: true, body: <Section><PrintLimitSetup /></Section> },
+    { title: t('set.app'), rows: [
+      { id: 'update', icon: 'update', tone: 'bg-success', title: t('update.title'), sub: `v${appVersion()}`, body: <Section><AppUpdateCard /></Section> },
+      { id: 'publish', icon: 'publish', tone: 'bg-[#8C4A6B]', title: t('apk.publish'), sub: t('set.publishSub'), admin: true, body: <Section><PublishApk /></Section> },
+      { id: 'closing', icon: 'archive', tone: 'bg-[#2F7F86]', title: t('set.closing'), sub: t('set.closingSub'), admin: true, body: <Retention /> },
+      { id: 'backups', icon: 'backup', tone: 'bg-[#5B5EA6]', title: t('settings.backups'), sub: t('set.backupSub'), admin: true, body: <Logs /> },
+      { id: 'data', icon: 'trash', tone: 'bg-error', title: t('settings.data'), sub: t('set.dataSub'), admin: true, body: <DataManagement /> },
+      { id: 'about', icon: 'info', tone: 'bg-muted', title: t('dev.about'), sub: t('app.name'), body: <Section><DevCredit /></Section> },
     ] },
     { title: t('set.print'), rows: [
       { id: 'printer', icon: 'printer', tone: 'bg-[#3B6EA5]', title: t('printer.title'), sub: printer.status === 'connected' || printer.status === 'printing' ? printer.name ?? t('printer.connected') : t('printer.notConnected'), body: <Section><PrinterStatus variant="card" /><p className="text-sm text-muted mt-2">{t('printer.tips')}</p></Section> },
@@ -54,8 +57,12 @@ export function SettingsPage() {
       { id: 'text', icon: 'text', tone: 'bg-[#8C4A6B]', title: t('font.title'), sub: t('set.fontSub'), admin: true, body: <BillFont /> },
       { id: 'report', icon: 'rows', tone: 'bg-[#2F7F86]', title: t('srow.title'), sub: t('set.rowsSub'), admin: true, body: <Section><ShiftReportSetup /></Section> },
     ] },
+    { title: t('set.hotel'), rows: [
+      { id: 'hotel', icon: 'hotel', tone: 'bg-primary', title: t('settings.hotel'), sub: s?.hotelName ?? '', admin: true, body: <HotelSettings /> },
+      { id: 'shifts', icon: 'clock', tone: 'bg-[#B7791F]', title: t('shift.times'), sub: shiftList.map((x) => shiftName(t, x.id)).join(', '), admin: true, body: <Section><ShiftSetup /></Section> },
+      { id: 'limits', icon: 'limit', tone: 'bg-secondary', title: t('limit.title'), sub: `${t('limit.bill')}: ${limitText('bill')} · ${t('limit.shift')}: ${limitText('shift')}`, admin: true, body: <Section><PrintLimitSetup /></Section> },
+    ] },
     { title: t('settings.manage'), rows: [
-      { id: 'cash', to: '/cash', icon: 'cash', tone: 'bg-success', title: t('cashbook.title'), sub: t('set.cashSub'), admin: true },
       { id: 'checks', to: '/checks', icon: 'limit', tone: 'bg-error', title: t('checks.title'), sub: t('checks.sub'), admin: true },
       { id: 'deleted', to: '/deleted', icon: 'trash', tone: 'bg-[#8C4A6B]', title: t('deleted.title'), sub: t('deleted.sub'), admin: true },
       { id: 'expenses', to: '/expenses', icon: 'expense', tone: 'bg-[#B7791F]', title: t('exp.title'), sub: t('set.expSub'), admin: true },
@@ -67,14 +74,6 @@ export function SettingsPage() {
       { id: 'language', icon: 'globe', tone: 'bg-secondary', title: t('lang.label'), sub: LANGS.find((l) => l.code === lang)?.native ?? '', body: <Section><LanguagePicker /></Section> },
       { id: 'password', icon: 'lock', tone: 'bg-ink', title: t('settings.password'), sub: `@${user?.username ?? ''}`, body: <ChangePassword /> },
       { id: 'folder', icon: 'folder', tone: 'bg-[#B7791F]', title: t('folder.title'), sub: t('set.folderSub'), body: <ReportFolder /> },
-    ] },
-    { title: t('set.app'), rows: [
-      { id: 'update', icon: 'update', tone: 'bg-success', title: t('update.title'), sub: `v${appVersion()}`, body: <Section><AppUpdateCard /></Section> },
-      { id: 'publish', icon: 'publish', tone: 'bg-[#8C4A6B]', title: t('apk.publish'), sub: t('set.publishSub'), admin: true, body: <Section><PublishApk /></Section> },
-      { id: 'closing', icon: 'archive', tone: 'bg-[#2F7F86]', title: t('set.closing'), sub: t('set.closingSub'), admin: true, body: <Retention /> },
-      { id: 'backups', icon: 'backup', tone: 'bg-[#5B5EA6]', title: t('settings.backups'), sub: t('set.backupSub'), admin: true, body: <Logs /> },
-      { id: 'data', icon: 'trash', tone: 'bg-error', title: t('settings.data'), sub: t('set.dataSub'), admin: true, body: <DataManagement /> },
-      { id: 'about', icon: 'info', tone: 'bg-muted', title: t('dev.about'), sub: t('app.name'), body: <Section><DevCredit /></Section> },
     ] },
   ].map((g) => ({ ...g, rows: (g.rows as Row[]).filter((r) => isAdmin || !r.admin) })).filter((g) => g.rows.length);
 

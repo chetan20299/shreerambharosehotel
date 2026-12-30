@@ -124,7 +124,7 @@ export interface ShiftReport {
   /** Prints and shares by waiters (they may have a limit). */
   waiterPrints?: number;
   /** First bill of the shift / when its report was printed (ISO time); null = not yet or not known. */
-  startAt?: string | null; endAt?: string | null;
+  startAt?: string | null; endAt?: string | null; /** First bill of the next shift of the same day. */ nextStart?: string;
 }
 export type ShiftRowKey = 'acCash' | 'acOnline' | 'nonacCash' | 'nonacOnline' | 'extraCash' | 'extraOnline' | 'cash' | 'online' | 'opening' | 'expenses' | 'nextOpening' | 'discount' | 'guest';
 /** Added to / subtracted from the final amount, or only shown. */

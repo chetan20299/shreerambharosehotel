@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, shiftEnd, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
@@ -1346,8 +1346,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
     const prints: ShiftPrint[] = day?.prints?.[sk] ?? [];
     const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift)] ?? null;
-    const lock = locks[sk];
-    return { date, shift, ...(lock ? { lock } : {}), summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: day?.starts?.[sk] ?? (day && !day.closed && summary.orderCount + summary.cancelledCount ? await firstSale(date, shift) : null), endAt: shiftEnd(prints), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(admin ? { prints } : {}) };
+    const lock = locks[sk], nextStart = after.date === date ? day?.starts?.[after.shift] : undefined;
+    return { date, shift, ...(lock ? { lock } : {}), summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: startIn(day?.starts?.[sk] ?? (day && !day.closed && summary.orderCount + summary.cancelledCount ? await firstSale(date, shift) : null), date, shift), endAt: endIn(prints, date, shift, nextStart), ...(nextStart ? { nextStart } : {}), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(admin ? { prints } : {}) };
   }
   // Round off of the cash in hand (+ / −), kept in the day record like the print log (1 write, no extra read). 0 removes it.
   if (key === 'PUT /shift-report/adjust') {
@@ -1480,6 +1480,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const o = toOrder(od);
     if (u.role === 'waiter' && o.waiterId !== u.id) fail(404, 'Order not found');
     if (o.status === 'cancelled') fail(409, 'Order is cancelled');
+    await needBill(u, o); // completed shift: waiters only look at its bills
     need(o.items.length > 0, 'This bill has no items');
     const copy = b.copy === 'customer' ? 'customer' : 'desk';
     const jobRef = (c: string) => doc(db, 'printJobs', `${o.id}-p${o.printCount ?? 0}-${c}`), ref = jobRef(copy);

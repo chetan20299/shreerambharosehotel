@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react';
+import { Link } from 'react-router';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { api } from '../services/api';
@@ -20,6 +21,7 @@ export default function CashBookPage() {
   const book = data?.month === month ? data : undefined;
   const days = [...new Set(book?.rows.map((r) => r.date))].map((date) => ({ date, rows: book!.rows.filter((r) => r.date === date) }));
   const weekday = (d: string) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
+  const dayMonth = (d: string) => new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
   const save = async () => {
     setSaving(true);
     try {
@@ -49,8 +51,9 @@ export default function CashBookPage() {
                 <Fragment key={d.date}>
                   {d.rows.map((r, i) => (
                     <tr key={r.shift} data-testid={`cash-line-${r.date}-${r.shift}`}>
-                      {i === 0 && <td className="td border-r align-top" rowSpan={d.rows.length + (d.rows.length > 1 ? 1 : 0)}><b className="block whitespace-nowrap tabular-nums">{d.date.split('-').reverse().slice(0, 2).join('-')}</b><span className="text-xs text-muted">{weekday(d.date)}</span></td>}
-                      <td className="td align-top"><span className="font-semibold">{shiftIcon(r.shift)} {shiftName(t, r.shift)}</span>
+                      {i === 0 && <td className="td border-r align-top" rowSpan={d.rows.length + (d.rows.length > 1 ? 1 : 0)}><b className="block whitespace-nowrap tabular-nums">{dayMonth(d.date)}</b><span className="text-xs text-muted">{weekday(d.date)}</span></td>}
+                      <td className="td align-top">{/* Ended months keep only the cash, not the whole report */}
+                        {month === thisMonth ? <Link to={`/shift?date=${r.date}&shift=${r.shift}`} className="flex min-h-11 items-center gap-1 font-semibold text-primary underline underline-offset-4" data-testid={`cash-open-${r.date}-${r.shift}`}>{shiftIcon(r.shift)} {shiftName(t, r.shift)} ›</Link> : <span className="font-semibold">{shiftIcon(r.shift)} {shiftName(t, r.shift)}</span>}
                         {r.note && <p className="mt-1 whitespace-pre-line rounded-lg bg-accent-soft px-2 py-1 text-sm" data-testid={`cash-note-${r.date}-${r.shift}`}>📝 {r.note}</p>}
                         <button type="button" className="-ml-1 flex min-h-11 items-center px-1 text-xs font-semibold text-primary" onClick={() => setEdit({ row: r, text: r.note ?? '' })} data-testid={`cash-note-edit-${r.date}-${r.shift}`}>{r.note ? `✏️ ${t('cashbook.editNote')}` : `＋ ${t('cashbook.addNote')}`}</button></td>
                       <td className={`td whitespace-nowrap text-right align-top font-bold tabular-nums ${r.cash < 0 ? 'text-error' : ''}`}>{inr(r.cash)}</td>

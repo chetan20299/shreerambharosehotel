@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: Settings = { hotelName: 'Shree Ram Bharose Hindu 
  * "Print" gives the desk copy (staff take payment at the desk). "Customer copy" prints another copy only when the
  * customer asks for one. Every print is counted and numbered on the slip.
  */
-export function BillView({ order, onPrinted, onReload }: { order: Order; /** What a print or share changed on the bill. */ onPrinted?: (patch: Partial<Order>) => void; /** Reads the bill again (the admin may have allowed one more print). */ onReload?: () => void }) {
+export function BillView({ order, onPrinted, onReload, viewOnly = false }: { order: Order; /** Completed shift (waiter): no print, no share. */ viewOnly?: boolean; /** What a print or share changed on the bill. */ onPrinted?: (patch: Partial<Order>) => void; /** Reads the bill again (the admin may have allowed one more print). */ onReload?: () => void }) {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const printer = usePrinter();
@@ -161,6 +161,7 @@ export function BillView({ order, onPrinted, onReload }: { order: Order; /** Wha
             <div className="min-w-0 font-semibold">{result.text}<div className="text-xs font-normal opacity-80">{result.at}</div></div>
           </div>
         )}
+        {!viewOnly && <>
         <button className="btn-primary w-full !min-h-14 text-lg" onClick={() => print('desk')} disabled={!!busy || !canPrint} data-testid="print-bt">
           {busy === 'desk' || busy === 'check' ? <Spinner /> : '🖨️'} {(order.printCount ?? 0) > 0 || result?.kind === 'printed' ? t('bill.printAgain') : t('bill.print')}</button>
         <div className="grid grid-cols-2 gap-2">
@@ -173,6 +174,7 @@ export function BillView({ order, onPrinted, onReload }: { order: Order; /** Wha
         {left === 0 && onReload && <button className="btn-ghost w-full bg-white !min-h-11" onClick={onReload} data-testid="print-check">🔄 {t('limit.check')}</button>}
         {waiterStuck && <button className="btn-ghost w-full bg-white !min-h-11" onClick={allow} data-testid="allow-print">➕ {t('limit.allow')}</button>}
         <p className="text-xs text-muted">{t('bill.copyHelp')}</p>
+        </>}
       </div>
 
       {needConnect && <HeaderNotice>

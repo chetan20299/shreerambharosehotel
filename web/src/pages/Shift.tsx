@@ -22,7 +22,7 @@ import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
 import { orderShift, reportName, reportShift, shiftLabel, shiftPos, type Shift } from '../utils/shift';
 import { shiftCalc, shiftSetup, type ShiftRow } from '../utils/shiftReport';
-import { clockStarted, dayOpen, hotelNow, nextShift, sameShift, waiterShifts } from '../../../functions/src/orders';
+import { bizNow, clockStarted, dayOpen, endIn, hotelNow, nextShift, sameShift, waiterShifts } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../services/api';
 import { clock, inr } from '../utils/format';
@@ -54,7 +54,7 @@ export default function ShiftPage() {
   // (a shift the admin opened again counts its prints from 0)
   const printId = `report_${date}_${shift}${lock?.reopenedAt ? `_${lock.reopenedAt}` : ''}`, left = printsLeft(settings, 'shift', role, printsUsed(printId, data?.waiterPrints)); // the admin's print limit; null = none
   // A waiter's report closes the shift: nothing is entered any more until the admin opens it again. (Known here at once, also offline.)
-  const closed = !!lock?.on || (!isAdmin && printsUsed(printId) > 0);
+  const closed = !!lock?.on || (!isAdmin && printsUsed(printId, data?.waiterPrints) > 0);
   const { data: today, reload: reloadLocks } = useLocksApi(), locks = today?.locks;
   const { data: ready, reload: reloadReady } = useShiftReady(!isAdmin);
   useEffect(() => { void reloadLocks(true); void reloadReady(true); }, [lock?.on]); // eslint-disable-line react-hooks/exhaustive-deps -- closed or opened here (no read: it is watched)
@@ -64,9 +64,11 @@ export default function ShiftPage() {
   // Cash, expenses and payments: only the shift running now or the one that just ended (the admin: also an earlier one of this day).
   // Earlier days show only their report: their entries are already in the day's totals.
   const last = reportShift(), mine = waiterShifts(locks).some((s) => sameShift(s, { date, shift })) || (isAdmin && date === last.date && shiftPos(shift) <= shiftPos(last.shift));
-  const open = (!!error || !!data) && !closed && mine && started && !prev; // (offline there is no report, cash and expenses can still be entered)
+  const open = (!!error || !!data) && (isAdmin || !closed) && mine && started && !prev; // (offline there is no report, cash and expenses can still be entered)
+  // A shift of today that has not started: its cash cards are shown, waiters enter the cash when it starts.
+  const now = bizNow(), coming = !!data && !closed && !open && date === now.date && shiftPos(shift) >= shiftPos(now.shift);
   /** The report as it is given now: its time is the shift end (an admin's reprint keeps the end). */
-  const closing = (at: Date): ShiftReport => ({ ...data!, endAt: (isAdmin && data!.endAt) || at.toISOString() });
+  const closing = (at: Date): ShiftReport => ({ ...data!, endAt: (isAdmin && data!.endAt) || endIn([...(data!.endAt ? [{ at: data!.endAt, by: '' }] : []), { at: at.toISOString(), by: '' }], date, shift, data!.nextStart) });
   const slip = (at = hotelNow(), printing = false) => (data ? shiftLines(printing ? closing(at) : data, settings, stamp(at), user?.username) : []);
   const lines = slip();
   const calc = data && shiftCalc(data, shiftSetup(settings));
@@ -145,10 +147,12 @@ export default function ShiftPage() {
         : <ShiftLockBar date={date} shift={shift} lock={lock} canClose={isAdmin && mine} canOpen={isAdmin && dayOpen(date)} onChange={() => void reload(true)} />)}
 
       {/* Side by side: opening cash (added to the cash in hand) and closing cash = what stays for the next shift (taken off) */}
-      {open && <div className="grid grid-cols-2 gap-2 sm:gap-3">
-        <OpeningCashCard key={`${date}-${shift}`} date={date} shift={shift} keep={!isAdmin} onSaved={() => void reload(true)} />
-        <OpeningCashCard key={`n-${date}-${shift}`} date={after.date} shift={after.shift} closing keep={!isAdmin} testId="next-cash" onSaved={() => void reload(true)} />
+      {(open || coming) && <div className="grid grid-cols-2 gap-2 sm:gap-3">
+        <OpeningCashCard key={`${date}-${shift}`} date={date} shift={shift} keep={!isAdmin} locked={coming && !isAdmin} onSaved={() => void reload(true)} />
+        <OpeningCashCard key={`n-${date}-${shift}`} date={after.date} shift={after.shift} closing keep={!isAdmin} locked={coming && !isAdmin} testId="next-cash" onSaved={() => void reload(true)} />
       </div>}
+
+      {coming && !isAdmin && !prev && <p className="text-sm text-muted" data-testid="cash-later">⏰ {t('cash.later')}</p>}
 
       {/* This shift's expenses (they come off the cash in hand) */}
       {open && <ExpenseForm key={`e-${date}-${shift}`} fixed={{ date, shift }} onSaved={() => void reload(true)} />}

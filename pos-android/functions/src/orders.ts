@@ -1,4 +1,4 @@
-import { istParts, addDays } from './time.js';
+import { istParts, addDays, istToUtc } from './time.js';
 
 export class HttpError extends Error {
   status: number;
@@ -397,6 +397,17 @@ export function nextOrderNo(day: Partial<DaySummary> | undefined, shift: Shift):
 export interface ShiftPrint { at: string; by: string; admin?: boolean; /** Username. */ user?: string; /** Sent as PDF / WhatsApp instead of printed. */ kind?: 'pdf' | 'whatsapp' }
 /** Shift end: the last time a waiter printed the report; if none did, the first print by the admin (a later reprint changes nothing). */
 export const shiftEnd = (prints: ShiftPrint[] = []) => (prints.filter((p) => !p.admin).map((p) => p.at).sort().at(-1) ?? prints.map((p) => p.at).sort()[0]) || null;
+/** Planned start and end of a shift of a day (undefined: a shift the admin removed). */
+const planned = (date: string, shift: Shift, list = current) => { const s = spans(list).find((x) => x.id === shift), at = (m: number) => new Date(istToUtc(date).getTime() + m * 60_000).toISOString(); return s && { from: at(s.a), to: at(s.b) }; };
+/** Shift times stay inside their own day. A bill taken the evening before does not start the shift there: its planned start counts. */
+export const startIn = (at: string | null, date: string, shift: Shift) => (at && istParts(new Date(at)).date < date ? planned(date, shift)?.from ?? at : at);
+/** Shift end, never later than the start of the next shift (`next`) or of the next day: a report given (again) after that does not move it. */
+export const endIn = (prints: ShiftPrint[], date: string, shift: Shift, next?: string) => {
+  const end = shiftEnd(prints), day = new Date(istToUtc(addDays(date, 1)).getTime() + spans(current)[0]!.a * 60_000).toISOString(), limit = next && next < day ? next : day;
+  if (!end || end <= limit) return end;
+  const to = planned(date, shift)?.to ?? limit;
+  return shiftEnd(prints.filter((p) => p.at <= limit)) ?? (to < limit ? to : limit);
+};
 /** Prints and shares by waiters that count for their limit: a shift the admin opened again starts from 0. */
 export const waiterPrints = (prints: ShiftPrint[] = [], reopenedAt = '') => prints.filter((p) => !p.admin && p.at > reopenedAt).length;
 /** Closed shift: a waiter's shift report closes it, only the admin opens it again. One document per day, keyed by shift. */

@@ -85,7 +85,7 @@ export function BillPage() {
       {locked ? <p className="mb-3 rounded-xl border border-warning bg-warning/15 px-3 py-2 text-sm font-semibold" role="status" data-testid="bill-locked">🔒 {t('lock.closed')}</p>
         : !canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
       {!cancelled && <SettlePanel locked={locked} order={order} onChange={setData} onDiscount={() => (canEdit ? setEditing(true) : setDiscountOnly(true))} />}
-      <BillView order={order} onPrinted={(p) => setData({ ...order, ...p })} onReload={() => void reload(true)} />
+      <BillView viewOnly={locked} order={order} onPrinted={(p) => setData({ ...order, ...p })} onReload={() => void reload(true)} />
       {isAdmin && !!order.prints?.length && <PrintHistory order={order} />}
       {editing && <EditBill order={order} onClose={() => setEditing(false)} onSaved={(o) => { setData(o); setEditing(false); }} />}
       {/* Printed bill (waiter): items are locked, the discount can still be corrected */}

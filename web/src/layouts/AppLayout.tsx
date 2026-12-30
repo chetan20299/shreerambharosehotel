@@ -23,13 +23,14 @@ import type { User } from '../types';
 
 type Item = { to: string; key: Key; icon: IconName; admin?: boolean; waiter?: boolean };
 /** What the admin manages is only in Settings (its lines open these pages), not in the menu as well. */
-const IN_SETTINGS = ['/menu', '/users', '/expenses', '/cash', '/history', '/checks', '/deleted'];
+const IN_SETTINGS = ['/menu', '/users', '/expenses', '/history', '/checks', '/deleted'];
 const NAV: Item[] = [
   { to: '/dashboard', key: 'nav.dashboard', icon: 'dashboard', admin: true },
   { to: '/new', key: 'tables.newOrder', icon: 'plus' },
   { to: '/orders', key: 'nav.orders', icon: 'orders' },
   { to: '/shift', key: 'shift.title', icon: 'shift' },
   { to: '/reports', key: 'nav.reports', icon: 'reports', admin: true }, // waiters: Shift report only
+  { to: '/cash', key: 'cashbook.title', icon: 'cash', admin: true },
   { to: '/expenses', key: 'nav.expenses', icon: 'expense', waiter: true }, // admin: Settings
   { to: '/settings', key: 'nav.settings', icon: 'settings' },
 ];

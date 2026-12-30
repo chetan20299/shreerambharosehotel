@@ -379,8 +379,8 @@ await must(`/orders/${mg.id}/merge`, { method: 'POST', body: { orders: [into.id]
 await must('/shift-report/adjust', { method: 'PUT', body: { date, shift, amount: 5 } });
 await report('pdf');
 const locked = await shiftNow(); assert.deepEqual([locked.lock.on, locked.lock.by, locked.waiterPrints], [true, 'ramesh', 1]); assert.ok(locked.endAt);
-for (const [p, m, b] of [[`/orders/${lk.id}/settle`, 'POST', { payment: 'cash' }], [`/orders/${lk.id}/items`, 'POST', { items: [small(1)] }], [`/orders/${lk.id}/merge`, 'POST', { orders: [mg.id] }], [`/orders/${lk.id}/split`, 'POST', { idempotencyKey: uuid(), take: [1] }], ['/orders/payments', 'POST', { cash: [lk.id] }],
-  ['/shift-report/adjust', 'PUT', { date, shift, amount: 9 }], ['/opening-cash', 'PUT', { date, shift, amount: 9 }], ['/expenses', 'POST', { amount: 9, date, shift, time: '12:00' }]]) await denied(p, m, b, 423);
+for (const [p, m, b] of [[`/orders/${lk.id}/settle`, 'POST', { payment: 'cash' }], [`/orders/${lk.id}/settle`, 'POST', { payment: 'online' }], [`/orders/${lk.id}/settle`, 'POST', { guest: true }], [`/orders/${lk.id}/settle`, 'POST', { discount: 5 }], [`/orders/${lk.id}`, 'PUT', { items: [small(2)] }], [`/orders/${lk.id}/items`, 'POST', { items: [small(1)] }], [`/orders/${lk.id}/merge`, 'POST', { orders: [mg.id] }], [`/orders/${lk.id}/split`, 'POST', { idempotencyKey: uuid(), take: [1] }], ['/orders/payments', 'POST', { cash: [lk.id] }],
+  ['/print-jobs', 'POST', { orderId: lk.id, copy: 'desk' }], ['/shift-report/adjust', 'PUT', { date, shift, amount: 9 }], ['/opening-cash', 'PUT', { date, shift, amount: 9 }], ['/expenses', 'POST', { amount: 9, date, shift, time: '12:00' }]]) await denied(p, m, b, 423);
 const after1 = await api('/orders', { method: 'POST', body: { idempotencyKey: uuid(), hall: 'nonac', items: [small(1)] } });
 if (after1.ok) assert.ok(after1.data.order.shift !== shift && after1.data.order.date === date); else assert.equal(after1.status, 423);
 step('a waiter\'s report (also as PDF) closes the shift: bills, payments, cash, expenses and round off are refused; a new bill goes to the next shift');
@@ -391,6 +391,7 @@ assert.ok(chk.numbers.every((n) => n.missing === 0), JSON.stringify(chk.numbers)
 assert.ok((await must('/checks/recount', { query: { date } })).rows.every((r) => r.saved === r.counted && r.missing.length <= chk.audit.length));
 const pr = (await must('/checks/prints', { query: { date } })).rows.find((r) => r.id === lk.id); assert.deepEqual(pr.prints.map((p) => [p.by, p.kind]), [['ramesh', 'share']]);
 assert.ok((await must('/checks/prints', { query: { date: yday } })).rows.length > 5, 'closed day keeps its print list'); assert.ok((await must('/checks/new')).count > 0);
+for (const x of [{ payment: 'online' }, { discount: 5 }, { payment: null, discount: 0 }]) await must(`/orders/${lk.id}/settle`, { method: 'POST', body: x }); await must('/shift-report/adjust', { method: 'PUT', body: { date, shift, amount: 7 } }); // the admin changes a completed shift without opening it
 const more = await must(`/orders/${lk.id}/allow-print`, { method: 'POST' }); assert.equal(more.printExtra, 1);
 await must('/shift-lock', { method: 'POST', body: { date, shift, locked: false } }); assert.equal((await shiftNow()).waiterPrints, 0);
 await asWaiter(); await must('/print-jobs', { method: 'POST', body: { orderId: lk.id, copy: 'desk' } }); assert.equal((await must(`/orders/${lk.id}/settle`, { method: 'POST', body: { payment: 'cash' } })).payment, 'cash'); await must(`/orders/${lk.id}/settle`, { method: 'POST', body: { payment: null } });

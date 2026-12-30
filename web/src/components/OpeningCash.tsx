@@ -12,7 +12,7 @@ export const validMoney = (v: string, min = 0) => /^\d+(\.\d{1,2})?$/.test(v.tri
 
 /** Morning / shift start: cash kept at the counter for giving change. Counted in "Cash in counter", never as income. */
 /** Opening cash of one shift (default: today, current shift). `closing`: the same record of the next shift = the cash this shift leaves. Side by side on the Shift report. */
-export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, closing = false, keep = false, testId = 'opening-cash' }: { date?: string; shift?: number; onSaved?: () => void; closing?: boolean; /** An amount that is already entered stays as it is. */ keep?: boolean; testId?: string }) {
+export function OpeningCashCard({ date = istToday(), shift = currentShift(), onSaved, closing = false, keep = false, locked = false, testId = 'opening-cash' }: { date?: string; shift?: number; onSaved?: () => void; closing?: boolean; /** An amount that is already entered stays as it is. */ keep?: boolean; /** Only shown: the shift has not started. */ locked?: boolean; testId?: string }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
   const today = date, head = t(closing ? 'cash.closing' : 'cash.opening'), sub = closing ? t('cash.forShift', { shift: shiftName(t, shift) }) : shiftName(t, shift), title = `${head} · ${sub}`;
@@ -36,7 +36,7 @@ export function OpeningCashCard({ date = istToday(), shift = currentShift(), onS
         <div className="mt-1 truncate font-bold">{cur ? <Amount n={cur.amount} /> : <span className="text-sm text-warning">{t('cash.notSet')}</span>}</div>
         {cur && <div className="truncate text-xs text-muted">{t('cash.by', { name: cur.byName })}</div>}
       </div>
-      {!(keep && cur) && <button className={`w-full !px-2 !min-h-11 ${cur ? 'btn-ghost bg-white' : 'btn-primary'}`} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid={`${testId}-edit`}>
+      {!locked && !(keep && cur) && <button className={`w-full !px-2 !min-h-11 ${cur ? 'btn-ghost bg-white' : 'btn-primary'}`} onClick={() => setEdit(cur ? String(cur.amount) : '')} data-testid={`${testId}-edit`}>
         {cur ? `✏️ ${t('common.edit')}` : `＋ ${t('cash.add')}`}</button>}
       <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={title}
         footer={<><button className="btn-ghost" disabled={saving} onClick={() => setEdit(null)}>{t('common.cancel')}</button>

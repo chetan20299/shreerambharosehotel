@@ -3,7 +3,7 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, billNumber, billSeq, shiftEnd, waiterPrints, hasBills, shiftDone, clockStarted, waiterShifts, dayOpen, isLocked, openShift, sameShift, prevShift, hotelNow, missingNos, type BillPrint, type DayLocks, type ShiftPrint, type MenuItem, type Order } from '../../../functions/src/orders';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, billNumber, billSeq, endIn, startIn, waiterPrints, hasBills, shiftDone, clockStarted, waiterShifts, dayOpen, isLocked, openShift, sameShift, prevShift, hotelNow, missingNos, type BillPrint, type DayLocks, type ShiftPrint, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, addDays } from '../../../functions/src/time';
 const istToday = () => bizToday();
 import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
@@ -169,7 +169,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const lock = locksOf(d)[sh];
     const cash = (day: string, s: number) => db.cash.find((c) => c.date === day && c.shift === s)?.amount, nx = nextShift(d, sh);
     return { date: d, shift: sh, ...(lock ? { lock } : {}), summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, cashAdjust: db.adjust?.[`${d}_${sh}`] ?? 0, dayShifts: [...new Set(db.orders.filter((o) => o.date === d).map((o) => orderShift(o)))], expensesTotal: db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0),
-      startAt: os.map((o) => o.createdAt).sort()[0] ?? null, endAt: shiftEnd(prints), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(u.role === 'admin' ? { prints } : {}) };
+      startAt: startIn(os.map((o) => o.createdAt).sort()[0] ?? null, d, sh), endAt: endIn(prints, d, sh, db.orders.filter((o) => nx.date === d && o.date === d && orderShift(o) === nx.shift).map((o) => o.createdAt).sort()[0]), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(u.role === 'admin' ? { prints } : {}) };
   }
   if (key === 'PUT /shift-report/adjust') { const u = me(), k = `${b.date}_${b.shift}`; needNow(u, String(b.date), Number(b.shift)); note(u, { type: 'adjust', date: String(b.date), shift: Number(b.shift), from: db.adjust?.[k] ?? 0, to: Number(b.amount) }); (db.adjust ??= {})[k] = Number(b.amount); return { ok: true }; }
   if (key === 'POST /shift-report/printed') {
