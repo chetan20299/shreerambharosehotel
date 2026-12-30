@@ -14,6 +14,8 @@ import { PROVISIONAL, printable, receiptLines, type Copy } from '../printing/rec
 import { markPendingPrinted } from '../services/offlineQueue';
 import { billPdf, shareOrDownload } from '../exports';
 import { orderShift } from '../utils/shift';
+import { notePrint, printsLeft, printsUsed } from '../utils/printLimit';
+import { useAuth } from '../auth/AuthContext';
 import type { Order, Settings } from '../types';
 
 export const DEFAULT_SETTINGS: Settings = { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 };
@@ -38,11 +40,13 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
   const [connectError, setConnectError] = useState('');
   const nowHHMM = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
   const provisional = order.billNo === PROVISIONAL;
-  const canPrint = printable(order) && order.status !== 'cancelled';
+  const left = printsLeft(s, 'bill', useAuth().user?.role, printsUsed(order.id, order.printCount)); // the admin's print limit; null = none
+  const canPrint = printable(order) && order.status !== 'cancelled' && left !== 0;
   const lines = receiptLines(order, s, 'desk');
   const fileName = `Shree_Ram_Bharose_Hotel_Order_${order.billNo}_${order.date}_Shift_${orderShift(order)}.pdf`;
 
   const markPrinted = async () => {
+    notePrint(order.id, order.printCount);
     if (provisional) { markPendingPrinted(order.id); return; } // marked on the server once the order syncs
     try { await api(`/orders/${order.id}/printed`, { method: 'POST', body: { tableId: order.tableId ?? '' } }); onPrinted?.(); } catch { /* offline: print still happened */ }
   };
@@ -66,6 +70,7 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
    * one is online; (3) no Bluetooth in this browser -> system print; (4) otherwise "Connect your printer" first, then print.
    */
   const print = async (copy: Copy) => {
+    if (left === 0) { toast(t('limit.billOver'), 'error'); return; }
     if (!canPrint) { toast(t('printer.err.empty'), 'error'); return; }
     // Browser with RawBT chosen (never inside the Android app): same slip, then ask whether it came out.
     if (printMode() === 'rawbt') {
@@ -147,6 +152,7 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
           <button className="btn-ghost bg-white !min-h-12" onClick={share} disabled={!!busy} data-testid="share-bill">
             {busy === 'share' ? <Spinner /> : '📤'} {t('bill.share')}</button>
         </div>
+        {left !== null && <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${left ? 'bg-secondary-soft' : 'bg-warning/15'}`} role="status" data-testid="print-left">{left ? `🖨️ ${t('limit.left', { n: left })}` : `🔒 ${t('limit.billOver')}`}</p>}
         <p className="text-xs text-muted">{t('bill.copyHelp')}</p>
       </div>
 

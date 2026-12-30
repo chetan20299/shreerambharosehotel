@@ -4,10 +4,9 @@ import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Field, Modal, Spinner, useUi } from './ui';
-import { orderNumbers } from './ShiftPayments';
 import { inr, ampm } from '../utils/format';
 import { orderShiftName } from '../utils/shift';
-import { mergeKeeper } from '../../../functions/src/orders';
+import { isOrderNo, mergeKeeper, orderNumbers } from '../../../functions/src/orders';
 import type { Order } from '../types';
 
 /** Merge other bills into one (orders made separately by mistake). The lowest order number stays. */
@@ -23,7 +22,7 @@ export function MergeBills({ order, onClose, onDone }: { order: Order; onClose: 
   // Same kind of bill only (hall, table/parcel, guest); printed ones only for the admin.
   const others = (data?.orders ?? []).filter((o) => o.id !== order.id && o.date === order.date && o.status !== 'cancelled' && (o.priceCategory ?? 'nonac') === (order.priceCategory ?? 'nonac')
     && !!o.guest === !!order.guest && !!o.parcel === !!order.parcel && (user?.role === 'admin' || (o.status === 'confirmed' && !(o.printCount ?? 0))));
-  const shown = nums.length ? others.filter((o) => nums.includes(o.billNo)) : others;
+  const shown = nums.length ? others.filter((o) => nums.some((n) => isOrderNo(o, n))) : others;
   const all = [order, ...others.filter((o) => picked.has(o.id))];
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const save = async () => {
@@ -41,7 +40,7 @@ export function MergeBills({ order, onClose, onDone }: { order: Order; onClose: 
         <button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-bills-save">{saving ? <Spinner /> : '🔗'} {t('tables.mergeShort')}{picked.size ? ` (${picked.size + 1})` : ''}</button></>}>
       <p className="text-sm text-muted mb-3">{t('bill.mergeHelp')}</p>
-      <input className="input mb-3 tabular-nums" inputMode="text" autoComplete="off" value={q} placeholder={t('close.searchPh')} aria-label={t('close.searchPh')} onChange={(e) => setQ(e.target.value.replace(/\D+/g, ' ').trimStart())} data-testid="merge-bills-search" />
+      <input className="input mb-3 tabular-nums" inputMode="text" autoComplete="off" value={q} placeholder={t('close.searchPh')} aria-label={t('close.searchPh')} onChange={(e) => setQ(e.target.value.toUpperCase().replace(/[^\dS-]+/g, ' ').trimStart())} data-testid="merge-bills-search" />
       {loading && !data ? <div className="py-4 text-center"><Spinner /></div> : error ? <p className="font-semibold text-error">{errorText(error)}</p> : !shown.length ? <p className="text-center text-muted">{t('bill.mergeNone')}</p> : (
         <ul className="divide-y divide-line rounded-xl border border-line bg-white">
           {shown.map((o) => (

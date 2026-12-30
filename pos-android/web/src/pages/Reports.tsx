@@ -13,6 +13,7 @@ import { dmy, orderShiftName, reportName, soldOn } from '../utils/shift';
 import { api } from '../services/api';
 import { inr, istToday, ampm } from '../utils/format';
 import type { Expense, Order, Summary } from '../types';
+import { billSeq } from '../../../functions/src/orders';
 
 export const rangeLabel = (f: Pick<FilterState, 'from' | 'to' | 'fromTime' | 'toTime'>) =>
   `${f.from}${f.fromTime ? ` ${f.fromTime}` : ''}${f.to !== f.from || f.toTime ? ` to ${f.to}${f.toTime ? ` ${f.toTime}` : ''}` : ''}`;
@@ -48,7 +49,7 @@ export default function ReportsPage() {
   const [preview, setPreview] = useState<ReportModel | null>(null);
   const itemsPg = usePaged(summary?.byItem ?? [], 20, `${f.from}|${f.to}`);
   // Detailed transactions: newest first, 10 bills per page.
-  const latestFirst = useMemo(() => [...(orders.data?.orders ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || Number(b.billNo) - Number(a.billNo)), [orders.data]);
+  const latestFirst = useMemo(() => [...(orders.data?.orders ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || billSeq(b) - billSeq(a)), [orders.data]);
   const billsPg = usePaged(latestFirst, 10, JSON.stringify(f));
 
   const build = async () => {

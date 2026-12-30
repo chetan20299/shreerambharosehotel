@@ -48,8 +48,15 @@ export interface Order {
 const MAX_PRICE = 100_000;
 const isTwoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
 
-/** Order number printed on the bill: 1, 2, 3 … restarting with every shift (see nextOrderNo). */
-export const billNumber = (seq: number, _date?: string, _time?: string) => String(seq);
+/** Order number printed on the bill: S1-01, S1-02 … S1-99, S1-100; Shift 2: S2-01 … (every shift restarts, see nextOrderNo). */
+export const billNumber = (seq: number, shift: Shift) => `S${shift}-${String(seq).padStart(2, '0')}`;
+/** The running number of a bill in its shift (bills made before "S1-01" have a plain "12"). */
+export const billSeq = (o: Pick<Order, 'billNo' | 'orderNo'>) => o.orderNo ?? Number(o.billNo.split('-').at(-1));
+/** Typed order numbers: "12 s2-7" → 12, S2-07 (12 = that number in any shift). */
+export const orderNumbers = (q: string) => [...new Set((q.toUpperCase().match(/\bS\d+-\d+\b|\b\d+\b/g) ?? [])
+  .map((n) => { const [a, b] = n.split('-'); return b ? billNumber(Number(b), Number(a!.slice(1))) : String(Number(n)); }))];
+/** Is this the bill meant by one of orderNumbers()? */
+export const isOrderNo = (o: Pick<Order, 'billNo' | 'orderNo' | 'time' | 'shift'>, n: string) => (n.startsWith('S') ? billNumber(billSeq(o), orderShift(o)) : String(billSeq(o))) === n;
 
 // ---- shifts: set by the admin (Settings → Shifts), as many as needed. ----
 /** A shift's number: given once when it is added and saved on its bills, so it never changes. */
@@ -358,7 +365,7 @@ export type PeriodSummary = Summary & {
   openingCash?: number; openingCashByShift?: Partial<Record<ShiftKey, number>>;
 };
 /** dailyStats document: the whole day, one summary per shift (shift report for waiters) and per hall. */
-export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>>; /** Round off added to (+) or taken off (−) the shift's cash in hand. */ cashAdjust?: Partial<Record<ShiftKey, number>> } & OrderCounters;
+export type DaySummary = PeriodSummary & { shifts: Partial<Record<ShiftKey, Summary>>; prints?: Partial<Record<ShiftKey, ShiftPrint[]>>; /** Round off added to (+) or taken off (−) the shift's cash in hand. */ cashAdjust?: Partial<Record<ShiftKey, number>>; /** Sale time (ISO) of the shift's first bill. */ starts?: Partial<Record<ShiftKey, string>> } & OrderCounters;
 /** Last order number given out: per shift (`seqs`), and the very last one (`seq`, in shift `seqShift`). */
 export interface OrderCounters { seq?: number; seqShift?: Shift; seqs?: Partial<Record<ShiftKey, number>> }
 /**
@@ -375,8 +382,15 @@ export function nextOrderNo(day: Partial<DaySummary> | undefined, shift: Shift):
   const no = last(shift) + 1;
   return { no, counters: { seq: no, seqShift: shift, seqs: { ...Object.fromEntries([...new Set(['1', '2', ...Object.keys(day?.seqs ?? {}), ...Object.keys(day?.shifts ?? {})])].map((s) => [s, last(Number(s))])), [shift]: no } } };
 }
-/** One print of a shift report: when (ISO time) and who. */
-export interface ShiftPrint { at: string; by: string }
+/** One print of a shift report: when (ISO time), who, and whether an admin printed it (does not count for the waiters' limit). */
+export interface ShiftPrint { at: string; by: string; admin?: boolean }
+/** Shift end: the last time a waiter printed the report; if none did, the first print by the admin (a later reprint changes nothing). */
+export const shiftEnd = (prints: ShiftPrint[] = []) => (prints.filter((p) => !p.admin).map((p) => p.at).sort().at(-1) ?? prints.map((p) => p.at).sort()[0]) || null;
+/** Shift start = first bill: kept with the day. Unknown when the shift already had bills before starts were noted. */
+export const withStart = (day: Partial<DaySummary> | undefined, shift: Shift, at: string): DaySummary['starts'] => {
+  const cur = day?.starts?.[shift], had = day?.shifts?.[shift];
+  return !cur && had ? day?.starts : { ...day?.starts, [shift]: cur && cur < at ? cur : at };
+};
 
 const HALL_KEYS: PriceCategory[] = ['ac', 'nonac'];
 const hallOf = (o: Order) => o.priceCategory ?? 'nonac';
@@ -411,7 +425,7 @@ export function applyToDay(day: Partial<DaySummary> | undefined, before: Order |
     const a = after && hallOf(after) === h ? after : null;
     if (b || a) halls[h] = step(halls[h], b, a);
   }
-  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift, prints: day?.prints, cashAdjust: day?.cashAdjust };
+  const keep = { expensesTotal: day?.expensesTotal, expenseItems: day?.expenseItems, expensesByShift: day?.expensesByShift, openingCash: day?.openingCash, openingCashByShift: day?.openingCashByShift, prints: day?.prints, cashAdjust: day?.cashAdjust, starts: day?.starts };
   return { ...step(day as Summary | undefined, before, after), shifts, halls, ...Object.fromEntries(Object.entries(keep).filter(([, v]) => v !== undefined)) };
 }
 
@@ -449,7 +463,7 @@ export function nextShift(date: string, shift: Shift, list = current): ShiftDay 
 
 /** Merging bills: the lowest order number (of the earlier shift) stays, whichever bill the merge was started from. */
 export const mergeKeeper = <T extends Pick<Order, 'date' | 'time' | 'shift' | 'orderNo' | 'billNo'>>(bills: T[]): T =>
-  [...bills].sort((a, b) => a.date.localeCompare(b.date) || shiftPos(orderShift(a)) - shiftPos(orderShift(b)) || (a.orderNo ?? Number(a.billNo)) - (b.orderNo ?? Number(b.billNo)))[0]!;
+  [...bills].sort((a, b) => a.date.localeCompare(b.date) || shiftPos(orderShift(a)) - shiftPos(orderShift(b)) || billSeq(a) - billSeq(b))[0]!;
 /** One bill out of several (first = the one that stays). Throws when they cannot be one bill. */
 export function mergeBills([keep, ...rest]: Order[]) {
   const all = [keep!, ...rest];

@@ -100,23 +100,30 @@ async function newOrder(page) {
   assert.ok((await s.log()).some((x) => x.f === 'share' && x.head === '%PDF-'));
   ok('app: Share → PDF handed to the Android share sheet');
 
-  await page.goto(`${APP}/shift`); await page.getByTestId('shift-print').click(); await page.waitForTimeout(800);
-  prints = (await s.log()).filter((x) => x.f === 'print'); assert.ok(prints.at(-1).text.includes('SHIFT'));
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mock.db')); d.settings.printLimit = { bill: { on: true, max: 3 }, shift: { on: true, max: 2 } }; localStorage.setItem('mock.db', JSON.stringify(d)); });
+  await page.goto(`${APP}/shift`); await page.getByText('Prints left: 2').waitFor(); await page.getByTestId('shift-print').click(); await page.waitForTimeout(800);
+  prints = (await s.log()).filter((x) => x.f === 'print'); assert.ok(prints.at(-1).text.includes('SHIFT') && /Shift end +\d+:\d\d [AP]M/.test(prints.at(-1).text)); await page.getByText('Prints left: 1').waitFor();
   await s.set('fake.printError', 'coverOpen');
   await page.getByTestId('shift-print').click(); await page.getByTestId('printer-help').waitFor();
   assert.match(await page.getByTestId('printer-help').innerText(), /cover/i);
   await page.evaluate(() => localStorage.removeItem('fake.printError'));
-  ok('app: Shift report prints through the bridge; coverOpen shows steps');
+  ok('app: Shift report prints through the bridge, the slip has the shift end; coverOpen shows steps');
+  await page.getByTestId('shift-print').click(); await page.locator('[data-testid=shift-print]:disabled').waitFor(); await page.getByText('Ask the admin').waitFor(); await page.waitForTimeout(1500);
+  await page.reload(); await page.getByText('Ask the admin').waitFor(); assert.ok(await page.getByTestId('shift-print').isDisabled());
+  await page.goto(`${APP}/orders`); await page.locator('a[href^="/orders/"]').first().click(); await page.getByText('Prints left: 1').waitFor(); await page.getByTestId('print-customer').click(); await page.locator('[data-testid=print-bt]:disabled').waitFor(); await page.waitForTimeout(1500);
+  await page.reload(); await page.getByText('Ask the admin').waitFor(); assert.ok((await page.getByTestId('print-bt').isDisabled()) && (await page.getByTestId('print-customer').isDisabled())); await page.screenshot({ path: OUT + 'print-limit.png' });
+  ok('app: print limits: failed prints do not count; after the last allowed print both buttons stay locked');
 
-  await page.goto(`${APP}/settings`); await page.getByTestId('app-setup').waitFor(); await page.getByTestId('apk-update').waitFor();
+  const sec = async (id) => { await page.goto(`${APP}/settings`); await page.getByTestId('set-' + id).click(); await page.getByTestId('settings-page-' + id).waitFor(); };
+  await sec('setup'); await page.getByTestId('app-setup').waitFor(); await sec('folder'); await page.getByTestId('report-folder-app').waitFor(); await sec('update'); await page.getByTestId('apk-update').waitFor();
   assert.equal(await page.getByTestId('print-mode').count(), 0); assert.equal(await page.getByTestId('auto-reconnect-help').count(), 0);
   assert.equal(await page.getByTestId('rawbt-test').count(), 0); assert.equal(await page.getByTestId('rawbt-install').count(), 0);
-  assert.equal(await page.getByTestId('app-update').count(), 0); await page.getByTestId('report-folder-app').waitFor();
+  assert.equal(await page.getByTestId('app-update').count(), 0); await page.getByTestId('apk-latest').getByText('None').waitFor(); assert.equal(await page.getByTestId('apk-publish').count(), 0, 'waiters cannot publish');
+  await sec('printer');
   await page.getByTestId('printer-test').click(); await page.getByText('Test slip printed').waitFor();
   assert.ok((await s.log()).filter((x) => x.f === 'print').at(-1).text.includes('Test print'));
-  await page.getByTestId('station-toggle').waitFor();
-  assert.match(await page.getByTestId('apk-latest').innerText(), /None/);
-  assert.equal(await page.getByTestId('apk-publish').count(), 0, 'waiters cannot publish');
+  assert.equal(await page.getByTestId('print-mode').count(), 0); assert.equal(await page.getByTestId('rawbt-test').count(), 0);
+  await sec('station'); await page.getByTestId('station-toggle').waitFor(); await page.goto(`${APP}/settings`); await page.getByTestId('settings-list').waitFor();
   await page.screenshot({ path: OUT + 'settings.png', fullPage: true });
   ok('app: Settings → App setup, printer card (Test print works), APK update card, Downloads note, station allowed');
   assert.deepEqual(s.errs, []); await s.ctx.close();
@@ -131,7 +138,7 @@ async function newOrder(page) {
   const br = await s.log();
   assert.ok(br.some((x) => x.f === 'save' && x.head === '%PDF-') && br.some((x) => x.f === 'share' && x.head === '%PDF-'));
   ok('app (admin): Reports Save PDF → Downloads, Share PDF → share sheet');
-  await page.goto(`${APP}/settings`);
+  await page.goto(`${APP}/settings/update`);
   await page.getByTestId('apk-check').click(); await page.waitForTimeout(700); assert.equal(await page.getByTestId('apk-progress').count(), 0); // nothing published yet
   await page.getByTestId('apk-url').fill('https://drive.google.com/file/d/1AbCdEfGhIjK_lmnop/view?usp=sharing');
   await page.getByTestId('apk-save').click();
@@ -165,14 +172,14 @@ async function newOrder(page) {
   const { page } = s;
   await page.addInitScript(() => { window.__opened = []; window.__srbhTestOpen = (u) => window.__opened.push(u); });
   const opened = () => page.evaluate(() => window.__opened);
-  await page.goto(`${APP}/settings`); await page.getByTestId('print-mode').waitFor();
+  await page.goto(`${APP}/settings`); assert.equal(await page.getByTestId('set-setup').count(), 0); await page.goto(`${APP}/settings/printer`); await page.getByTestId('print-mode').waitFor();
   assert.equal(await page.getByTestId('print-mode-bt').getAttribute('aria-pressed'), 'true');
-  assert.equal(await page.getByTestId('app-setup').count(), 0); assert.equal(await page.getByTestId('apk-update').count(), 0); await page.getByTestId('app-update').waitFor();
+  assert.equal(await page.getByTestId('app-setup').count(), 0); await page.goto(`${APP}/settings/update`); await page.getByTestId('app-update').waitFor(); assert.equal(await page.getByTestId('apk-update').count(), 0);
   await newOrder(page); await page.getByTestId('print-bt').click();
   await page.getByTestId('connect-printer-dialog').waitFor(); assert.equal((await opened()).length, 0);
   ok('Android Chrome + Bluetooth (default): Print asks to connect the Bluetooth printer (unchanged), no app-only parts');
   await page.getByTestId('connect-dismiss').click().catch(() => undefined);
-  await page.goto(`${APP}/settings`); await page.getByTestId('print-mode-rawbt').click();
+  await page.goto(`${APP}/settings/printer`); await page.getByTestId('print-mode-rawbt').click();
   await page.getByTestId('rawbt-test').waitFor(); await page.getByTestId('rawbt-install').waitFor();
   await page.goto(`${APP}/orders`); await page.locator('a[href^="/orders/"]').first().click(); await page.getByTestId('print-bt').click();
   await page.getByRole('dialog').waitFor(); const o = await opened(); assert.equal(o.length, 1);
@@ -180,7 +187,7 @@ async function newOrder(page) {
   await page.getByRole('dialog').getByRole('button', { name: '✓' }).click();
   await page.getByTestId('print-result').waitFor(); assert.match(await page.getByTestId('print-result').innerText(), /Printed through RawBT/);
   ok('Android Chrome + RawBT chosen: Print → RawBT link, "Printed?" ✓ → marked printed');
-  await page.goto(`${APP}/settings`); await page.getByTestId('station-rawbt').waitFor();
+  await page.goto(`${APP}/settings/station`); await page.getByTestId('station-rawbt').waitFor(); await page.goto(`${APP}/settings/printer`);
   await page.getByTestId('print-mode-bt').click(); await page.getByTestId('rawbt-test').waitFor({ state: 'detached' });
   ok('Android Chrome: RawBT station note, switch back to Bluetooth works');
   assert.deepEqual(s.errs, []); await s.ctx.close();
@@ -188,10 +195,10 @@ async function newOrder(page) {
 // ===== D. Laptop: exactly as before =====
 {
   const s = await session(undefined, 'owner', { w: 1280 });
-  await s.page.goto(`${APP}/settings`); await s.page.getByTestId('printer-card').waitFor();
-  assert.equal(await s.page.getByTestId('app-setup').count(), 0); await s.page.getByTestId('app-update').waitFor();
+  await s.page.goto(`${APP}/settings/update`); await s.page.getByTestId('app-update').waitFor(); await s.page.goto(`${APP}/settings`); await s.page.getByTestId('settings-list').waitFor(); assert.equal(await s.page.getByTestId('set-setup').count(), 0);
+  await s.page.getByTestId('set-printer').click(); await s.page.getByTestId('printer-card').waitFor();
   assert.equal(await s.page.getByTestId('print-mode').count(), 0); assert.equal(await s.page.getByTestId('rawbt-test').count(), 0);
-  await s.page.getByTestId('station-toggle').waitFor();
+  await s.page.goto(`${APP}/settings/station`); await s.page.getByTestId('station-toggle').waitFor();
   ok('Laptop: Bluetooth printer card, service-worker App update and print station as before');
   assert.deepEqual(s.errs, []); await s.ctx.close();
 }

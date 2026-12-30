@@ -13,6 +13,7 @@ import { inr, ampm, istToday } from '../utils/format';
 import { dmy, orderShiftName, soldOn } from '../utils/shift';
 import type { Order, Summary } from '../types';
 import { freedUnprinted } from '../types';
+import { isOrderNo, orderNumbers } from '../../../functions/src/orders';
 
 type PayFilter = 'all' | 'unpaid' | 'cash' | 'online' | 'guest';
 const PAY_FILTERS: PayFilter[] = ['all', 'unpaid', 'cash', 'online', 'guest'];
@@ -72,11 +73,12 @@ export function OrdersPage() {
   const [pay, setPay] = useState<PayFilter>('all');
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   // A bill number typed in the search: asked from the server directly (1 read), even if its page is not loaded.
-  const num = /^\d{1,6}$/.test(q.trim()) ? q.trim() : '';
+  const no = orderNumbers(q).length === 1 && /^(s\d{1,2}-)?\d{1,6}$/i.test(q.trim()) ? orderNumbers(q)[0]! : ''; // "12" (any shift) or "S1-12"
+  const num = no && String(Number(no.split('-').at(-1)));
   const byNo = useApi<{ orders: Order[] }>(num ? '/orders' : null, { from: today, to: today, orderNo: num });
   const pool = [...(byNo.data?.orders ?? []).filter((o) => num && !loaded.some((x) => x.id === o.id)), ...loaded];
-  const shown = pool.filter((o) => payMatch(o, pay) && (!q.trim() ||
-    norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q))));
+  const shown = pool.filter((o) => payMatch(o, pay) && (!q.trim() || (no.startsWith('S') ? isOrderNo(o, no) :
+    norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q)))));
   const pg = usePaged(shown, 10, `${today}|${q}|${pay}`); // 10 bills per page, newest first
 
   const discard = async (p: PendingOrder) => {

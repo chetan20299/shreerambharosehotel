@@ -23,7 +23,8 @@ import { shiftCalc, shiftSetup, type ShiftRow } from '../utils/shiftReport';
 import { nextShift } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../services/api';
-import { inr, istToday } from '../utils/format';
+import { clock, inr, istToday } from '../utils/format';
+import { notePrint, printsLeft, printsUsed } from '../utils/printLimit';
 import type { Settings, ShiftReport } from '../types';
 
 /** Date + time printed on the slip (India time). */
@@ -36,7 +37,7 @@ const stamp = (at = new Date()) => at.toLocaleString('en-IN', { timeZone: 'Asia/
 export default function ShiftPage() {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
-  const isAdmin = useAuth().user?.role === 'admin';
+  const role = useAuth().user?.role, isAdmin = role === 'admin';
   const printer = usePrinter();
   const [first] = useState(reportShift); // between shifts: the one that just ended, ready to close
   const [date, setDate] = useState(first.date);
@@ -45,18 +46,22 @@ export default function ShiftPage() {
   const settings = useApi<Settings>('/settings', undefined, { cache: true }).data ?? DEFAULT_SETTINGS;
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState('');
-  const slip = (at = new Date()) => (data ? shiftLines(data, settings, stamp(at)) : []);
+  const printId = `shift_${date}_${shift}`, left = printsLeft(settings, 'shift', role, printsUsed(printId, data?.waiterPrints)); // the admin's print limit; null = none
+  /** `printing`: this print closes the shift, so its time is the shift end (an admin's reprint keeps the end). */
+  const slip = (at = new Date(), printing = false) => (data ? shiftLines(printing ? { ...data, endAt: (isAdmin && data.endAt) || at.toISOString() } : data, settings, stamp(at)) : []);
   const lines = slip();
   const calc = data && shiftCalc(data, shiftSetup(settings));
   const after = nextShift(date, shift);
   const empty = !data || (data.summary.orderCount === 0 && data.summary.cancelledCount === 0);
 
   const print = async () => {
+    if (left === 0) { toast(t('limit.shiftOver'), 'error'); return; }
     setBusy('print');
     const at = new Date();
     try {
       if (printer.status !== 'connected' && !(await restorePrinter())) throw new PrinterError('notConnected');
-      await printLines(slip(at));
+      await printLines(slip(at, true));
+      if (!isAdmin) notePrint(printId, data?.waiterPrints);
       // Noted for the admin: when this report was printed and by whom (sent later if offline).
       void api('/shift-report/printed', { method: 'POST', body: { date, shift, at: at.toISOString() } }).then(() => reload(true)).catch(() => undefined);
       setBusy(''); setDone(t('shift.printed')); await pause(1100); setDone('');
@@ -104,6 +109,10 @@ export default function ShiftPage() {
       {loading && !data ? <SkeletonList rows={3} /> : error ? <Empty text={errorText(error)} onRetry={() => reload()} /> : data && (
         <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] items-start">
           <div className="space-y-3 order-2 md:order-1">
+            <div className="grid grid-cols-2 gap-2" data-testid="shift-times-real">
+              {([['shift.startAt', data.startAt, '🟢'], ['shift.endAt', data.endAt, '🔴']] as const).map(([k, at, icon]) => <div key={k} className="card p-3"><div className="text-sm text-muted"><span aria-hidden>{icon}</span> {t(k)}</div>
+                <div className="font-bold tabular-nums" data-testid={k.replace('.', '-')}>{at ? clock(at, date) : <span className="text-sm font-semibold text-muted">{t(k === 'shift.endAt' ? 'shift.notPrinted' : data.summary.orderCount ? 'shift.startUnknown' : 'shift.noOrderYet')}</span>}</div></div>)}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="card p-3"><div className="text-sm text-muted">{t('dash.thalis')}</div><div className="text-2xl font-bold tabular-nums">{data.summary.thaliCount}</div></div>
               <div className="card p-3"><div className="text-sm text-muted">{t('reports.collection')}</div><div className="font-bold text-primary"><Amount n={data.summary.totalAmount} /></div></div>
@@ -112,6 +121,7 @@ export default function ShiftPage() {
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
             {calc && <CashTable calc={calc} summary={data.summary}>{!empty && <CashAdjust key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
+            {left !== null && <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${left ? 'bg-secondary-soft' : 'bg-warning/15'}`} role="status" data-testid="shift-print-left">{left ? `🖨️ ${t('limit.left', { n: left })}` : `🔒 ${t('limit.shiftOver')}`}</p>}
             {isAdmin && (
               <div className="card p-3 text-sm" data-testid="shift-prints">
                 <div className="font-semibold">🖨️ {t('shift.printLog')}</div>
@@ -120,7 +130,7 @@ export default function ShiftPage() {
               </div>
             )}
             {printer.status !== 'connected' && printer.status !== 'unsupported' && <PrinterStatus variant="card" />}
-            <button className="btn-primary w-full !min-h-14 text-lg" disabled={!!busy || empty || printer.status === 'unsupported'} onClick={print} data-testid="shift-print">
+            <button className="btn-primary w-full !min-h-14 text-lg" disabled={!!busy || empty || left === 0 || printer.status === 'unsupported'} onClick={print} data-testid="shift-print">
               {busy === 'print' ? <Spinner /> : '🖨️'} {t('shift.print')}</button>
             <div className="grid grid-cols-2 gap-2">
               <button className="btn-secondary !min-h-12" disabled={!!busy || empty} onClick={() => setPreview(shiftReportModel(data, settings))} data-testid="shift-preview">👁️ {t('shift.previewPdf')}</button>

@@ -11,10 +11,10 @@ import { ActionOverlay, pause } from '../components/ActionOverlay';
 import { FloorPlan, MERGE_COLOR } from '../components/FloorPlan';
 import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
-import { bizNow, currentShift, shiftIcon, shiftHours, shiftName, shiftPos, useShifts } from '../utils/shift';
+import { bizNow, shiftIcon, shiftHours, shiftName, shiftPos, useShifts } from '../utils/shift';
 import { AskShift } from '../components/ShiftNotice';
 import type { ShiftDay } from '../../../functions/src/orders';
-import { inHall, mergeGroups, PARTS, priceFor, slotsAt, type LayoutTable, type TableSlot, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
+import { inHall, mergeGroups, PARTS, priceFor, slotsAt, tableOrderNo, type LayoutTable, type TableSlot, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
 
@@ -185,7 +185,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
           const icon = 'text-2xl leading-none';
           return (
             <div className="grid w-full grid-cols-2 gap-2.5 px-0.5 pb-1" data-testid="part-actions">
-              <button className={`${act} border-primary bg-primary text-white`} disabled={!own} onClick={() => nav(`/new?add=${sel.orderId}&bill=${sel.orderNo}&hall=${hall}&tl=${encodeURIComponent(label)}`)} data-testid="busy-add"><span aria-hidden className={icon}>＋</span>{t('tables.addShort')}</button>
+              <button className={`${act} border-primary bg-primary text-white`} disabled={!own} onClick={() => nav(`/new?add=${sel.orderId}&bill=${tableOrderNo(sel)}&hall=${hall}&tl=${encodeURIComponent(label)}`)} data-testid="busy-add"><span aria-hidden className={icon}>＋</span>{t('tables.addShort')}</button>
               <button className={`${act} border-line bg-white`} disabled={!own} onClick={() => nav(`/orders/${sel.orderId}`)} data-testid="busy-open-bill"><span aria-hidden className={icon}>🧾</span>{t('tables.viewBillShort')}</button>
               <button className={`${act} text-white`} style={{ background: MERGE_COLOR, borderColor: MERGE_COLOR }} disabled={!own} onClick={() => setMergeFrom(sel)} data-testid="busy-merge"><span aria-hidden className={icon}>🔗</span>{t('tables.mergeShort')}</button>
               <button className={`${act} border-line bg-white`} onClick={() => free(sel)} data-testid="busy-free"><span aria-hidden className={icon}>✅</span>{t('tables.freeShort')}</button>
@@ -209,7 +209,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
                   <span className={`grid shrink-0 place-items-center rounded-full font-extrabold text-white ${many ? 'h-9 w-9 text-lg' : 'h-12 w-12 text-2xl'} ${on ? 'bg-primary' : 'bg-ink'}`}>{slots.length > 1 ? s.seat : '🧾'}</span>
                   <span className="min-w-0 flex-1 leading-snug">
                     <span className={`flex flex-wrap items-baseline gap-x-2 font-bold ${many ? 'text-sm' : 'text-base'}`}>
-                      <span>{many ? `#${s.orderNo}` : t('tables.orderNo', { n: s.orderNo })}{s.shift && s.shift !== currentShift() ? ` · ${shiftName(t, s.shift)}` : ''}</span>
+                      <span>{many ? tableOrderNo(s) : t('tables.orderNo', { n: tableOrderNo(s) })}</span>
                       {s.persons ? <span className="font-semibold text-muted">👥 {s.persons}</span> : null}
                     </span>
                     {/* Name (who sits here) and the waiter — never cut on rows; compact grid shows the name only */}
@@ -250,13 +250,13 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
       const label = ss.length > 1 ? `${tb.label}-${s.seat}` : tb.label;
       if (s.orderId === from.orderId) { fromTables.push(label); continue; }
       const k = `o:${s.orderId}`, prev = opts.get(k); // a merged bill covers several tables → one tile
-      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `#${s.orderNo} · ${s.waiterName}`, no: s.orderNo, shift: s.shift, free: false, locked: !isAdmin && s.waiterId !== userId });
+      opts.set(k, prev ? { ...prev, label: `${prev.label}+${label}` } : { key: k, label, sub: `${tableOrderNo(s)} · ${s.waiterName}`, no: s.orderNo, shift: s.shift, free: false, locked: !isAdmin && s.waiterId !== userId });
     }
   }
   const toggle = (k: string) => setPicked((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const result = [...fromTables, ...[...opts.values()].filter((o) => picked.has(o.key)).map((o) => o.label)].join('+');
-  const number = [{ no: from.orderNo, shift: from.shift }, ...[...opts.values()].filter((o) => o.no && picked.has(o.key))]
-    .sort((a, b) => shiftPos(a.shift ?? 0) - shiftPos(b.shift ?? 0) || a.no! - b.no!)[0]!.no!; // the lowest order number (of the earlier shift) stays
+  const keeper = [{ no: from.orderNo, shift: from.shift }, ...[...opts.values()].filter((o) => o.no && picked.has(o.key))]
+    .sort((a, b) => shiftPos(a.shift ?? 0) - shiftPos(b.shift ?? 0) || a.no! - b.no!)[0]!; // the lowest order number (of the earlier shift) stays
   const save = async () => {
     setSaving(true);
     try {
@@ -267,11 +267,11 @@ function MergeModal({ hall, data, from, isAdmin, userId, onClose, onDone }: {
     } catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (
-    <Modal open onClose={() => !saving && onClose()} title={<span className="text-base">🔗 {t('tables.mergeTitle', { n: from.orderNo, table: fromTables.join('+') })}</span>}
+    <Modal open onClose={() => !saving && onClose()} title={<span className="text-base">🔗 {t('tables.mergeTitle', { n: tableOrderNo(from), table: fromTables.join('+') })}</span>}
       footer={<>
         {/* Result stays in view while picking (long table lists scroll above it) */}
         <div className={`w-full rounded-xl px-3 py-1.5 text-sm font-bold ${picked.size ? 'text-white' : 'bg-bg text-muted'}`} style={picked.size ? { background: MERGE_COLOR } : undefined} data-testid="merge-result">
-          {picked.size ? t('tables.mergeResult', { n: number, tables: result }) : t('tables.mergeHint')}</div>
+          {picked.size ? t('tables.mergeResult', { n: tableOrderNo({ orderNo: keeper.no!, shift: keeper.shift }), tables: result }) : t('tables.mergeHint')}</div>
         <button className="btn-ghost" disabled={saving} onClick={onClose}>{t('common.cancel')}</button>
         <button className="btn-primary" disabled={saving || !picked.size} onClick={save} data-testid="merge-confirm">{saving ? <Spinner /> : '🔗'} {t('tables.merge')}{picked.size ? ` (${picked.size})` : ''}</button></>}>
       <div className="grid grid-cols-3 gap-1.5 min-[400px]:grid-cols-4 sm:grid-cols-5" data-testid="merge-options">

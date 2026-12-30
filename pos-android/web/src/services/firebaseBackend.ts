@@ -22,16 +22,18 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, orderShift, expenseShift, nextShift, mergeKeeper, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, shiftEnd, withStart, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
 const istToday = () => bizToday();
-import { PARTS, keysToFree, keysToMerge, slotKey, type Expense, type Settings } from '../types';
+import { PARTS, keysToFree, keysToMerge, slotKey, tableOrderNo, type Expense, type Settings, type TableBusy } from '../types';
 import { printFont } from '../printing/receipt';
 import { DEFAULT_EXPENSE } from '../utils/expenseItems';
 import { shiftSetup } from '../utils/shiftReport';
 import { nextApkUpdate } from '../utils/apkUpdate';
+import { printLimits, printsLeft } from '../utils/printLimit';
+import { cashKey, cashRows, cashTotal, type CashBook } from '../utils/cashBook';
 
 // ---------------- setup ----------------
 const env = import.meta.env;
@@ -388,7 +390,7 @@ async function compactDay(date: string) {
   const all = orders.docs.map(toOrder);
   // First close: totals recomputed from the bills. Already closed (a late offline bill / expense arrived):
   // bills were already added to the totals when saved, so only the new expenses / cash are added.
-  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.seqs ? { seqs: day.seqs, seqShift: day.seqShift } : {}), ...(day?.prints ? { prints: day.prints } : {}), ...(day?.cashAdjust ? { cashAdjust: day.cashAdjust } : {}) } as DaySummary;
+  const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.seqs ? { seqs: day.seqs, seqShift: day.seqShift } : {}), ...(day?.prints ? { prints: day.prints } : {}), ...(day?.cashAdjust ? { cashAdjust: day.cashAdjust } : {}), ...(day?.starts ? { starts: day.starts } : {}) } as DaySummary;
   const next = withDayExtras(base, exps.docs.map((d) => d.data() as { description: string; amount: number; time: string; shift?: number }), cash.docs.map((d) => d.data() as { shift: number; amount: number }));
   // Unprinted bills of that day still holding a table: free the table.
   for (const o of all) if (o.tableId && o.status === 'confirmed') await freeTable(o.tableId, o.id).catch(() => undefined);
@@ -404,6 +406,21 @@ async function compactDay(date: string) {
   return orders.size;
 }
 
+// ---------------- cash book (admin): cash in hand of every shift of a month ----------------
+const cashBookRef = (month: string) => doc(db, 'cashBook', month);
+type Book = { rows?: Record<string, number>; notes?: Record<string, string> };
+/** Every line of a month: the ones kept when the month ended + those from records that still exist (closed days, live entries). */
+async function monthCash(month: string) {
+  const book = ((await getDoc(cashBookRef(month))).data() ?? {}) as Book, kept = book.rows ?? {};
+  const from = `${month}-01`, to = `${addMonths(month, 1)}-01`; // one day more: closing cash of the month's last shift
+  const range = (c: string) => getDocs(query(col(c), where('date', '>=', from), where('date', '<=', to))).then((s) => s.docs.map((d) => d.data()));
+  const [days, cash, exps, settings] = await Promise.all([range('dailyStats'), range('openingCash'), range('expenses'), loadSettings()]);
+  const live = cashRows(month, days as Parameters<typeof cashRows>[1], cash as Parameters<typeof cashRows>[2], exps as Parameters<typeof cashRows>[3], settings, istToday(), new Set(Object.keys(kept)));
+  const rows = { ...kept };
+  for (const r of live) { const k = cashKey(r.date, r.shift); rows[k] = Math.round(((rows[k] ?? 0) + r.cash) * 100) / 100; } // a bill sent late adds to its line
+  return { rows, notes: book.notes ?? {} };
+}
+
 async function compactPeriods(today: string) {
   // months: every day record of an ended month → one month record
   const curMonth = today.slice(0, 7), curYear = today.slice(0, 4);
@@ -415,7 +432,11 @@ async function compactPeriods(today: string) {
     const ref = doc(db, 'monthlySummaries', m);
     let p = (await getDoc(ref)).data() as PeriodSummary | undefined;
     for (const d of ds) p = mergePeriods(p, d.data() as PeriodSummary);
+    // The month record has no shifts: their cash in hand moves to the cash book in the same batch.
+    // ponytail: closing cash of the last shift entered after this moment is not taken off that line.
+    const { rows } = await monthCash(m);
     const batch = writeBatch(db);
+    batch.set(cashBookRef(m), { rows }, { merge: true });
     batch.set(ref, clean({ ...p, month: m, days: ds.length + Number(((await getDoc(ref)).data()?.days) ?? 0) }));
     ds.forEach((d) => batch.delete(d.ref));
     await batch.commit();
@@ -490,7 +511,7 @@ const DEFAULT_SETTINGS = { hotelName: HOTEL_NAME, address: '', phone: '', gstin:
 const loadSettings = async () => {
   const s: DocumentData = { ...DEFAULT_SETTINGS, ...(await liveDoc(SETTINGS)), updatedAt: undefined };
   setShifts(s.shifts ?? s.shiftTimes); // used for every bill's day + shift on this device
-  return { ...s, shifts: shifts() };
+  return { ...s, shifts: shifts() } as unknown as Settings & { shifts: ReturnType<typeof shifts> };
 };
 
 // ---------------- print station ----------------
@@ -793,19 +814,19 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const seat = split ? [...PARTS.slice(0, seats)].find((l) => !taken.includes(slotKey(tableId, l))) ?? fail(409, `Table ${tableLabel}: all ${seats} parts are in use.`) : 'A';
       const busy = split ? st[slotKey(tableId, seat)] : taken.length ? st[taken[0]!] : undefined;
       // Online: a busy table is refused. Offline (sent later): accepted but flagged so the admin can check.
-      if (busy && !offline) fail(409, `Table ${tableLabel} is occupied (Order No ${busy.orderNo}). Choose another table.`);
+      if (busy && !offline) fail(409, `Table ${tableLabel} is occupied (Order No ${tableOrderNo(busy as TableBusy)}). Choose another table.`);
       // First split of a table: part A's bill becomes "<table>-A" too (own bill, or the admin), so every part is labelled.
       const baseLabel = tableLabel;
       const partA = split && taken.length && st[tableId] && !st[tableId].group && (u.role === 'admin' || st[tableId].waiterId === u.id)
         ? await tx.get(orderRef(st[tableId].orderId)) : null;
       if (split && taken.length) tableLabel = `${tableLabel}-${seat}`;
       // Joined tables must be free (online: refuse; offline: keep only the ones still free).
-      const joined = joinTables.filter((jt) => { const k = keysOf(st, jt.id); if (k.length && !offline) fail(409, `Table ${jt.label} is occupied (Order No ${st[k[0]!]!.orderNo}). Choose another table.`); return !k.length; });
+      const joined = joinTables.filter((jt) => { const k = keysOf(st, jt.id); if (k.length && !offline) fail(409, `Table ${jt.label} is occupied (Order No ${tableOrderNo(st[k[0]!] as TableBusy)}). Choose another table.`); return !k.length; });
       const tableIds = joined.length ? [tableId, ...joined.map((jt) => jt.id)] : [];
       if (joined.length) tableLabel = [tableLabel, ...joined.map((jt) => jt.label)].join('+');
       const { no: seq, counters } = nextOrderNo(day, shift); // every shift starts at 1
       const order = {
-        billNo: billNumber(seq), orderNo: seq, date, time, shift, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
+        billNo: billNumber(seq, shift), orderNo: seq, date, time, shift, waiterId: u.id, waiterName: u.displayName, tableId, tableLabel,
         items, ...priceOrder(items), guest: false, payment: null, status: 'confirmed', printCount: 0, createdAt: Timestamp.fromDate(at),
         offline, conflict: !!busy, priceCategory, ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}), ...(parcel ? { parcel } : {}),
         ...(tableIds.length ? { tableIds } : {}),
@@ -813,7 +834,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       tx.set(ref, { ...order, items: compactItems(items) });
       const asOrder = { ...order, id: idem, createdAt: at.toISOString() } as unknown as Order;
       // A late (offline) bill for an already closed day keeps that day closed (its totals are adjusted, not recounted).
-      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, ...counters, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
+      tx.set(dayRef(date), { ...applyToDay(day, null, asOrder), date, starts: withStart(day, shift, at.toISOString()) ?? {}, ...counters, ...((day as { closed?: boolean } | undefined)?.closed ? { closed: true } : {}), updatedAt: serverTimestamp() });
       if (tableId && !busy) {
         const entry = busyEntry({ orderId: idem, orderNo: seq, shift, waiterId: u.id, waiterName: u.displayName, since: Timestamp.fromDate(at), persons, seatName, group: tableIds.length ? tableLabel : undefined });
         tx.set(TABLES(), { t: Object.fromEntries([slotKey(tableId, seat), ...joined.map((jt) => jt.id)].map((k) => [k, entry])) }, { merge: true });
@@ -1058,7 +1079,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         const patch = { items: left, ...priceOrder(left, cur.discount ?? 0, !!cur.guest), status: 'confirmed' as const, ...keep };
         const next = { ...cur, ...patch } as Order;
         const created: Order = {
-          id: newId, billNo: billNumber(seq), orderNo: seq, date: cur.date, time: cur.time, shift: orderShift(cur), waiterId: cur.waiterId, waiterName: cur.waiterName, ...table,
+          id: newId, billNo: billNumber(seq, orderShift(cur)), orderNo: seq, date: cur.date, time: cur.time, shift: orderShift(cur), waiterId: cur.waiterId, waiterName: cur.waiterName, ...table,
           items: moved, ...priceOrder(moved, 0, !!cur.guest), guest: !!cur.guest, payment: cur.payment ?? null, status: 'confirmed', printCount: 0,
           createdAt: new Date(Date.parse(cur.createdAt) + 1).toISOString(), // listed next to the bill it came from
           offline: false, conflict: false, priceCategory: cur.priceCategory ?? 'nonac', ...(cur.parcel ? { parcel: true } : {}), ...(persons ? { persons } : {}), ...(seatName ? { seatName } : {}),
@@ -1163,8 +1184,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     if (admin && day && !day.closed && !paidSplitOk(summary)) summary = (await recountDay(date)).shifts[sk] ?? summary;
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
     const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
+    const prints: ShiftPrint[] = day?.prints?.[sk] ?? [];
     const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift)] ?? null;
-    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), ...(admin ? { prints: day?.prints?.[sk] ?? [] } : {}) };
+    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: day?.starts?.[sk] ?? null, endAt: shiftEnd(prints), waiterPrints: prints.filter((p) => !p.admin).length, ...(admin ? { prints } : {}) };
   }
   // Round off of the cash in hand (+ / −), kept in the day record like the print log (1 write, no extra read). 0 removes it.
   if (key === 'PUT /shift-report/adjust') {
@@ -1181,7 +1203,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const date = String(b.date ?? ''), shift = Number(b.shift), at = Date.parse(String(b.at ?? ''));
     need(DATE.test(date) && validShift(shift), 'Invalid shift');
     need(at > Date.now() - 72 * 3600_000 && at < Date.now() + 5 * 60_000, 'Invalid time');
-    await updateDoc(dayRef(date), { [`prints.${shift}`]: arrayUnion({ at: new Date(at).toISOString(), by: u.displayName }) });
+    await updateDoc(dayRef(date), { [`prints.${shift}`]: arrayUnion({ at: new Date(at).toISOString(), by: u.displayName, ...(u.role === 'admin' ? { admin: true } : {}) }) });
     return { ok: true };
   }
 
@@ -1217,10 +1239,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     if (o.status === 'cancelled') fail(409, 'Order is cancelled');
     need(o.items.length > 0, 'This bill has no items');
     const copy = b.copy === 'customer' ? 'customer' : 'desk';
-    const ref = doc(db, 'printJobs', `${o.id}-p${o.printCount ?? 0}-${copy}`);
+    const jobRef = (c: string) => doc(db, 'printJobs', `${o.id}-p${o.printCount ?? 0}-${c}`), ref = jobRef(copy);
+    const left = printsLeft(await loadSettings(), 'bill', u.role, o.printCount ?? 0);
     await runTransaction(db, async (tx) => {
       const j = (await tx.get(ref)).data();
       if (j && j.status !== 'failed') return; // already queued / printing / done
+      // The admin's print limit: the other copy still waiting in the queue counts too.
+      const other = left === 1 ? (await tx.get(jobRef(copy === 'desk' ? 'customer' : 'desk'))).data() : undefined;
+      if (left !== null && left - (other && other.status !== 'failed' ? 1 : 0) < 1) fail(409, 'This bill was already printed as often as the admin allows. Ask the admin.');
       // The job carries a copy of the bill, so the station can print any waiter's order.
       tx.set(ref, {
         orderId: o.id, billNo: o.billNo, tableLabel: o.tableLabel, order: clean(o), copy, requestedBy: u.id, requestedByName: u.displayName,
@@ -1320,6 +1346,24 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     if (key === 'GET /monthly') return monthRows;
     return { months: monthRows, years: years.docs.map((d) => ({ year: d.id, ...row(d.data()) })) };
   }
+  // Cash book: date, shift, cash in hand + the admin's notes. Ended months come from their own record (1 read).
+  if (key === 'GET /cash-book') {
+    await adminOnly();
+    const month = q.month ?? istToday().slice(0, 7);
+    need(/^\d{4}-\d{2}$/.test(month), 'Invalid month');
+    const book = await monthCash(month);
+    const rows = Object.entries(book.rows).map(([k, cash]) => ({ date: k.slice(0, 10), shift: Number(k.slice(11)), cash, note: book.notes[k] }))
+      .sort((p, r) => p.date.localeCompare(r.date) || shiftPos(p.shift) - shiftPos(r.shift));
+    const missing = !rows.length && month < istToday().slice(0, 7) && (await getDoc(doc(db, 'monthlySummaries', month))).exists();
+    return { month, rows, total: cashTotal(rows), ...(missing ? { missing } : {}) } satisfies CashBook;
+  }
+  if (key === 'PUT /cash-book/note') {
+    await adminOnly();
+    const date = String(b.date ?? ''), shift = Number(b.shift), note = text(b.note, 200);
+    need(DATE.test(date) && validShift(shift), 'Invalid shift');
+    await setDoc(cashBookRef(date.slice(0, 7)), { notes: { [cashKey(date, shift)]: note || deleteField() } }, { merge: true });
+    return { ok: true };
+  }
   if (key === 'POST /maintenance/rollup') { await adminOnly(); return runCompaction(); }
 
 
@@ -1364,6 +1408,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       footer: text(b.footer, 120), paperWidth: Number(b.paperWidth) === 80 ? 80 : 58,
       printFont: printFont(b as Pick<Settings, 'printFont'>),
       shiftReport: shiftSetup(b as Pick<Settings, 'shiftReport'>),
+      printLimit: printLimits(b as Pick<Settings, 'printLimit'>),
       shifts: checkShifts(b.shifts) ?? fail(400, 'Check the shift times: each shift must start after the one before it ends, and the last one must end before the first one starts.'),
     };
     const forOldApps = oldShiftTimes(s.shifts);

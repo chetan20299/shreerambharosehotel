@@ -88,13 +88,14 @@ if (await js(`return !!document.querySelector('[role=dialog]')`)) { adb('shell i
 await click('[data-testid=menu-button]').catch(() => undefined); await sleep(800);
 if (await js(`return history.state?.drawer === true`)) { adb('shell input keyevent 4'); await sleep(1200); assert.equal(await js('return history.state?.drawer === true'), false); ok('Back closes the side menu first'); }
 // settings: setup + update card; inputs
-await go('/settings'); await until(`document.body.innerText.length > 200`); shot('06-settings');
+await go('/settings'); await until($('[data-testid=settings-list]')); shot('06-settings'); await click('[data-testid=set-setup]'); await until($('[data-testid=app-setup]')); shot('06-setup-page');
+adb('shell input keyevent 4'); await sleep(1500); await connect(); await until($('[data-testid=settings-list]')); assert.equal(await js('return location.pathname'), '/settings'); ok('Settings line opens its own page; Android Back → the list'); await click('[data-testid=set-setup]'); await until($('[data-testid=app-setup]'));
 const st = await js('return document.body.innerText'); assert.match(st, /setup/i); ok('Settings: App setup section + app update card');
 // admin publishes an update → waiter sees banner
 await login('owner'); await sleep(1500); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); shot('06a-admin-no-setup'); ok('admin: no setup / Bluetooth dialog after login');
 adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect(); await until($('[data-testid=profile-button]')); await sleep(1500);
 assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); ok('admin: still none after the app is closed and opened again');
-await go('/settings'); await sleep(1000);
+await go('/settings/update'); await sleep(1000);
 const LINK = 'https://drive.google.com/file/d/1FakeFakeFakeFake/view?usp=sharing';
 await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK); await sleep(300);
 await js(`document.querySelector('[data-testid=apk-save]').scrollIntoView({block:'center'})`); await sleep(300); shot('06b-admin-publish');
@@ -102,17 +103,17 @@ await click('[data-testid=apk-save]'); await sleep(1500); const NAME = await js(
 // The first link has the version of the app on this phone: nothing to offer. The next link counts one higher: offered.
 const BANNER = '[data-testid=apk-banner]';
 await go('/orders'); await sleep(1500); assert.equal(await js(`return !!${$(BANNER)}`), false); ok('same version as installed → no update offered');
-await go('/settings'); await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK.replace('1Fake', '2Fake')); await sleep(300); await click('[data-testid=apk-save]'); await sleep(1500);
+await go('/settings/update'); await until($('[data-testid=apk-url]')); await type('[data-testid=apk-url]', LINK.replace('1Fake', '2Fake')); await sleep(300); await click('[data-testid=apk-save]'); await sleep(1500);
 await login('ramesh'); await closeDialogs(); await go('/orders'); await until($(BANNER)); shot('07-update-banner');
 assert.ok((await js(`return ${$(BANNER)}.textContent`)).includes(NAME)); ok('waiter sees the update banner');
-await go('/settings'); await sleep(1500);
+await go('/settings/update'); await sleep(1500);
 await click('[data-testid=apk-update-now]'); await sleep(5000); shot('08-update-click');
 const us = JSON.parse(await js('return SRBHAndroid.updateStatus()')); console.log('    updateStatus():', JSON.stringify(us));
 assert.ok(['failed', 'downloading', 'installing'].includes(us.state)); const ut = await js('return document.body.innerText');
 assert.ok(/allow|link|download|failed|%/i.test(ut)); ok(`Update now → native download started, state "${us.state}" shown with a clear message`);
 // rotation + restart
 adb('shell settings put system accelerometer_rotation 0'); adb('shell settings put system user_rotation 1'); await sleep(2500); shot('09-landscape'); await connect();
-assert.equal(await js('return location.pathname'), '/settings'); adb('shell settings put system user_rotation 0'); await sleep(1500); ok('rotate: page kept, no reload / logout');
+assert.equal(await js('return location.pathname'), '/settings/update'); adb('shell settings put system user_rotation 0'); await sleep(1500); ok('rotate: page kept, no reload / logout');
 adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect();
 await until(`!/login/.test(location.pathname)`); ok('close + reopen: still logged in');
 // app update (APK=path of the same build: installed over the running app): fresh start, still logged in, says so

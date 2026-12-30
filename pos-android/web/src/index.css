@@ -65,6 +65,13 @@ button.plan-item:disabled { opacity: 1; cursor: default; }
 @utility btn-danger { @apply btn bg-error text-white hover:brightness-110; }
 @utility input { @apply w-full rounded-xl border border-line bg-white px-3 min-h-[max(3rem,44px)] text-base text-ink placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:bg-bg disabled:text-muted; }
 @utility label { @apply block text-sm font-semibold text-muted mb-1; }
+/* On/off switch (a checkbox) */
+@utility switch {
+  -webkit-appearance: none; appearance: none; position: relative; flex-shrink: 0; width: 3.25rem; height: 1.9rem; border-radius: 9999px; background: #cdbfae; cursor: pointer; transition: background .15s;
+  &::after { content: ''; position: absolute; top: .2rem; left: .2rem; width: 1.5rem; height: 1.5rem; border-radius: 9999px; background: #fff; box-shadow: 0 1px 3px rgba(43,29,20,.35); transition: transform .15s; }
+  &:checked { background: var(--color-success); }
+  &:checked::after { transform: translateX(1.35rem); }
+}
 @utility chip { @apply inline-flex items-center rounded-full px-3 py-1 text-sm font-semibold; }
 /* Table cells never split a word in the middle (body uses overflow-wrap:anywhere); headers stay on one line. */
 @utility th { @apply text-left text-xs font-bold uppercase tracking-wide text-muted px-2 sm:px-3 py-2 bg-bg whitespace-nowrap; overflow-wrap: normal; }

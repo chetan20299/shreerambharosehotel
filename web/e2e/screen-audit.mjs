@@ -189,10 +189,12 @@ for (const size of SIZES) {
   await go('/history', 'a34-history');
   await tap('[data-testid=history-years]'); await shot('a34b-history-years');
   await go('/settings', 'a35-settings');
+  for (const id of ['hotel', 'shifts', 'limits', 'printer', 'station', 'text', 'report', 'update', 'data']) await go(`/settings/${id}`, `a35-${id}`);
+  await go('/cash', 'a35b-cash-book');
   await tap('[data-testid=profile-button]'); await shot('a36-profile-menu', { viewportOnly: true, noCover: true }); await close();
   if (size.width < 768) { await tap('[data-testid=menu-button]'); await shot('a37-drawer', { viewportOnly: true, noCover: true }); await close(); }
   await page.evaluate(() => window.__srbhUpdateReady()); await shot('a38-update-banner', { viewportOnly: true, noCover: true });
-  await go('/settings'); await page.evaluate(() => window.__srbhUpdateReady()); await page.locator('[data-testid=app-update]').scrollIntoViewIfNeeded(); await shot('a39-settings-update-ready');
+  await go('/settings/update'); await page.evaluate(() => window.__srbhUpdateReady()); await page.locator('[data-testid=app-update]').scrollIntoViewIfNeeded(); await shot('a39-settings-update-ready');
 
   // ---------- waiter ----------
   await login('ramesh');

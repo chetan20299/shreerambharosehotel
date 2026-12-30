@@ -170,7 +170,7 @@ describe('order entry math & filters', () => {
 
 import { billNumber } from '../../../functions/src/orders';
 describe('bill number', () => {
-  it('is the plain daily order number', () => expect(billNumber(1, '2026-11-15', '14:30:09')).toBe('1'));
+  it('has its shift in front, two digits at least', () => expect([billNumber(1, 1), billNumber(12, 2), billNumber(100, 3)]).toEqual(['S1-01', 'S2-12', 'S3-100']));
 });
 
 describe('split tables', () => {

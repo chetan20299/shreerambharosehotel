@@ -1,4 +1,4 @@
-import { ampm } from '../utils/format';
+import { ampm, clock } from '../utils/format';
 import { orderShift, shiftHours, shiftLabel, soldOn } from '../utils/shift';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import type { Order, PrintFont, PrintSize, Settings, ShiftReport } from '../types';
@@ -118,6 +118,7 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
     ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
     ...wrap(`${shiftLabel(r.shift).toUpperCase()} REPORT`, w).map((text) => ({ text, bold: true, tall: true, align: 'center' as const })),
     { text: `${ddmmyyyy(r.date)}  ${shiftHours(r.shift)}`, align: 'center' },
+    ...row('Shift start', r.startAt ? clock(r.startAt, r.date) : '-'), ...row('Shift end', r.endAt ? clock(r.endAt, r.date) : '-'),
     hr,
     ...row('Orders', m.orderCount, { bold: true, tall: true }), ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
     hr,

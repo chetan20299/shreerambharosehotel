@@ -62,7 +62,7 @@ describe('summarize', () => {
 
 describe('bills: discount, guest, payment, shifts', () => {
   const items = buildItems([{ menuItemId: 'thali-full', quantity: 2 }, { menuItemId: 'extra', quantity: 1, unitPrice: 20 }], menu).items; // 280
-  it('order number is the plain daily sequence', () => expect(billNumber(7, '2026-11-15', '12:00')).toBe('7'));
+  it('order number has its shift in front', () => expect([billNumber(7, 1), billNumber(99, 2), billNumber(100, 3)]).toEqual(['S1-07', 'S2-99', 'S3-100']));
   it('prices: discount and guest', () => {
     expect(priceOrder(items, 30)).toEqual({ subtotal: 280, discount: 30, total: 250 });
     expect(priceOrder(items, 0, true)).toEqual({ subtotal: 280, discount: 0, total: 0 });

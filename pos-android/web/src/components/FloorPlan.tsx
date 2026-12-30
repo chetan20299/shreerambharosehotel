@@ -7,7 +7,7 @@ import { FixtureIcon, TableIcon, type TableLook } from './FloorIcons';
 
 /** Merged bills (one bill over several tables) are marked in this colour everywhere. */
 export const MERGE_COLOR = '#4F46E5';
-import { FIXTURE_TYPES, mergeGroups, slotsAt, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
+import { FIXTURE_TYPES, mergeGroups, slotsAt, tableOrderNo, type Fixture, type FixtureType, type HallLayout, type LayoutTable, type PriceCategory, type TablesData } from '../types';
 
 const SEATS = [2, 4, 6, 8] as const;
 const ZOOMS = [2.25, 2.75, 3.25, 3.75, 4.25, 5, 5.75, 6.5]; // block size in rem (manual zoom, finer steps)
@@ -248,7 +248,7 @@ export function FloorPlan({ hall, data, isAdmin, userId, onTable, onSaved, picke
           {group && <span className="absolute -top-2 -left-2 z-10 whitespace-nowrap rounded-full px-1.5 text-xs font-extrabold leading-5 text-white shadow ring-2 ring-white" style={{ background: color }} data-testid="merge-badge">🔗{g?.n ?? ''}</span>}
           {isPicked && <span className="absolute -top-2 -left-2 z-10 grid h-6 w-6 place-items-center rounded-full text-xs font-extrabold text-white shadow ring-1 ring-white" style={{ background: MERGE_COLOR }} data-testid="picked-badge">✓</span>}
           {roomy && <span className="absolute inset-x-0 bottom-0 text-center text-[11px] leading-none font-bold truncate px-0.5" style={{ color: group ? color : undefined }}>
-            {edit ? t('tables.seats', { n: tb.seats }) : group ? `🔗 ${group}` : split ? t('tables.splitInto', { n: slots.length }) : busy ? `#${busy.orderNo} · ${busy.waiterName}` : <span className="text-muted">{t('tables.available')}</span>}</span>}
+            {edit ? t('tables.seats', { n: tb.seats }) : group ? `🔗 ${group}` : split ? t('tables.splitInto', { n: slots.length }) : busy ? `${tableOrderNo(busy)} · ${busy.waiterName}` : <span className="text-muted">{t('tables.available')}</span>}</span>}
         </button>,
       );
     } else if (hit?.kind === 'fixture' && hit.item.type === 'wall') {

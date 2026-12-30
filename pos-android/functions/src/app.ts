@@ -8,7 +8,7 @@ import {
   hashPassword, verifyPassword, dummyHash, newToken, sha256, safeEqual,
   parseCookies, sessionCookie, SESSION_COOKIE, SESSION_TTL_MS,
 } from './security.js';
-import { HttpError, buildItems, billNumber, mergeItems, summarize, toExportJson, HOTEL_NAME, type MenuItem, type Order, type PriceCategory } from './orders.js';
+import { HttpError, buildItems, mergeItems, summarize, toExportJson, HOTEL_NAME, type MenuItem, type Order, type PriceCategory } from './orders.js';
 import { istParts, istToday, istRange, istToUtc, addDays } from './time.js';
 import { seedBase, seedDemo, DEMO_USERS } from './seed.js';
 import { runMonthlyRollup, mergeSummaries } from './retention.js';
@@ -657,7 +657,7 @@ export function createApp(opts: { bootstrapToken: () => string | undefined; demo
       const dayDoc = (await tx.get(dayRef(date))).data() as (ReturnType<typeof summarize> & { seq?: number }) | undefined;
       const seq = (dayDoc?.seq ?? 0) + 1;
       const statsDoc = dayDoc?.orderCount !== undefined ? dayDoc : undefined;
-      const billNo = billNumber(seq, date, time);
+      const billNo = String(seq);
       const order = {
         billNo, date, time, waiterId: u.id, waiterName: u.displayName,
         tableId: b.tableId ?? '', tableLabel: t?.label ?? '',

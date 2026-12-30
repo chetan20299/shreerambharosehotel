@@ -156,11 +156,11 @@ export function BackButton({ fallback = '/', onBack }: { fallback?: string; onBa
 }
 
 /** Page title row. Every screen except the home screens shows ← Back (pass `back={false}` on a home screen). */
-export function PageHeader({ title, actions, back = true, onBack }: { title: ReactNode; actions?: ReactNode; back?: boolean; onBack?: () => void }) {
+export function PageHeader({ title, actions, back = true, onBack, fallback }: { title: ReactNode; actions?: ReactNode; back?: boolean; onBack?: () => void; fallback?: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div className="flex items-center gap-2 min-w-0">
-        {back && <BackButton onBack={onBack} />}
+        {back && <BackButton onBack={onBack} fallback={fallback} />}
         <h1 className="text-2xl font-bold min-w-0">{title}</h1>
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

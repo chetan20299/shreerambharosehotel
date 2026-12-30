@@ -70,12 +70,12 @@ assert.ok(!wmenu.items.some((i) => i.categoryId === 'chinese'), 'waiter does not
 const k1 = uuid();
 const o1 = (await must('/orders', { method: 'POST', body: { idempotencyKey: k1, hall: 'ac', items: [{ menuItemId: 'thali-full', quantity: 2 }, { menuItemId: 'extra', quantity: 1, unitPrice: 20, description: 'Chaas' }] } })).order;
 assert.equal(o1.total, 340); // 2 × 160 (AC) + 20
-assert.equal(o1.billNo, '1');
+assert.equal(o1.billNo, `S${o1.shift}-01`);
 const dup = await must('/orders', { method: 'POST', body: { idempotencyKey: k1, hall: 'ac', items: [{ menuItemId: 'thali-full', quantity: 2 }] } });
 assert.equal(dup.duplicate, true);
 const o2 = (await must('/orders', { method: 'POST', body: { idempotencyKey: uuid(), hall: 'nonac', items: [{ menuItemId: 'thali-small', quantity: 3 }] } })).order;
 assert.equal(o2.total, 150);
-assert.equal(o2.billNo, '2');
+assert.equal(o2.billNo, `S${o1.shift}-02`);
 const added = await must(`/orders/${o2.id}/items`, { method: 'POST', body: { items: [{ menuItemId: 'cold-drink', quantity: 1 }] } });
 assert.equal(added.total, 190);
 const mine = await must('/orders');
@@ -249,16 +249,31 @@ const printedAt = new Date().toISOString();
 await must('/shift-report/adjust', { method: 'PUT', body: { date, shift, amount: -7.35 } }); await denied('/shift-report/adjust', 'PUT', { date, shift, amount: 'x' }, 400); // waiter rounds the cash in hand
 await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: printedAt } });
 const wr = await shiftNow();
-assert.deepEqual([wr.nextOpening, wr.expensesTotal, wr.prints], [400, 30.5, undefined]); // a waiter sees the shift's expenses (the POS prints the report), not the print log
+assert.deepEqual([wr.nextOpening, wr.expensesTotal, wr.prints, wr.waiterPrints, wr.endAt, wr.startAt], [400, 30.5, undefined, 1, printedAt, o1.createdAt]); // a waiter sees the shift's expenses (the POS prints the report), not the print log
 await asOwner();
 await must('/shift-report/printed', { method: 'POST', body: { date, shift, at: printedAt } });
 await order([small(1)]); // a later bill must not wipe the print log
 const ar = await shiftNow();
-assert.deepEqual([ar.nextOpening, ar.expensesTotal, ar.prints], [400, 30.5, [{ at: printedAt, by: 'Ramesh' }, { at: printedAt, by: 'Owner' }]]);
+assert.deepEqual([ar.nextOpening, ar.expensesTotal, ar.prints], [400, 30.5, [{ at: printedAt, by: 'Ramesh' }, { at: printedAt, by: 'Owner', admin: true }]]);
+assert.deepEqual([ar.waiterPrints, ar.endAt, ar.startAt], [1, printedAt, o1.createdAt], 'an admin print does not count; start survives new bills');
 assert.equal(ar.cashAdjust, -7.35, 'round off survives new bills');
 const ex = ar.summary.byCategory.find((c) => c.key === 'nonac').extra;
 assert.equal(ex, 35, 'extras (15 + 20) are counted separately');
 step('shift report: chosen-shift expense, next opening cash, extras, print log (admin only, survives new bills)');
+
+// shift start: the earliest bill, also when it is sent later
+const ys = await must('/shift-report', { query: { date: yday, shift: '1' } }); assert.equal(ys.startAt, new Date(`${yday}T11:00:00+05:30`).toISOString()); assert.equal(ys.endAt, null);
+// print limit: one print per bill for waiters; the other copy waiting in the queue counts; never the admin; saved by itself
+await must('/settings', { method: 'PUT', body: { printLimit: { bill: { on: true, max: 1 }, shift: { on: true, max: 2 } } } });
+await must('/settings', { method: 'PUT', body: { footer: 'Thanks' } }); await asRamesh();
+assert.deepEqual((await must('/settings')).printLimit, { bill: { on: true, max: 1 }, shift: { on: true, max: 2 } });
+const lim = await order([small(1)]), queue = (copy) => ['/print-jobs', { method: 'POST', body: { orderId: lim.id, copy } }];
+await must(...queue('desk')); await must(...queue('desk')); await denied('/print-jobs', 'POST', { orderId: lim.id, copy: 'customer' }, 409);
+await must(`/orders/${lim.id}/printed`, { method: 'POST', body: { tableId: '' } }); await denied('/print-jobs', 'POST', { orderId: lim.id, copy: 'desk' }, 409);
+await denied('/settings', 'PUT', { printLimit: { bill: { on: false, max: 1 } } }); await denied('/cash-book', 'GET'); await denied('/cash-book/note', 'PUT', { date: yday, shift: 1, note: 'x' });
+await asOwner(); await must(...queue('customer')); await must('/settings', { method: 'PUT', body: { printLimit: { bill: { on: false, max: 1 }, shift: { on: true, max: 1 } } } });
+await asRamesh(); await must(...queue('desk')); await asOwner();
+step('print limit: the waiter is stopped after the allowed number (queued copies count), the admin is not, switched off = no limit; shift start / end');
 
 // the admin adds a third shift: every phone knows it, with its own opening cash, expenses and order numbers
 const three = [{ id: 1, start: '10:00', end: '16:00' }, { id: 2, start: '18:00', end: '01:00' }, { id: 3, name: 'Night', start: '01:00', end: '02:00' }], two = (await must('/settings')).shifts;
@@ -294,6 +309,24 @@ const healed = await shiftNow(), after = await (await fetch(dayUrl, { headers: a
 assert.ok(adds(healed.summary)); assert.deepEqual(healed.summary.byCategory, ref.summary.byCategory); assert.deepEqual([healed.summary.totalAmount, healed.prints, healed.cashAdjust], [ref.summary.totalAmount, ref.prints, -7.35]);
 assert.match(JSON.stringify(after.fields), /thalisOnline/); assert.deepEqual(after.fields.seq, saved.fields.seq);
 step('a day saved without the cash / online split is counted again for the admin; print log and order numbers stay');
+
+// cash book: same cash in hand as the shift reports, the same after the days are closed, kept when a month ends
+const month = today0.slice(0, 7), lastMonth = new Date(Date.parse(`${month}-01`) - 86_400_000).toISOString().slice(0, 7);
+const enc = (v) => (v === null ? { nullValue: null } : typeof v === 'number' ? { doubleValue: v } : typeof v === 'string' ? { stringValue: v } : typeof v === 'boolean' ? { booleanValue: v } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } });
+const put = async (d, data) => assert.equal((await fetch(`${DOCS}/dailyStats/${d}`, { method: 'PATCH', headers: adminDb, body: JSON.stringify({ fields: enc({ date: d, closed: true, orderCount: 1, cancelledCount: 0, totalAmount: 1000, ...data }).mapValue.fields }) })).status, 200);
+await put(`${lastMonth}-10`, { shifts: { 1: { orderCount: 1, cancelledCount: 0, cashAmount: 1000, totalAmount: 1000 } }, openingCashByShift: { 1: 200, 2: 300 }, expensesByShift: { 1: 50 }, cashAdjust: { 1: 0.5 } });
+await put(`${lastMonth}-11`, { shifts: { 1: { orderCount: 1, cancelledCount: 0, cashAmount: 500, totalAmount: 500 } } });
+const cashOf = (r) => Math.round(((r.summary.cashAmount ?? 0) + r.openingCash - r.expensesTotal - (r.nextOpening ?? 0) + r.cashAdjust) * 100) / 100, book = (m) => must('/cash-book', { query: { month: m } });
+const plain = (b) => b.rows.map((r) => [r.date, r.shift, r.cash]), b0 = await book(month), l0 = await book(lastMonth);
+for (const [d, s] of [[date, shift], [yday, 1], [yday, 2]].filter(([d]) => d.startsWith(month))) assert.equal(b0.rows.find((r) => r.date === d && r.shift === s)?.cash, cashOf(await must('/shift-report', { query: { date: d, shift: String(s) } })), `${d} ${s}`);
+const ten = l0.rows.filter((r) => r.date.endsWith('-10')); assert.deepEqual(ten.map((r) => [r.shift, r.cash]), [[1, 850.5], [2, 300]]); // 1000 + 200 − 50 − 300 + 0.5
+await must('/cash-book/note', { method: 'PUT', body: { date: `${lastMonth}-10`, shift: 1, note: ' 200 short ' } });
+await page.evaluate(() => localStorage.removeItem('srbh.compactFull')); await must('/maintenance/rollup', { method: 'POST' });
+assert.equal((await fetch(`${DOCS}/dailyStats/${lastMonth}-10`, { headers: adminDb })).status, 404, 'last month is closed'); assert.deepEqual([plain(await book(month)), plain(await book(lastMonth))], [plain(b0), plain(l0)]);
+const kept = await book(lastMonth); assert.deepEqual([kept.rows.find((r) => r.date.endsWith('-10')).note, kept.total], ['200 short', l0.total]);
+await must('/cash-book/note', { method: 'PUT', body: { date: `${lastMonth}-10`, shift: 1, note: '' } }); assert.equal((await book(lastMonth)).rows[0].note, undefined);
+const late9 = await late('11:45'); assert.equal((await must('/shift-report', { query: { date: yday, shift: '1' } })).startAt, ys.startAt, 'the start stays when the day is closed'); assert.match(late9.billNo, /^S1-\d\d$/);
+step('cash book: equals the shift reports, unchanged after days and months are closed, notes kept and removed, admin only');
 
 const rows = { ...Object.fromEntries(['acCash', 'acOnline', 'nonacCash', 'nonacOnline', 'extraCash', 'extraOnline', 'cash', 'online', 'opening', 'expenses', 'nextOpening'].map((k) => [k, { show: true, op: '' }])), online: { show: false, op: '+' } };
 await must('/settings', { method: 'PUT', body: { shiftReport: { rows, details: true } } });
@@ -344,6 +377,7 @@ assert.equal(await get(`orders/${o3.id}`, ramesh), 403); // suresh's order
 assert.equal(await patch('users/ramesh', { role: 'admin' }, ramesh), 403);
 assert.equal(await patch(`orders/${o2.id}`, { waiterName: 'Someone else' }, ramesh), 403);
 assert.equal(await patch('config/menu', { hacked: 'yes' }, ramesh), 403);
+assert.equal(await get(`cashBook/${today.slice(0, 7)}`, ramesh), 403); assert.equal(await patch(`cashBook/${today.slice(0, 7)}`, { x: 'y' }, ramesh), 403);
 assert.equal(await patch('config/apkUpdate', { url: 'https://evil.example/x.apk' }, ramesh), 403);
 assert.equal(await patch('hotelSettings/main', { footer: 'hacked' }, ramesh), 403);
 // passwords: nobody but the admin reads them (not even the own one); a waiter may only note the own one

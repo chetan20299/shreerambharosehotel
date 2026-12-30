@@ -7,12 +7,11 @@ import { Pager, usePaged } from './Pager';
 import { inr, ampm } from '../utils/format';
 import { Amount } from './Amount';
 import { orderShift, shiftName, shiftPos, type Shift } from '../utils/shift';
+import { billSeq, isOrderNo, orderNumbers } from '../../../functions/src/orders';
 import type { Order, Payment } from '../types';
 
 type Mark = Payment | null; // null = not paid yet
 const sum = (xs: Order[]) => xs.reduce((s, o) => s + Math.round(o.total * 100), 0) / 100;
-/** "12 15.18" → 12, 15, 18 (typed on the normal keyboard, number keypads often have no space key; any sign separates). */
-export const orderNumbers = (q: string) => [...new Set(q.split(/\D+/).filter(Boolean).map((n) => String(Number(n))))];
 
 /**
  * Shift closing — payments. Choose Online (default) or Cash, then tick the orders paid that way. Save marks the ticked
@@ -36,17 +35,17 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
 
   const day = useMemo(() => (data?.orders ?? [])
     .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date)
-    .sort((a, b) => shiftPos(orderShift(a)) - shiftPos(orderShift(b)) || Number(a.billNo) - Number(b.billNo) || a.time.localeCompare(b.time)), [data, date]);
+    .sort((a, b) => shiftPos(orderShift(a)) - shiftPos(orderShift(b)) || billSeq(a) - billSeq(b) || a.time.localeCompare(b.time)), [data, date]);
   const savedOf = (o: Order): Mark => (o.id in saved ? saved[o.id]! : o.payment ?? null);
   const markOf = (o: Order): Mark => (o.id in draft ? draft[o.id]! : savedOf(o));
   const scope = wholeDay ? day : day.filter((o) => orderShift(o) === shift);
   // Every shift counts its orders from 1, so a search stays in the chosen shift ("Whole day": all, shown with their shift).
   const nums = orderNumbers(q);
-  const found = nums.length ? scope.filter((o) => nums.includes(String(Number(o.billNo)))) : scope;
-  const missing = nums.filter((n) => !scope.some((o) => String(Number(o.billNo)) === n));
+  const found = nums.length ? scope.filter((o) => nums.some((n) => isOrderNo(o, n))) : scope;
+  const missing = nums.filter((n) => !scope.some((o) => isOrderNo(o, n)));
   const shown = found.filter((o) => !only || [savedOf(o) ?? 'unpaid', markOf(o) ?? 'unpaid'].includes(only)); // a bill ticked just now stays in view
   const pg = usePaged(shown, 10, `${q}|${only}|${wholeDay}|${shift}|${date}`);
-  const noOf = (o: Order) => (wholeDay ? `${shiftName(t, orderShift(o))}: ${o.billNo}` : o.billNo);
+  const noOf = (o: Order) => o.billNo;
   /** The mark a bill has after Save: not marked yet → the other one (only this shift, also while "Whole day" is shown). */
   const willBe = (o: Order): Mark => markOf(o) ?? (orderShift(o) === shift ? other : null);
   const changed = day.filter((o) => willBe(o) !== savedOf(o));
@@ -120,7 +119,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
         <div className="relative flex-1 min-w-[12rem]">
           <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">🔍</span>
           <input className="input pl-10 pr-10 tabular-nums" inputMode="text" autoComplete="off" placeholder={t('close.searchPh')} value={q}
-            onChange={(e) => setQ(e.target.value.replace(/\D+/g, ' ').trimStart())} aria-label={t('close.searchPh')} data-testid="close-search" />
+            onChange={(e) => setQ(e.target.value.toUpperCase().replace(/[^\dS-]+/g, ' ').trimStart())} aria-label={t('close.searchPh')} data-testid="close-search" />
           {q && <button type="button" onClick={() => setQ('')} aria-label={t('common.close')} className="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center h-10 w-10 text-muted" data-testid="close-search-clear">✕</button>}
         </div>
         <button type="button" className={`btn border !min-h-11 ${wholeDay ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`} aria-pressed={wholeDay} onClick={() => setWholeDay(!wholeDay)} data-testid="close-whole-day">

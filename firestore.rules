@@ -98,6 +98,8 @@ service cloud.firestore {
     match /monthlySummaries/{m} { allow read, write: if admin(); }
     // One record per ended year (made from its months when the next year starts); kept for good.
     match /yearlySummaries/{y} { allow read, write: if admin(); }
+    // Cash book: cash in hand per shift of ended months + the admin's notes. Waiters never see it.
+    match /cashBook/{m} { allow read, write: if admin(); }
     match /backups/{name} {
       allow read, write: if admin();
       match /chunks/{i} { allow read, write: if admin(); }

@@ -1,10 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { applyToDay, daySummary, expenseShift, mergeBills, mergeKeeper, nextShift, paidSplitOk, splitItems, summarize, withDayExtras, type Order } from '../../../functions/src/orders';
 import { DEFAULT_SHIFT_SETUP, SHIFT_ROWS, countsTwice, shiftCalc, shiftSetup } from '../utils/shiftReport';
 import { APK_CODE, directDownload, isNewer, nextApkUpdate, versionCodeOf } from '../utils/apkUpdate';
 import { appVersion } from '../utils/appUpdate';
 import { nextOrderNo, type DaySummary } from '../../../functions/src/orders';
-import { orderNumbers } from '../components/ShiftPayments';
+import { billSeq, isOrderNo, orderNumbers, shiftEnd, withStart } from '../../../functions/src/orders';
+import { cashRows, cashTotal } from '../utils/cashBook';
+import { notePrint, printLimits, printsLeft, printsUsed } from '../utils/printLimit';
 import { receiptLines, shiftLines, columns } from '../printing/receipt';
 import type { Settings, ShiftReport, ShiftSetup } from '../types';
 
@@ -88,7 +90,39 @@ describe('shift report calculation', () => {
     expect(withDayExtras(daySummary([]), [{ description: 'Milk', amount: 30, time: '20:00', shift: 1 }], []).expensesByShift).toEqual({ '1': 30 });
     expect([nextShift('2026-12-31', 1), nextShift('2026-12-31', 2)]).toEqual([{ date: '2026-12-31', shift: 2 }, { date: '2027-01-01', shift: 1 }]);
   });
-  it('several order numbers', () => expect(orderNumbers(' 12 7, 012  x9 7')).toEqual(['12', '7', '9']));
+  it('several order numbers, with or without the shift', () => {
+    expect(orderNumbers(' 12 7, 012  s2-9 S1-3 7 S1 S2-')).toEqual(['12', '7', 'S2-09', 'S1-03']);
+    const o = { billNo: 'S2-09', orderNo: 9, time: '19:00', shift: 2 }, old = { billNo: '9', time: '11:00', shift: 1 };
+    expect([isOrderNo(o, '9'), isOrderNo(o, 'S2-09'), isOrderNo(o, 'S1-09'), isOrderNo(old, 'S1-09'), billSeq(old), billSeq({ billNo: 'S1-14' })]).toEqual([true, true, false, true, 9, 14]);
+  });
+  it('shift start = first bill, end = last waiter print (else the first admin print)', () => {
+    const d = (h: string) => `2026-12-30T${h}:00.000Z`;
+    expect(withStart(undefined, 1, d('05'))).toEqual({ 1: d('05') });
+    expect(withStart({ starts: { 1: d('05') }, shifts: { 1: { orderCount: 1 } as never } }, 1, d('04'))).toEqual({ 1: d('04') }); // sent late by an offline phone
+    expect(withStart({ shifts: { 1: { orderCount: 3 } as never } }, 1, d('06'))).toBeUndefined(); // bills from before starts were noted
+    expect(shiftEnd([])).toBeNull();
+    expect(shiftEnd([{ at: d('10'), by: 'R' }, { at: d('11'), by: 'O', admin: true }])).toBe(d('10'));
+    expect(shiftEnd([{ at: d('12'), by: 'O', admin: true }, { at: d('11'), by: 'O', admin: true }])).toBe(d('11'));
+  });
+  it('print limits: bills unlimited and one shift report by default, never for the admin, counted on the phone too', () => {
+    expect(printLimits(undefined)).toEqual({ bill: { on: false, max: 1 }, shift: { on: true, max: 1 } });
+    expect(printLimits({ printLimit: { bill: { on: true, max: 0 }, shift: { on: false, max: 3 } } })).toEqual({ bill: { on: true, max: 1 }, shift: { on: false, max: 3 } });
+    const s = { printLimit: { bill: { on: true, max: 3 }, shift: { on: true, max: 1 } } };
+    expect([printsLeft(s, 'bill', 'waiter', 1), printsLeft(s, 'bill', 'waiter', 5), printsLeft(s, 'bill', 'admin', 5), printsLeft(undefined, 'bill', 'waiter', 5), printsLeft(undefined, 'shift', 'waiter', 1)]).toEqual([2, 0, null, null, 0]);
+    const mem = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) });
+    notePrint('o1'); notePrint('o1'); expect([printsUsed('o1'), printsUsed('o1', 5), printsUsed('o2', 1)]).toEqual([2, 5, 1]); vi.unstubAllGlobals();
+  });
+  it('cash book: the cash in hand of every shift, the last one with the opening cash of the next month', () => {
+    const sum = (cash: number) => ({ orderCount: 1, cancelledCount: 0, cashAmount: cash, onlineAmount: 50, totalAmount: cash + 50, byItem: [], byDay: [], byWaiter: [], byTable: [], byCategory: [], byHour: [], byShift: [] }) as never;
+    const days = [{ date: '2026-12-30', shifts: { 1: sum(1000), 2: sum(700) }, openingCashByShift: { 1: 200, 2: 300 }, expensesByShift: { 1: 100 }, cashAdjust: { 1: -5 } }, { date: '2026-12-31', shifts: { 2: sum(400) } }, { date: '2027-01-01', shifts: { 1: sum(9999) } }];
+    const cash = [{ date: '2026-12-31', shift: 2, amount: 100 }, { date: '2027-01-01', shift: 1, amount: 150 }], exp = [{ date: '2026-12-31', time: '19:00', shift: 2, amount: 20 }];
+    const rows = cashRows('2026-12', days, cash, exp, {}, '2027-01-01');
+    // 30-12 S1: 1000+200−100−300−5; S2: 700+300−0; 31-12 S2: 400+100−20−150
+    expect(rows).toEqual([{ date: '2026-12-30', shift: 1, cash: 795 }, { date: '2026-12-30', shift: 2, cash: 1000 }, { date: '2026-12-31', shift: 2, cash: 330 }]);
+    expect(cashTotal(rows)).toBe(2125);
+    expect(cashRows('2026-12', days, cash, exp, {}, '2027-01-01', new Set(['2026-12-31_2'])).at(-1)!.cash).toBe(480); // its closing cash was taken off before
+    expect(cashRows('2026-12', [], [{ date: '2026-12-30', shift: 2, amount: 500 }], [], {}, '2026-12-30')).toEqual([]); // today: only the counter's cash, no bill yet
+  });
 });
 
 describe('merge / split bills', () => {

@@ -144,7 +144,7 @@ export function ApkUpdateBanner() {
     put(SEEN, v);
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!newer || !latest.data) return null;
-  const go = () => { startApkUpdate(latest.data!.url); nav('/settings'); };
+  const go = () => { startApkUpdate(latest.data!.url); nav('/settings/update'); };
   return (
     <div className="bg-secondary text-white px-4 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="apk-banner">
       <span>✨ {t('apk.banner', { v: latest.data.versionName })}</span>

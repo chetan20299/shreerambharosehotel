@@ -188,7 +188,7 @@ test('Tables: admin adds a table to the AC hall; ordering at it marks it busy', 
 
 test('Monthly retention: admin runs rollup and sees monthly history', async ({ page }) => {
   await demoAdmin(page);
-  await page.goto('/settings');
+  await page.goto('/settings/closing');
   await page.getByTestId('run-rollup').click();
   await expect(page.getByText(/Done\. Orders rolled up/)).toBeVisible();
   await page.goto('/history');
@@ -256,7 +256,7 @@ test('TEST 16: revoked session cannot access protected operations', async ({ pag
 
 test('TEST 13: bulk deletion shows count, offers backup, requires DELETE', async ({ page }) => {
   await demoAdmin(page);
-  await page.goto('/settings');
+  await page.goto('/settings/data');
   await page.getByRole('button', { name: 'Check records' }).nth(1).click(); // older than 30 days
   const dlg = page.getByRole('dialog');
   // Seed data has orders older than 30 days unless the monthly rollup already moved them; either outcome is valid.
@@ -295,9 +295,10 @@ test('Shared printer: waiter phone sends a bill to the print station phone, whic
     Object.defineProperty(navigator, 'bluetooth', { value: { getAvailability: async () => true, requestDevice: async () => device, getDevices: async () => [] } });
   });
   await login(st, W1.username, W1.password);
-  await st.goto('/settings');
+  await st.goto('/settings/printer');
   await st.getByTestId('printer-card').getByRole('button', { name: /Connect printer/ }).click();
   await expect(st.getByTestId('printer-card')).toContainText('Counter Printer');
+  await st.goto('/settings/station');
   await st.getByTestId('station-toggle').click();
   await expect(st.getByTestId('station-card')).toContainText('This device is the print station');
 
@@ -318,7 +319,7 @@ test('Shared printer: waiter phone sends a bill to the print station phone, whic
   expect(printed.match(/GRAND TOTAL/g)?.length).toBe(1); // printed exactly once
   await expect(w.getByText(/Printed 1 time/)).toBeVisible();
   // A second device trying to become the station sees who holds it.
-  await w.goto('/settings');
+  await w.goto('/settings/station');
   await w.getByTestId('station-toggle').click();
   await expect(w.getByTestId('station-card')).toContainText(/device is the print station/);
   await w.getByTestId('station-toggle').click();

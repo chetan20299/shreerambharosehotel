@@ -21,17 +21,16 @@ import { nativeBridge } from '../printing/native';
 import { Icon, type IconName } from '../components/Icon';
 import type { User } from '../types';
 
-type Item = { to: string; key: Key; icon: IconName; admin?: boolean };
+type Item = { to: string; key: Key; icon: IconName; admin?: boolean; waiter?: boolean };
+/** What the admin manages is only in Settings (its lines open these pages), not in the menu as well. */
+const IN_SETTINGS = ['/menu', '/users', '/expenses', '/cash', '/history'];
 const NAV: Item[] = [
   { to: '/dashboard', key: 'nav.dashboard', icon: 'dashboard', admin: true },
   { to: '/new', key: 'tables.newOrder', icon: 'plus' },
   { to: '/orders', key: 'nav.orders', icon: 'orders' },
   { to: '/shift', key: 'shift.title', icon: 'shift' },
   { to: '/reports', key: 'nav.reports', icon: 'reports', admin: true }, // waiters: Shift report only
-  { to: '/expenses', key: 'nav.expenses', icon: 'expense' },
-  { to: '/menu', key: 'nav.menu', icon: 'menu', admin: true },
-  { to: '/users', key: 'nav.users', icon: 'users', admin: true },
-  { to: '/history', key: 'nav.history', icon: 'history', admin: true },
+  { to: '/expenses', key: 'nav.expenses', icon: 'expense', waiter: true }, // admin: Settings
   { to: '/settings', key: 'nav.settings', icon: 'settings' },
 ];
 const reported = new WeakSet<object>();
@@ -110,7 +109,7 @@ function ProfileMenu({ onLogout }: { onLogout: () => void }) {
           <div className="mt-4"><div className="label">{t('lang.label')}</div><LanguagePicker /></div>
           <Link to="/settings" className="btn-ghost w-full mt-3" role="menuitem">⚙️ {t('profile.account')}</Link>
           <button className="btn-ghost w-full mt-2 text-error" onClick={onLogout} role="menuitem" data-testid="logout">🚪 {t('nav.logout')}</button>
-          <Link to="/settings" className="block mt-3 text-center text-xs text-muted tabular-nums" data-testid="profile-version">{t('update.installed')}: {versionText()}</Link>
+          <Link to="/settings/update" className="block mt-3 text-center text-xs text-muted tabular-nums" data-testid="profile-version">{t('update.installed')}: {versionText()}</Link>
         </div>
       )}
     </div>
@@ -145,7 +144,7 @@ export function AppLayout() {
     return window.innerWidth >= 1024; // tablets start collapsed (icons), desktops expanded
   });
   const isAdmin = user?.role === 'admin';
-  const items = NAV.filter((n) => !n.admin || isAdmin).map((n) => (n.to === '/settings' && !isAdmin ? { ...n, key: 'nav.account' as Key } : n));
+  const items = NAV.filter((n) => (isAdmin ? !n.waiter : !n.admin)).map((n) => (n.to === '/settings' && !isAdmin ? { ...n, key: 'nav.account' as Key } : n));
   // Bottom bar: 2 tabs · big centre "New order" · 1 tab · More (drawer). Admin: Dashboard/Tables · Orders; waiter: Tables/Orders · Reports.
   const find = (to: string) => items.find((i) => i.to === to)!;
   const bottomLeft = isAdmin ? [find('/dashboard'), find('/orders')] : [find('/orders'), find('/shift')];
@@ -195,7 +194,7 @@ export function AppLayout() {
   const doLogout = async () => { await logout(); nav('/login', { replace: true }); };
   const navLink = (n: Item, compact: boolean) => (
     <NavLink key={n.to} to={n.to} title={compact ? t(n.key) : undefined}
-      className={({ isActive }) => `group flex items-center gap-3 rounded-xl min-h-12 font-semibold transition ${compact ? 'justify-center px-0' : 'px-3'} ${isActive ? 'bg-primary text-white shadow-sm' : 'text-ink hover:bg-primary-soft'}`}>
+      className={({ isActive }) => `group flex items-center gap-3 rounded-xl min-h-12 font-semibold transition ${compact ? 'justify-center px-0' : 'px-3'} ${isActive || (isAdmin && n.to === '/settings' && IN_SETTINGS.includes(loc.pathname)) ? 'bg-primary text-white shadow-sm' : 'text-ink hover:bg-primary-soft'}`}>
       <Icon name={n.icon} className="h-6 w-6 shrink-0" />
       <span className={compact ? 'sr-only' : 'truncate'}>{t(n.key)}</span>
     </NavLink>

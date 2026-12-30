@@ -1,3 +1,5 @@
+import { billNumber } from '../../functions/src/orders';
+
 export type Role = 'admin' | 'waiter';
 export type Lang = 'en' | 'gu' | 'hi';
 export type PriceCategory = 'ac' | 'nonac';
@@ -37,6 +39,8 @@ export interface TableBusy {
   group?: string;
 }
 export interface TableSlot extends TableBusy { key: string; seat: string }
+/** Order number of a busy table, as printed on its bill ("S2-07"). */
+export const tableOrderNo = (s: Pick<TableBusy, 'orderNo' | 'shift'>) => (s.shift ? billNumber(s.orderNo, s.shift) : String(s.orderNo));
 /** Split parts are lettered A, B, C … (at most one per seat). */
 export const PARTS = 'ABCDEFGH';
 /** One colour per merged group (not the free / mine / busy table colours). */
@@ -108,7 +112,11 @@ export interface ShiftReport {
   /** Round off of the cash in hand: added (+) or taken off (−); 0 = none. */
   cashAdjust?: number;
   /** Each time this report was printed (admin only). */
-  prints?: { at: string; by: string }[];
+  prints?: { at: string; by: string; admin?: boolean }[];
+  /** Prints by waiters (they may have a limit). */
+  waiterPrints?: number;
+  /** First bill of the shift / when its report was printed (ISO time); null = not yet or not known. */
+  startAt?: string | null; endAt?: string | null;
 }
 export type ShiftRowKey = 'acCash' | 'acOnline' | 'nonacCash' | 'nonacOnline' | 'extraCash' | 'extraOnline' | 'cash' | 'online' | 'opening' | 'expenses' | 'nextOpening' | 'discount' | 'guest';
 /** Added to / subtracted from the final amount, or only shown. */
@@ -124,7 +132,10 @@ export interface Settings {
   shifts?: { id: number; name?: string; start: string; end: string }[];
   /** Which rows the shift report shows, adds and subtracts. */
   shiftReport?: ShiftSetup;
+  /** How often a waiter may print one bill / one shift report. */
+  printLimit?: PrintLimit;
 }
+export interface PrintLimit { bill: { on: boolean; max: number }; shift: { on: boolean; max: number } }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 
 export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string; /** Shift it was added for (older entries: from the time). */ shift?: number }

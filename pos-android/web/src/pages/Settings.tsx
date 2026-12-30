@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
-import { useI18n } from '../i18n';
+import { LANGS, useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { LanguagePicker } from '../components/LanguagePicker';
@@ -14,8 +14,13 @@ import { ShiftReportSetup } from '../components/ShiftReportSetup';
 import { Field, PageHeader, useUi } from '../components/ui';
 import { download, toJson, reportFileName } from '../exports';
 import { folderName, folderSupported, forgetFolder, pickFolder } from '../utils/saveFolder';
-import { reportName } from '../utils/shift';
-import { Link } from 'react-router';
+import { reportName, shiftName, useShifts } from '../utils/shift';
+import { Link, Navigate, useParams } from 'react-router';
+import { Icon, type IconName } from '../components/Icon';
+import { PrintLimitSetup } from '../components/PrintLimitSetup';
+import { printLimits } from '../utils/printLimit';
+import { appVersion } from '../utils/appUpdate';
+import { usePrinter } from '../printing/printer';
 import { ShiftSetup } from '../components/ShiftSetup';
 import { addDays, addMonths, inr, istToday } from '../utils/format';
 import { SlipPreview } from '../components/SlipPreview';
@@ -23,29 +28,80 @@ import { DevCredit } from '../components/DevCredit';
 import { DEFAULT_PRINT_FONT, printFont, receiptLines } from '../printing/receipt';
 import type { Order, PrintFont, PrintSize, Settings } from '../types';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="card p-4"><h2 className="text-lg font-bold mb-3">{title}</h2>{children}</section>;
-}
+/** One settings page: its content in a card (the title is in the page header). */
+const Section = ({ children }: { children: ReactNode }) => <section className="card p-4">{children}</section>;
 
+type Row = { id: string; icon: IconName; tone: string; title: string; sub: string; /** Opens this page of the app … */ to?: string; /** … or its own settings page. */ body?: ReactNode; admin?: boolean };
+
+/** Settings: a list in groups; every line opens its own page (/settings/<id>). Lines marked `admin` exist only for the admin. */
 export function SettingsPage() {
+  const { section } = useParams();
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const shiftList = useShifts();
+  const printer = usePrinter();
+  const s = useApi<Settings>('/settings', undefined, { cache: true }).data;
   const isAdmin = user?.role === 'admin';
   const app = !!nativeBridge(); // inside the Android app
+  const limits = printLimits(s ?? undefined), limitText = (k: 'bill' | 'shift') => (limits[k].on ? String(limits[k].max) : '∞');
+  const groups: { title: string; rows: Row[] }[] = [
+    { title: t('set.hotel'), rows: [
+      { id: 'hotel', icon: 'hotel', tone: 'bg-primary', title: t('settings.hotel'), sub: s?.hotelName ?? '', admin: true, body: <HotelSettings /> },
+      { id: 'shifts', icon: 'clock', tone: 'bg-[#B7791F]', title: t('shift.times'), sub: shiftList.map((x) => shiftName(t, x.id)).join(', '), admin: true, body: <Section><ShiftSetup /></Section> },
+      { id: 'limits', icon: 'limit', tone: 'bg-secondary', title: t('limit.title'), sub: `${t('limit.bill')}: ${limitText('bill')} · ${t('limit.shift')}: ${limitText('shift')}`, admin: true, body: <Section><PrintLimitSetup /></Section> },
+    ] },
+    { title: t('set.print'), rows: [
+      ...(app ? [{ id: 'setup', icon: 'phone' as const, tone: 'bg-secondary', title: t('appSetup.title'), sub: t('set.setupSub'), body: <Section><AppSetup /></Section> }] : []),
+      { id: 'printer', icon: 'printer', tone: 'bg-[#3B6EA5]', title: t(app ? 'printer.titleApp' : 'printer.title'), sub: printer.status === 'connected' || printer.status === 'printing' ? printer.name ?? t('printer.connected') : t('printer.notConnected'), body: <Section><PrinterStatus variant="card" /><p className="text-sm text-muted mt-2">{t(app ? 'printer.tipsApp' : 'printer.tips')}</p></Section> },
+      { id: 'station', icon: 'station', tone: 'bg-[#5B5EA6]', title: t('station.title'), sub: t('set.stationSub'), body: <Section><PrintStationCard /></Section> },
+      { id: 'text', icon: 'text', tone: 'bg-[#8C4A6B]', title: t('font.title'), sub: t('set.fontSub'), admin: true, body: <BillFont /> },
+      { id: 'report', icon: 'rows', tone: 'bg-[#2F7F86]', title: t('srow.title'), sub: t('set.rowsSub'), admin: true, body: <Section><ShiftReportSetup /></Section> },
+    ] },
+    { title: t('settings.manage'), rows: [
+      { id: 'cash', to: '/cash', icon: 'cash', tone: 'bg-success', title: t('cashbook.title'), sub: t('set.cashSub'), admin: true },
+      { id: 'expenses', to: '/expenses', icon: 'expense', tone: 'bg-[#B7791F]', title: t('exp.title'), sub: t('set.expSub'), admin: true },
+      { id: 'menu', to: '/menu', icon: 'menu', tone: 'bg-primary', title: t('nav.menu'), sub: t('set.menuSub'), admin: true },
+      { id: 'users', to: '/users', icon: 'users', tone: 'bg-[#3B6EA5]', title: t('nav.users'), sub: t('set.usersSub'), admin: true },
+      { id: 'history', to: '/history', icon: 'history', tone: 'bg-[#5B5EA6]', title: t('nav.history'), sub: t('set.historySub'), admin: true },
+    ] },
+    { title: t('set.personal'), rows: [
+      { id: 'language', icon: 'globe', tone: 'bg-secondary', title: t('lang.label'), sub: LANGS.find((l) => l.code === lang)?.native ?? '', body: <Section><LanguagePicker /></Section> },
+      { id: 'password', icon: 'lock', tone: 'bg-ink', title: t('settings.password'), sub: `@${user?.username ?? ''}`, body: <ChangePassword /> },
+      { id: 'folder', icon: 'folder', tone: 'bg-[#B7791F]', title: t('folder.title'), sub: t('set.folderSub'), body: <ReportFolder /> },
+    ] },
+    { title: t('set.app'), rows: [
+      { id: 'update', icon: 'update', tone: 'bg-success', title: t('update.title'), sub: `v${appVersion()}`, body: <Section>{app ? <ApkUpdateCard /> : <AppUpdateCard />}</Section> },
+      { id: 'closing', icon: 'archive', tone: 'bg-[#2F7F86]', title: t('set.closing'), sub: t('set.closingSub'), admin: true, body: <Retention /> },
+      { id: 'backups', icon: 'backup', tone: 'bg-[#5B5EA6]', title: t('settings.backups'), sub: t('set.backupSub'), admin: true, body: <Logs /> },
+      { id: 'data', icon: 'trash', tone: 'bg-error', title: t('settings.data'), sub: t('set.dataSub'), admin: true, body: <DataManagement /> },
+      { id: 'about', icon: 'info', tone: 'bg-muted', title: t('dev.about'), sub: t('app.name'), body: <Section><DevCredit /></Section> },
+    ] },
+  ].map((g) => ({ ...g, rows: (g.rows as Row[]).filter((r) => isAdmin || !r.admin) })).filter((g) => g.rows.length);
+
+  const open = section && groups.flatMap((g) => g.rows).find((r) => r.id === section && r.body);
+  if (section && !open) return <Navigate to="/settings" replace />;
+  if (open) return <div className="max-w-3xl" data-testid={`settings-page-${open.id}`}><PageHeader title={open.title} fallback="/settings" />{open.body}</div>;
   return (
-    <div className="space-y-4 max-w-3xl">
+    <div className="max-w-5xl">
       <PageHeader title={isAdmin ? t('nav.settings') : t('nav.account')} />
-      {isAdmin && <Section title={t('settings.manage')}><div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="settings-manage">
-        {([['/menu', '🍽️', 'nav.menu'], ['/users', '👥', 'nav.users'], ['/expenses', '💸', 'exp.title'], ['/history', '📚', 'nav.history']] as const).map(([to, icon, key]) => <Link key={to} to={to} className="btn-ghost bg-white !min-h-12 !px-2 text-center">{icon} {t(key)}</Link>)}</div></Section>}
-      <Section title={t('lang.label')}><LanguagePicker /></Section>
-      {app && <Section title={`⚙️ ${t('appSetup.title')}`}><AppSetup /></Section>}
-      <Section title={t(app ? 'printer.titleApp' : 'printer.title')}><PrinterStatus variant="card" /><p className="text-sm text-muted mt-2">{t(app ? 'printer.tipsApp' : 'printer.tips')}</p></Section>
-      <Section title={t('station.title')}><PrintStationCard /></Section>
-      <ReportFolder />
-      <Section title={t('update.title')}>{app ? <ApkUpdateCard /> : <AppUpdateCard />}</Section>
-      <ChangePassword />
-      {isAdmin && <><HotelSettings /><Section title={`⏰ ${t('shift.times')}`}><ShiftSetup /></Section><Section title={`🧾 ${t('srow.title')}`}><ShiftReportSetup /></Section><BillFont /><Retention /><DataManagement /><Logs /></>}
-      <Section title={t('dev.about')}><DevCredit /></Section>
+      <div className="items-start gap-x-5 lg:columns-2" data-testid="settings-list">
+        {groups.map((g) => (
+          <section key={g.title} className="mb-5 break-inside-avoid">
+            <h2 className="mb-1.5 px-2 text-sm font-bold text-secondary">{g.title}</h2>
+            <ul className="card divide-y divide-line overflow-hidden">
+              {g.rows.map((r) => (
+                <li key={r.id}>
+                  <Link to={r.to ?? `/settings/${r.id}`} className="flex min-h-16 items-center gap-3 px-3 py-2.5 transition hover:bg-primary-soft/50 active:bg-primary-soft" data-testid={`set-${r.id}`}>
+                    <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl text-white shadow-sm ${r.tone}`}><Icon name={r.icon} className="h-6 w-6" /></span>
+                    <span className="min-w-0 flex-1 leading-snug"><b className="block">{r.title}</b>{r.sub && <span className="block truncate text-sm text-muted">{r.sub}</span>}</span>
+                    <Icon name="expand" className="h-5 w-5 shrink-0 text-muted/70" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }
@@ -61,7 +117,7 @@ function ReportFolder() {
     catch (e) { if ((e as DOMException).name !== 'AbortError') toast(errorText(e), 'error'); }
   };
   return (
-    <Section title={t('folder.title')}>
+    <Section>
       <p className="text-sm text-muted mb-3">{t('folder.help', { name: reportName() })}</p>
       {nativeBridge() ? <p className="rounded-xl bg-accent-soft p-3 text-sm font-semibold" data-testid="report-folder-app">📁 {t('folder.app')}</p> : folderSupported() ? (
         <div className="flex flex-wrap items-center gap-2" data-testid="report-folder">
@@ -88,7 +144,7 @@ function ChangePassword() {
     } catch (err) { toast(errorText(err), 'error'); }
   };
   return (
-    <Section title={t('settings.password')}>
+    <Section>
       <form onSubmit={submit} className="grid gap-x-3 sm:grid-cols-3">
         <Field label={t('settings.current')}><input className="input" type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
         <Field label={t('settings.new')} hint="8+"><input className="input" type="password" autoComplete="new-password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} /></Field>
@@ -107,14 +163,14 @@ function HotelSettings() {
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
   useEffect(() => { if (data) setS(data); }, [data]);
   const save = async () => {
-    const { printFont: _f, shifts: _t, shiftReport: _r, ...hotel } = s; // other sections save their own parts
+    const { printFont: _f, shifts: _t, shiftReport: _r, printLimit: _p, ...hotel } = s; // other sections save their own parts
     try { await api('/settings', { method: 'PUT', body: hotel }); toast(t('common.saved'), 'success'); } catch (e) { toast(errorText(e), 'error'); }
   };
   const text = (k: keyof Settings, label: string, max: number) => (
     <Field label={label}><input className="input" maxLength={max} value={String(s[k])} onChange={(e) => setS({ ...s, [k]: e.target.value })} /></Field>
   );
   return (
-    <Section title={t('settings.hotel')}>
+    <Section>
       <div className="grid gap-x-3 sm:grid-cols-2">
         {text('hotelName', t('settings.hotelName'), 60)}{text('phone', t('settings.phone'), 40)}
         {text('address', t('settings.address'), 160)}{text('gstin', t('settings.gstin'), 20)}
@@ -132,7 +188,7 @@ function HotelSettings() {
 
 /** Sample bill for the print-size preview (never saved). */
 const SAMPLE: Order = {
-  id: 'sample', billNo: '125', date: istToday(), time: '13:05:00', waiterId: '', waiterName: '', tableId: '', tableLabel: 'T4',
+  id: 'sample', billNo: 'S1-25', date: istToday(), time: '13:05:00', waiterId: '', waiterName: '', tableId: '', tableLabel: 'T4',
   status: 'confirmed', createdAt: '', priceCategory: 'ac', total: 340, payment: 'cash',
   items: [
     { menuItemId: 'a', name: 'Gujarati Thali - Full', type: 'fixed', isThali: true, quantity: 2, unitPrice: 150, amount: 300, description: '' },
@@ -157,7 +213,7 @@ function BillFont() {
     catch (e) { toast(errorText(e), 'error'); } finally { setSaving(false); }
   };
   return (
-    <Section title={`🖨️ ${t('font.title')}`}>
+    <Section>
       <p className="text-sm text-muted mb-3">{t('font.help')}</p>
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto] items-start">
         <div className="space-y-2" data-testid="bill-font">
@@ -198,7 +254,7 @@ function Retention() {
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(false); }
   };
   return (
-    <Section title={t('settings.retention')}>
+    <Section>
       <p className="text-sm text-muted mb-3">{t('settings.retentionHelp')}</p>
       <button className="btn-secondary" onClick={run} disabled={busy} data-testid="run-rollup">{busy ? t('loader.loading') : `▶ ${t('settings.runNow')}`}</button>
     </Section>
@@ -241,7 +297,7 @@ function DataManagement() {
   };
 
   return (
-    <Section title={t('settings.data')}>
+    <Section>
       <div className="rounded-xl border border-line p-3 mb-3" data-testid="delete-by-month">
         <div className="font-semibold mb-2">{t('settings.deleteMonths')}</div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
@@ -281,7 +337,7 @@ function Logs() {
   };
   const when = (s?: string) => (s ? new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '');
   return (
-    <Section title={t('settings.backups')}>
+    <Section>
       <div className="max-h-96 overflow-y-auto text-sm" lang="en">
         {backups.data?.length ? backups.data.map((b) => (
           <div key={b.name} className="flex items-center justify-between gap-2 border-t border-line py-2">
