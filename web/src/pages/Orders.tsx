@@ -175,16 +175,17 @@ export function OrdersPage() {
                     <div className="text-right shrink-0 flex flex-col items-end gap-1">
                       <div className="text-2xl font-extrabold tabular-nums leading-tight">{inr(o.total)}</div>
                       {o.discount && !o.guest ? <span className="text-sm text-error font-bold tabular-nums">−{inr(o.discount)}</span> : null}
-                      <span className={`chip text-sm whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? `✓ ${t('bill.stampPrinted')}${(o.printCount ?? 1) > 1 ? ` ×${o.printCount}` : ''}` : o.status === 'cancelled' ? t('bill.cancelled') : t('bill.notPrinted')}</span>
+                      <span className={`chip text-sm whitespace-nowrap ${STATUS_CHIP[o.status]}`}>{o.status === 'billed' ? `✓ ${t('bill.stampPrinted')}${(o.printCount ?? 1) > 1 ? ` ×${o.printCount}` : ''}` : o.status === 'cancelled' ? t('bill.cancelled') : (o.printCount ?? 0) > 0 ? `🖨️ ${t('limit.pending')}` : t('bill.notPrinted')}</span>
                       {o.status !== 'cancelled' && <span className={`chip text-sm whitespace-nowrap ${o.guest ? 'bg-accent-soft text-primary-dark' : o.payment === 'cash' ? 'bg-success/15 text-success' : o.payment === 'online' ? 'bg-secondary-soft text-secondary' : 'bg-error/10 text-error'}`}>
                         {o.guest ? `🎁 ${o.guestName || t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span>}
                     </div>
                   </div>
                   <div className="mt-2 text-sm sm:text-base font-semibold text-muted tabular-nums" data-testid="order-when">🕒 {dmy(soldOn(o))} · {orderShiftName(t, o)} · {ampm(o.time)}</div>
-                  {(freedUnprinted(o) || o.seatName || o.conflict) && (
+                  {(freedUnprinted(o) || o.seatName || o.conflict || (isAdmin && o.offline)) && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       {freedUnprinted(o) && <span className="chip bg-error text-white text-sm font-bold !py-0.5" data-testid="freed-unprinted">⚠️ {t('bill.freedShort')}</span>}
                       {o.seatName && <span className="chip bg-bg border border-line text-sm !py-0.5">{o.persons ? `👥 ${o.persons} · ` : ''}{o.seatName}</span>}
+                      {isAdmin && o.offline && <span className="chip bg-bg border border-line text-sm !py-0.5">📴 {t('orders.offline')}</span>}
                       {o.conflict && <span className="text-sm font-semibold text-warning">⚠️ {t('orders.conflict')}</span>}
                     </div>
                   )}

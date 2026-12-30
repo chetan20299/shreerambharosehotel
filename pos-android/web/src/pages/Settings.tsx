@@ -59,6 +59,8 @@ export function SettingsPage() {
     ] },
     { title: t('settings.manage'), rows: [
       { id: 'cash', to: '/cash', icon: 'cash', tone: 'bg-success', title: t('cashbook.title'), sub: t('set.cashSub'), admin: true },
+      { id: 'checks', to: '/checks', icon: 'limit', tone: 'bg-error', title: t('checks.title'), sub: t('checks.sub'), admin: true },
+      { id: 'deleted', to: '/deleted', icon: 'trash', tone: 'bg-[#8C4A6B]', title: t('deleted.title'), sub: t('deleted.sub'), admin: true },
       { id: 'expenses', to: '/expenses', icon: 'expense', tone: 'bg-[#B7791F]', title: t('exp.title'), sub: t('set.expSub'), admin: true },
       { id: 'menu', to: '/menu', icon: 'menu', tone: 'bg-primary', title: t('nav.menu'), sub: t('set.menuSub'), admin: true },
       { id: 'users', to: '/users', icon: 'users', tone: 'bg-[#3B6EA5]', title: t('nav.users'), sub: t('set.usersSub'), admin: true },
@@ -235,7 +237,7 @@ function BillFont() {
         </div>
         <div>
           <div className="label text-center">👁️ {t('font.preview')}</div>
-          <SlipPreview lines={receiptLines(SAMPLE, s, 'desk', 1)} paperWidth={s.paperWidth} />
+          <SlipPreview lines={receiptLines(SAMPLE, s, 'desk', 'ramesh', 1)} paperWidth={s.paperWidth} />
         </div>
       </div>
     </Section>

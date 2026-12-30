@@ -4,10 +4,13 @@ import { api } from '../services/api';
 import { Field, Spinner, useUi } from './ui';
 import { ShiftPick } from './ShiftPick';
 import { inr, istToday } from '../utils/format';
-import { reportShift, shiftName, type Shift } from '../utils/shift';
+import { hotelNow, isLocked, sameShift, waiterShifts, type ShiftDay } from '../../../functions/src/orders';
+import { useAuth } from '../auth/AuthContext';
+import { useLocks } from './ShiftLock';
+import { dmy, reportShift, shiftIcon, shiftName, type Shift } from '../utils/shift';
 
 /** Current time in India as HH:mm. */
-const istNow = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+const istNow = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(hotelNow());
 export const validAmount = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0 && Number(v) <= 1_000_000;
 
 /** Add an expense: just the amount (the name is optional), for one shift. `fixed`: that day + shift, else the person chooses. */
@@ -16,7 +19,11 @@ export function ExpenseForm({ fixed, onSaved }: { fixed?: { date: string; shift:
   const { toast, errorText } = useUi();
   const [amount, setAmount] = useState('');
   const [name, setName] = useState('');
-  const [picked, setPicked] = useState<{ date: string; shift: Shift }>(reportShift);
+  const isAdmin = useAuth().user?.role === 'admin', locks = useLocks(fixed || isAdmin ? null : istToday());
+  // Waiters: only the shift running now or the one that just ended (not when it is closed); the admin any day.
+  const now: ShiftDay[] = isAdmin || fixed ? [] : waiterShifts(locks).filter((s, i, all) => all.findIndex((x) => sameShift(x, s)) === i && !(s.date === istToday() && isLocked(locks, s.shift)));
+  const [chosen, setPicked] = useState<{ date: string; shift: Shift } | null>(null);
+  const wanted = chosen ?? reportShift(), picked = isAdmin || !now.length || now.some((s) => sameShift(s, wanted)) ? wanted : now[0]!;
   const [saving, setSaving] = useState(false);
   const when = fixed ?? picked;
   const add = async (e: FormEvent) => {
@@ -31,7 +38,15 @@ export function ExpenseForm({ fixed, onSaved }: { fixed?: { date: string; shift:
   return (
     <form onSubmit={add} className="card p-4" data-testid="expense-form">
       <h2 className="font-bold mb-2">➕ {t('exp.add')}{fixed ? ` · ${shiftName(t, fixed.shift)}` : ''}</h2>
-      {!fixed && (
+      {!fixed && !isAdmin && now.length > 0 && (
+        <div className="mb-3"><span className="label">{t('shift.which')}</span>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('shift.which')}>
+            {now.map((s) => <button key={`${s.date}-${s.shift}`} type="button" role="radio" aria-checked={sameShift(s, picked)} onClick={() => setPicked(s)} data-testid={`expense-shift-${s.shift}`}
+              className={`btn border !min-h-12 min-w-0 flex-col !gap-0 !px-1 ${sameShift(s, picked) ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`}>
+              <span className="max-w-full truncate">{shiftIcon(s.shift)} {shiftName(t, s.shift)}</span><span className="text-xs font-normal opacity-80">{dmy(s.date)}</span></button>)}
+          </div></div>
+      )}
+      {!fixed && isAdmin && (
         <div className="grid gap-x-4 sm:grid-cols-2">
           <Field label={`📅 ${t('common.date')}`}>
             <input type="date" className="input w-full min-w-0" max={istToday()} value={picked.date} onChange={(e) => setPicked({ ...picked, date: e.target.value })} data-testid="expense-date" /></Field>

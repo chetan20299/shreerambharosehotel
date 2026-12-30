@@ -1,5 +1,28 @@
 # Firebase free-tier plan
 
+## 0. What v2.21.0 adds (peak: 2,000 orders a day, 2 waiter phones, Spark plan)
+
+The app now talks to Firestore directly and runs on the free *Spark* plan; sections 1 to 4 describe the older
+Cloud Functions design. The figures below are worked out from the code, not measured on the live project:
+check Firebase console → Usage after a busy day.
+
+| New feature | Extra reads / day | Extra writes / day |
+|---|---|---|
+| Closed-shift check on a waiter's bill change, payment, expense or cash entry | at most 1 per request (about 2,000 if every bill is changed once) | 0 |
+| Closed shifts, watched live | about 1–2 per phone and day, then 1 per change | 1 per closing |
+| "Is the shift before completed?" (waiters) | at most 2 per check, and none once it is completed | 0 |
+| Who printed a bill | 0 | 0 (part of the write that counts the print) |
+| Bill or shift report shared (PDF / WhatsApp), one more print allowed | about 1–3 each | 1–2 each |
+| Admin's history (cash changes, merged bills, closed shifts, new phones) | 0 until the admin opens it | 1 per entry |
+| Page "Checks" | the day's history entries + its open bills, each time it opens | 0 |
+| Dashboard hint | at most 20 per opening | 0 |
+| Page "Deleted" (what was deleted and by whom) | the history entries of that day, each time it opens | 1 per deletion |
+| Print list of a day | 50 per page (today), 1 (ended days) | 1 per ended day |
+| "Count the bills again" | 1 per bill, only when the admin taps it | 0 |
+
+Saved: the Shift page no longer loads the payments list for earlier dates, and for the current date it reads only the
+bills of the chosen shift instead of the whole day.
+
 The hotel has 1 admin (occasional use) and 2 waiters (all day, about 12 hours), and does about 150 orders a day.
 
 ## 1. Which plan

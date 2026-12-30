@@ -1,5 +1,6 @@
 import { api, ApiError } from './api';
 import type { Order } from '../types';
+import { hotelNow } from '../../../functions/src/orders';
 
 /**
  * Orders taken while offline. They stay "pending" (NOT saved) until the server confirms.
@@ -11,7 +12,7 @@ import type { Order } from '../types';
 export interface PendingOrder {
   idempotencyKey: string; waiterId: string; waiterName: string; hall?: 'ac' | 'nonac'; tableId: string; tableLabel: string; createdAt: string;
   items: { menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }[];
-  total: number; error?: string; printed?: boolean;
+  total: number; error?: string; printed?: boolean; printedAt?: string;
   /** Split table part (another group at a busy table) + persons / name. */
   split?: boolean; persons?: number; seatName?: string;
   /** Parcel / take-away (no table). */
@@ -35,7 +36,7 @@ export const subscribePending = (fn: () => void) => { listeners.add(fn); return 
 export const addPending = (p: PendingOrder) => save([...getPending().filter((x) => x.idempotencyKey !== p.idempotencyKey), p]);
 export const markPendingPrinted = (key: string) => {
   const p = getPending().find((x) => x.idempotencyKey === key);
-  if (p) addPending({ ...p, printed: true });
+  if (p) addPending({ ...p, printed: true, printedAt: hotelNow().toISOString() });
 };
 export const removePending = (key: string) => save(getPending().filter((x) => x.idempotencyKey !== key));
 
@@ -55,7 +56,7 @@ export interface PendingOp { key: string; userId: string; method: string; path: 
 const OPS_KEY = 'srbh.pendingOps';
 const QUEUEABLE: [string, RegExp][] = [
   ['POST', /^\/(expenses|shift-report\/printed)$/], ['DELETE', /^\/expenses\/[\w-]+$/],
-  ['POST', /^\/orders\/[\w-]+\/(printed|cancel|settle)$/],
+  ['POST', /^\/orders\/[\w-]+\/(printed|shared|cancel|settle)$/],
   ['PATCH', /^\/menu\/(categories\/)?[\w-]+$/], ['DELETE', /^\/menu\/(categories\/)?[\w-]+$/],
   // auth/preferences: a language changed offline must still reach the user's profile (it follows them to every phone)
   ['PUT', /^\/(settings|opening-cash|auth\/preferences)$/], ['PATCH', /^\/users\/[\w-]+$/],
@@ -78,7 +79,7 @@ export function queueOp(method: string, path: string, body?: Record<string, unkn
   const key = `op${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   // A new expense gets its id now, so sending it twice (lost reply) can never add it twice.
   const b = method === 'POST' && path === '/expenses' ? { ...body, clientId: key } : body;
-  saveOps([...getPendingOps(), { key, userId, method, path, body: b, createdAt: new Date().toISOString() }]);
+  saveOps([...getPendingOps(), { key, userId, method, path, body: b, createdAt: hotelNow().toISOString() }]);
   return true;
 }
 
@@ -101,7 +102,7 @@ export function syncPending(userId: string) {
       try {
         const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody(p, { createdAt: p.createdAt }) });
         removePending(p.idempotencyKey);
-        if (p.printed) await api(`/orders/${r.order.id}/printed`, { method: 'POST', noQueue: true, body: { tableId: r.order.tableId ?? '' } }).catch(() => undefined);
+        if (p.printed) await api(`/orders/${r.order.id}/printed`, { method: 'POST', noQueue: true, body: { tableId: r.order.tableId ?? '', at: p.printedAt } }).catch(() => undefined);
         saved.push(r.order);
       } catch (e) {
         if (retryLater(e)) return { saved, failed, ops: 0, failedOps: [] }; // retry later
@@ -113,7 +114,7 @@ export function syncPending(userId: string) {
     let ops = 0;
     const failedOps: SyncResult['failedOps'] = [];
     for (const op of getPendingOps().filter((x) => x.userId === userId)) {
-      try { await api(op.path, { method: op.method, body: op.body, noQueue: true }); ops++; }
+      try { await api(op.path, { method: op.method, body: op.path.startsWith('/expenses') || op.path === '/opening-cash' || op.path.endsWith('/settle') ? { ...op.body, queuedAt: op.createdAt } : op.body, noQueue: true }); ops++; }
       catch (e) {
         if (retryLater(e)) break;
         if (!alreadyDone(op, e)) failedOps.push({ op, error: e instanceof Error ? e.message : String(e) });

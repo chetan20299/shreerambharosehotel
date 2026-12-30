@@ -15,12 +15,23 @@ service cloud.firestore {
     function bootstrapping() { return signedIn() && !setupDone() && existsAfter(/databases/$(database)/documents/config/setup); }
     function changes(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
 
+    // A shift is closed when a waiter printed or sent its report: from then on only the admin changes it.
+    function lockPath(date) { return /databases/$(database)/documents/shiftLocks/$(date); }
+    function closed(date, shift) { return exists(lockPath(date)) && get(lockPath(date)).data.s.get(string(shift), {}).get('on', false) == true; }
+    // Waiters enter cash and expenses for now, not for other days (the app allows only the running shift and the one before it).
+    function recent(date) {
+      return timestamp.date(int(date.split('-')[0]), int(date.split('-')[1]), int(date.split('-')[2])) > request.time - duration.value(5, 'd')
+        && timestamp.date(int(date.split('-')[0]), int(date.split('-')[1]), int(date.split('-')[2])) < request.time + duration.value(2, 'd');
+    }
+    // The print history of a bill only grows.
+    function printsKept() { return request.resource.data.get('prints', []).hasAll(resource.data.get('prints', [])); }
+
     match /users/{u} {
       allow read: if admin() || (signedIn() && u == uname());
       allow create, update: if admin()
         || (bootstrapping() && u == uname() && request.resource.data.uid == request.auth.uid && request.resource.data.role == 'admin' && request.resource.data.active == true);
       allow delete: if admin() && u != uname(); // never your own: one admin always remains
-      allow update: if staff() && u == uname() && changes(['language', 'lastSeenAt', 'lastLoginAt']);
+      allow update: if staff() && u == uname() && changes(['language', 'lastSeenAt', 'lastLoginAt', 'device', 'deviceName', 'deviceAt']);
     }
     // Staff passwords for the admin's Users page: only an admin can read them (not even the person themselves).
     // staff() also checks the Auth account, so a stranger who signs up with a look-alike email can neither read nor write.
@@ -49,7 +60,8 @@ service cloud.firestore {
 
     match /orders/{id} {
       allow get: if admin() || (staff() && (resource == null || resource.data.waiterId == uname()));
-      allow list: if admin() || (staff() && resource.data.waiterId == uname());
+      // (bill no. 1 of a shift: every phone may ask when the shift started)
+      allow list: if admin() || (staff() && (resource.data.waiterId == uname() || resource.data.orderNo == 1));
       // (admin: also for another waiter — splitting that waiter's bill)
       allow create: if (admin() || (staff() && request.resource.data.waiterId == uname()))
         && request.resource.data.status == 'confirmed' && request.resource.data.printCount == 0;
@@ -58,16 +70,21 @@ service cloud.firestore {
         || (staff() && resource.data.waiterId == uname() && resource.data.status != 'cancelled'
             && changes(['items', 'subtotal', 'discount', 'total', 'status', 'guest', 'guestName', 'payment', 'paidAt', 'tableId', 'tableLabel', 'tableIds', 'persons'])
             && request.resource.data.status in ['confirmed', resource.data.status]
-            && request.resource.data.get('discount', 0) is number && request.resource.data.get('discount', 0) >= 0)
+            && request.resource.data.get('discount', 0) is number && request.resource.data.get('discount', 0) >= 0
+            && (changes(['tableId', 'tableLabel', 'tableIds', 'persons']) || !closed(resource.data.date, resource.data.get('shift', 0))))
         // any staff marks the table free by hand: the open, unprinted bill gets "freed without printing" (who / when)
         || (staff() && resource.data.status == 'confirmed' && resource.data.get('printCount', 0) == 0
             && changes(['freedAt', 'freedBy', 'freedByName']) && request.resource.data.freedBy == uname())
         // any staff phone (e.g. the print station) marks a bill as printed
-        || (staff() && resource.data.status != 'cancelled' && changes(['status', 'printCount', 'lastPrintedAt'])
-            && request.resource.data.status == 'billed');
-      // waiter: own unprinted open bill merged into another bill of theirs (Merge tables)
+        || (staff() && resource.data.status != 'cancelled' && changes(['status', 'printCount', 'lastPrintedAt', 'prints'])
+            && request.resource.data.status == 'billed' && request.resource.data.printCount == resource.data.get('printCount', 0) + 1 && printsKept())
+        // waiter sent their own bill as PDF: counted like a print
+        || (staff() && resource.data.waiterId == uname() && resource.data.status != 'cancelled' && changes(['shareCount', 'prints'])
+            && request.resource.data.shareCount == resource.data.get('shareCount', 0) + 1 && printsKept());
+      // waiter: own unprinted open bill merged into another bill of theirs, only together with its line in the admin's list
       allow delete: if admin() || (staff() && resource.data.waiterId == uname() && resource.data.status == 'confirmed'
-        && resource.data.get('printCount', 0) == 0);
+        && resource.data.get('printCount', 0) == 0 && !closed(resource.data.date, resource.data.get('shift', 0))
+        && existsAfter(/databases/$(database)/documents/audit/$('merge_' + id)));
     }
     // Daily hotel expenses: everyone adds their own and deletes only their own (admin: all). All staff can read them,
     // because the shift report on every phone takes the shift's expenses off the cash in hand.
@@ -75,24 +92,55 @@ service cloud.firestore {
       allow read: if staff();
       allow create: if staff() && request.resource.data.addedBy == uname()
         && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 1000000
-        && request.resource.data.date is string && request.resource.data.description is string;
-      allow delete: if admin() || (staff() && resource.data.addedBy == uname());
+        && request.resource.data.date is string && request.resource.data.description is string
+        && (admin() || (request.resource.data.shift is int && recent(request.resource.data.date) && !closed(request.resource.data.date, request.resource.data.shift)));
+      allow delete: if admin() || (staff() && resource.data.addedBy == uname() && !closed(resource.data.date, resource.data.get('shift', 0))
+        && existsAfter(/databases/$(database)/documents/audit/$('expense_' + id)));
     }
     // Live table occupancy (set when an order starts, cleared when its bill prints or someone marks it free).
     match /tableStatus/{id} { allow read, write: if staff(); }
     // Cash kept at the counter at the start of a shift (for change).
     match /openingCash/{id} {
       allow read: if staff();
+      // Waiters enter an amount once; after that only the admin changes it.
       allow create, update: if staff() && request.resource.data.amount is number
         && request.resource.data.amount >= 0 && request.resource.data.amount <= 1000000
         && request.resource.data.shift is int && request.resource.data.shift >= 1 && request.resource.data.shift <= 99 && request.resource.data.by == uname()
-        && id == request.resource.data.date + '_' + string(request.resource.data.shift);
+        && id == request.resource.data.date + '_' + string(request.resource.data.shift)
+        && (admin() || (resource == null && recent(request.resource.data.date) && !closed(request.resource.data.date, request.resource.data.shift)));
       allow delete: if admin();
     }
     match /dailyStats/{date} {
-      allow read, create, update: if staff();
+      allow read, create: if staff();
+      // Waiters add their bills to the totals. The print log of the shift report only grows, and the round off of a
+      // closed shift stays. (Totals that do not match the bills are found when the day is closed.)
+      function old(f) { return resource.data.get(f, {}); }
+      function now(f) { return request.resource.data.get(f, {}); }
+      function log(s) { return now('prints').get(s, []).hasAll(old('prints').get(s, [])); }
+      function sum(s) { return now('cashAdjust').get(s, 0) == old('cashAdjust').get(s, 0) || !closed(date, s); }
+      allow update: if admin() || (staff() && request.resource.data.get('closed', false) == resource.data.get('closed', false)
+        && (now('prints') == old('prints') || (log('1') && log('2') && log('3') && log('4') && log('5')))
+        && (now('cashAdjust') == old('cashAdjust') || (sum('1') && sum('2') && sum('3') && sum('4') && sum('5'))));
       allow delete: if admin();
     }
+    // Closed shifts of a day. Waiters: only close one shift at a time, in their own name; opening again is the admin's.
+    match /shiftLocks/{date} {
+      function entry(d) { return d.s.get(request.resource.data.last, {}); }
+      function closing() { return request.resource.data.date == date && entry(request.resource.data).on == true && entry(request.resource.data).by == uname(); }
+      allow read: if staff();
+      allow write: if admin();
+      allow create: if staff() && closing() && request.resource.data.keys().hasOnly(['date', 'last', 's'])
+        && request.resource.data.s.keys().hasOnly([request.resource.data.last]) && !('reopenedAt' in entry(request.resource.data));
+      allow update: if staff() && closing() && changes(['last', 's']) && request.resource.data.s.diff(resource.data.s).affectedKeys().hasOnly([request.resource.data.last])
+        && entry(resource.data).get('on', false) == false && entry(request.resource.data).get('reopenedAt', '') == entry(resource.data).get('reopenedAt', '');
+    }
+    // The admin's history (cash changes, merged bills, closed shifts, new phones). Written once, never changed by waiters.
+    match /audit/{id} {
+      allow read, update, delete: if admin();
+      allow create: if staff() && (admin() || request.resource.data.by == uname()) && request.resource.data.at == request.time;
+    }
+    // Who printed which bill, one document per ended day.
+    match /printLog/{date} { allow read, write: if admin(); }
     match /printJobs/{id} { allow read, write: if staff(); }
     match /printStation/{id} { allow read, write: if staff(); }
     match /monthlySummaries/{m} { allow read, write: if admin(); }

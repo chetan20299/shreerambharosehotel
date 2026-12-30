@@ -256,9 +256,9 @@ export async function printLines(lines: Line[]) {
 }
 
 /** Prints a bill. A bill without items is refused before anything reaches the printer. */
-export async function printBluetooth(order: Order, settings: Settings, copy?: Copy) {
+export async function printBluetooth(order: Order, settings: Settings, copy?: Copy, by?: string) {
   if (!printable(order)) throw new PrinterError('empty');
-  return printLines(receiptLines(order, settings, copy));
+  return printLines(receiptLines(order, settings, copy, by));
 }
 
 /** RawBT (Android app) accepts raw ESC/POS via intent and supports classic-Bluetooth/USB/Wi-Fi printers. */

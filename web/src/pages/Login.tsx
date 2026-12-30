@@ -7,6 +7,7 @@ import { Loader, LogoMark } from '../components/Brand';
 import { LanguagePicker } from '../components/LanguagePicker';
 import { InstallApp } from '../components/InstallApp';
 import { Modal, useUi } from '../components/ui';
+import { usePending } from '../hooks';
 
 export function LoginPage() {
   const { user, loading, login } = useAuth();
@@ -20,6 +21,9 @@ export function LoginPage() {
   const [forgot, setForgot] = useState(false);
   const [setup, setSetup] = useState(false); // no owner account yet → show first-time setup
   const [name, setName] = useState('');
+  // Why this phone was logged out, and orders taken here that are still waiting for their waiter.
+  const [out] = useState(() => { try { const v = localStorage.getItem('srbh.loggedOut'); localStorage.removeItem('srbh.loggedOut'); return v; } catch { return null; } });
+  const unsent = usePending();
 
   useEffect(() => { api<{ needed: boolean }>('/setup/status', { silent: true }).then((r) => setSetup(r.needed)).catch(() => setSetup(false)); }, []);
 
@@ -53,6 +57,8 @@ export function LoginPage() {
             <h1 className="text-xl font-bold">{setup ? t('setup.title') : t('login.welcome')}</h1>
             <p className="text-muted text-sm">{setup ? t('setup.help') : t('login.subtitle')}</p>
           </div>
+          {out && <p role="status" className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold" data-testid="logged-out">ℹ️ {t(out === 'idle' ? 'login.idle' : 'login.otherPhone')}</p>}
+          {unsent.length > 0 && <p role="status" className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold" data-testid="unsent">⏳ {t('login.unsent', { n: unsent.length, name: [...new Set(unsent.map((p) => p.waiterName))].join(', ') })}</p>}
           {setup && <label className="block"><span className="label">{t('setup.name')}</span>
             <input className="input" name="display-name" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} required /></label>}
           <label className="block"><span className="label">{t('login.username')}</span>

@@ -58,8 +58,8 @@ const pairRs = (l: string, n: number, w: number, extra: Omit<Line, 'text'> = {})
 };
 const ddmmyyyy = (date: string) => date.split('-').reverse().join('-');
 
-/** Bill as text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. `printNo`: which print this is (1 = first). */
-export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.printCount ?? 0) + 1): Line[] {
+/** Bill as text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. `by`: username of the person printing it. `printNo`: which print this is (1 = first). */
+export function receiptLines(o: Order, s: Settings, copy?: Copy, by = '', printNo = (o.printCount ?? 0) + 1): Line[] {
   const w = columns(s.paperWidth);
   const hr = { text: '-'.repeat(w) };
   const sub = o.subtotal ?? o.items.reduce((t, i) => t + Math.round(i.amount * 100), 0) / 100;
@@ -91,6 +91,7 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, printNo = (o.pr
   if (o.status === 'cancelled') lines.push({ text: '*** CANCELLED ***', bold: true, align: 'center' });
   const tag = [copy === 'customer' ? 'CUSTOMER COPY' : copy === 'desk' ? 'DESK COPY' : '', printNo > 1 ? `Print #${printNo}` : ''].filter(Boolean).join(' - ');
   if (tag) lines.push({ text: tag, align: 'center' });
+  if (by) wrap(ascii(`Printed by: ${by}`), w).forEach((text) => lines.push({ text, align: 'center' }));
   if (s.footer) wrap(ascii(s.footer), w).forEach((t) => lines.push({ text: t, align: 'center' }));
   return lines;
 }
@@ -102,7 +103,7 @@ export const printable = (o: Pick<Order, 'items'>) => o.items.length > 0 && o.it
  * Shift closing slip: the rows the admin chose (Settings → Shift report), their sum, what is taken off, and the final
  * cash in hand. "More details" adds total sales, parcels and item-wise quantities.
  */
-export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line[] {
+export function shiftLines(r: ShiftReport, s: Settings, printedAt: string, by = ''): Line[] {
   const w = columns(s.paperWidth);
   const hr = { text: '-'.repeat(w) };
   const m = r.summary;
@@ -150,6 +151,7 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string): Line
     }
   }
   lines.push(hr, { text: `Printed ${printedAt}`, align: 'center' });
+  if (by) wrap(ascii(`Printed by: ${by}`), w).forEach((text) => lines.push({ text, align: 'center' }));
   return lines;
 }
 

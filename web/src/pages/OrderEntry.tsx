@@ -13,7 +13,8 @@ import { POLL } from '../utils/polling';
 import { inr, uuid } from '../utils/format';
 import { bizNow, shiftIcon, shiftHours, shiftName, shiftPos, useShifts } from '../utils/shift';
 import { AskShift } from '../components/ShiftNotice';
-import type { ShiftDay } from '../../../functions/src/orders';
+import { PrevShiftFirst, useLocks, useShiftReady } from '../components/ShiftLock';
+import { hotelNow, openShift, type ShiftDay } from '../../../functions/src/orders';
 import { inHall, mergeGroups, PARTS, priceFor, slotsAt, tableOrderNo, type LayoutTable, type TableSlot, type MenuData, type MenuItem, type Order, type PriceCategory, type TablesData } from '../types';
 
 export interface Line { key: string; menuItemId: string; name: string; type: 'fixed' | 'custom'; isThali: boolean; quantity: number; unitPrice: number; description?: string }
@@ -42,9 +43,13 @@ const CARRY = 'srbh.draft.carry';
  */
 export function OrderEntryPage() {
   const [sp] = useSearchParams();
-  const hall = sp.get('hall') === 'ac' ? 'ac' : sp.get('hall') === 'nonac' ? 'nonac' : null;
+  const { user } = useAuth();
+  const { t } = useI18n(), nav = useNavigate(), prev = useShiftReady(user?.role === 'waiter').data?.prev;
+  const noTable = sp.get('table') === NO_TABLE && user?.role !== 'admin' && !sp.get('hallOnly'); // waiters: a parcel has the Non-AC price
+  const hall = noTable ? 'nonac' : sp.get('hall') === 'ac' ? 'ac' : sp.get('hall') === 'nonac' ? 'nonac' : null;
   const table = sp.get('table');
   if (sp.get('add')) return <MenuStep />;
+  if (prev) return <div className="max-w-3xl space-y-4"><h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1><PrevShiftFirst prev={prev} onGo={() => nav(`/shift?date=${prev.date}&shift=${prev.shift}`)} /></div>;
   if (!hall) return <HallStep />;
   if (table === null) return <TableStep hall={hall} />;
   return <MenuStep hall={hall} tableId={table === NO_TABLE ? '' : table} split={sp.get('split') === '1' && table !== NO_TABLE} />;
@@ -58,7 +63,7 @@ function HallStep() {
   const nav = useNavigate();
   const { data } = useTables();
   useShifts();
-  const now = bizNow();
+  const now = bizNow(), locks = useLocks(now.date), goes = openShift(now, locks);
   const freeIn = (h: PriceCategory) => {
     const ts = data?.layout.halls[h].tables ?? [];
     return { free: ts.filter((x) => !data || !slotsAt(data.status, x.id).length).length, total: ts.length };
@@ -69,6 +74,7 @@ function HallStep() {
       <div className="flex items-center gap-2">{user?.role === 'admin' && <BackButton fallback="/dashboard" />}<h1 className="text-2xl font-bold">{t('tables.newOrder')}</h1></div>
       <p className="text-muted">{t('neworder.choose')}</p>
       <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${now.inShift ? 'bg-secondary-soft' : 'bg-warning/15'}`} data-testid="shift-now">{now.inShift ? `${shiftIcon(now.shift)} ${t('shift.running')}` : `⏰ ${t('shift.outside')} · ${t('shift.next')}`}: {shiftName(t, now.shift)} · <span className="whitespace-nowrap tabular-nums">{shiftHours(now.shift)}</span></p>
+      {locks && goes !== now.shift && <p className="rounded-xl border border-warning bg-warning/15 px-3 py-2 text-sm font-semibold" role="status" data-testid="shift-goes">🔒 {goes === null ? t('lock.dayClosed') : t('lock.goesTo', { shift: shiftName(t, now.shift), next: shiftName(t, goes) })}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {(['ac', 'nonac'] as const).map((h) => {
           const c = freeIn(h);
@@ -89,7 +95,7 @@ function HallStep() {
           <span aria-hidden className="grid place-items-center h-16 w-16 shrink-0 rounded-2xl text-4xl bg-accent-soft">🥡</span>
           <span className="min-w-0">
             <span className="block text-2xl font-bold">{t('parcel.title')}</span>
-            <span className="block text-sm font-semibold text-muted">{t('parcel.hint')}</span>
+            <span className="block text-sm font-semibold text-muted">{t(user?.role === 'admin' ? 'parcel.hint' : 'parcel.nonacPrice')}</span>
           </span>
         </button>
       </div>
@@ -151,7 +157,7 @@ function TableStep({ hall }: { hall: PriceCategory }) {
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
         <button className={`btn-ghost !min-h-12 font-bold ${joinMode ? 'text-white' : 'bg-white'}`} style={joinMode ? { background: MERGE_COLOR, borderColor: MERGE_COLOR } : { color: MERGE_COLOR }}
           onClick={() => { setJoinMode((v) => !v); setJoinPick([]); }} aria-pressed={joinMode} data-testid="join-mode">🔗 {t('tables.merge')}</button>
-        <button className="btn-ghost bg-white !min-h-12 font-bold" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}`)} data-testid="no-table">🥡 {t('parcel.title')}</button>
+        <button className="btn-ghost bg-white !min-h-12 font-bold" onClick={() => nav(`/new?hall=${hall}&table=${NO_TABLE}${data && !hallTables.length ? '&hallOnly=1' : ''}`)} data-testid="no-table">🥡 {t('parcel.title')}</button>
         </div>
       </div>
       {staleAt && <div className="mb-3 rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">{t('net.stale', { time: new Date(staleAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) })}</div>}
@@ -322,6 +328,8 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
   const [q, setQ] = useState('');
   // Parcel: the waiter picks which menu price to bill (AC or Non-AC); one draft for both, so switching keeps the cart.
   const parcel = !!hall && !tableId && !addTo;
+  // The price follows the table. Without a table it is the Non-AC price; only the admin can take the AC price.
+  const pickPrice = parcel && user?.role === 'admin';
   const draftKey = addTo ? `srbh.draft.add.${addTo}` : parcel ? 'srbh.draft.parcel' : `srbh.draft.${hall}.${tableId || NO_TABLE}${split ? '.split' : ''}${sp.get('join') ? `.j${sp.get('join')}` : ''}`;
   // Items carried over when the chosen table was taken by someone else meanwhile.
   const [lines, setLines] = useState<Line[]>(() => {
@@ -399,12 +407,12 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
         return;
       }
       const r = await api<{ order: Order }>('/orders', { method: 'POST', body: toOrderBody({ idempotencyKey: idem.current, items: lines, hall, tableId, split, persons, seatName, parcel: !tableId, joinTables: join, ...agreed }) });
-      if (!n.inShift) toast(t('shift.savedIn', { no: r.order.billNo, shift: shiftName(t, r.order.shift ?? n.shift) }), 'success');
+      if (!n.inShift || (r.order.shift && r.order.shift !== n.shift)) toast(t('shift.savedIn', { no: r.order.billNo, shift: shiftName(t, r.order.shift ?? n.shift) }), 'success');
       setDoneMsg(t('anim.orderDone', { bill: r.order.billNo })); await pause(900);
       finish(`/orders/${r.order.id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 0 && !addTo) {
-        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: new Date().toISOString(), items: lines, total, split, persons, seatName, parcel: !tableId, joinTables: join, ...agreed });
+        addPending({ idempotencyKey: idem.current, waiterId: user!.id, waiterName: user!.displayName, hall, tableId, tableLabel, createdAt: hotelNow().toISOString(), items: lines, total, split, persons, seatName, parcel: !tableId, joinTables: join, ...agreed });
         toast(t('order.savedOffline'), 'info');
         finish(`/orders?print=${idem.current}`);
       } else if (e instanceof ApiError && e.status === 409 && !addTo) { // table taken meanwhile → choose again, keep the items
@@ -436,7 +444,7 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
       </div>
 
       {/* Parcel: which menu price to bill — each button shows this parcel's total at that price */}
-      {parcel && (
+      {pickPrice && (
         <div className="card p-2 mb-3" data-testid="parcel-price">
           <div className="text-xs font-bold text-muted px-1 mb-1">🥡 {t('parcel.pickPrice')}</div>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('parcel.pickPrice')}>
@@ -473,7 +481,7 @@ function MenuStep({ hall, tableId = '', split = false }: { hall?: PriceCategory;
               <div className="font-bold text-lg">{m.name}</div>
               <div className="text-primary font-bold text-lg tabular-nums">{inr(priceFor(m, priceHall))}</div>
               {/* Parcel: the other hall's price too, so the waiter can compare */}
-              {parcel && priceFor(m, 'ac') !== priceFor(m, 'nonac') && (
+              {pickPrice && priceFor(m, 'ac') !== priceFor(m, 'nonac') && (
                 <div className="text-xs font-semibold text-muted tabular-nums" data-testid={`both-prices-${m.id}`}>
                   {(['nonac', 'ac'] as const).map((h) => <span key={h} className={h === priceHall ? 'text-ink' : ''}>{h === 'ac' ? '❄️' : '🌀'} {inr(priceFor(m, h))}{h === 'nonac' ? ' · ' : ''}</span>)}
                 </div>

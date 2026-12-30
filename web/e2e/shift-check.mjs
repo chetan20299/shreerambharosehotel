@@ -12,7 +12,7 @@ const db = () => page.evaluate(() => JSON.parse(localStorage.getItem('mock.db'))
 const go = async (p) => { await page.goto(BASE + p); await page.waitForLoadState('networkidle'); };
 const num = async (id) => Number((await T(id).innerText()).replace(/[^\d.-]/g, ''));
 const row = async (k) => Number((await T(`cash-row-${k}`).locator('b').last().innerText()).replace(/[^\d.]/g, ''));
-const until = async (f, m) => { for (let i = 0; i < 60; i++) { if (await f().catch(() => false)) return; await page.waitForTimeout(100); } assert.fail('timeout: ' + m); };
+const until = async (f, m) => { for (let i = 0, end = performance.now() + 20000; i < 60 && performance.now() < end; i++) { if (await f().catch(() => false)) return; await page.waitForTimeout(100); } assert.fail('timeout: ' + m); };
 const yes = async () => { await T('close-confirm').waitFor(); await page.locator('[role=dialog] .btn-primary').last().click(); await T('close-confirm').waitFor({ state: 'detached' }); };
 const N = (n, s = 1) => `S${s}-${String(n).padStart(2, '0')}`; // order number as printed
 const pay = async (n) => (await db()).orders.find((o) => o.billNo === N(n)).payment ?? null;
@@ -20,17 +20,18 @@ const overflow = async (name) => {
   const bad = await page.evaluate(() => { const W = document.documentElement.clientWidth, out = [];
     if (document.documentElement.scrollWidth > W + 1) out.push('page wider');
     for (const e of document.querySelectorAll('main button, [role=dialog] button')) if (e.offsetWidth && e.scrollWidth > e.clientWidth + 2 && !e.querySelector('.truncate')) out.push('cut: ' + e.textContent);
-    if (/\b(?:srow|close|bill|exp|cash|cashbook|limit|set|shift|users|apk|pay)\.[a-z]\w+\b/.test(document.body.innerText)) out.push('raw text key: ' + document.body.innerText.match(/\b(?:srow|close|bill|exp|cash|cashbook|limit|set|shift|users|apk|pay)\.[a-z]\w+\b/)[0]);
+    if (/\b(?:srow|close|bill|exp|cash|cashbook|limit|set|shift|users|apk|pay|lock|checks|own|login|clock)\.[a-z]\w+\b/.test(document.body.innerText)) out.push('raw text key: ' + document.body.innerText.match(/\b(?:srow|close|bill|exp|cash|cashbook|limit|set|shift|users|apk|pay|lock|checks|own|login|clock)\.[a-z]\w+\b/)[0]);
     return out; });
   assert.deepEqual(bad, [], name); if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${LANG}-${name}.png`, fullPage: true }); }
 };
 const login = async (u, pw = 'secret123') => {
   await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mock.db') ?? 'null'); if (d) { d.me = null; localStorage.setItem('mock.db', JSON.stringify(d)); } for (const k of Object.keys(localStorage)) if (!/^mock|lang/.test(k)) localStorage.removeItem(k); });
-  await go('/login'); await page.fill('input[name=username]', u); await page.fill('input[type=password]', pw);
+  await page.evaluate(() => localStorage.setItem('srbh.ownPhone', '1')); await go('/login'); await page.fill('input[name=username]', u); await page.fill('input[type=password]', pw);
   await page.locator('form button.btn-primary').click(); await page.waitForURL(/dashboard|new/); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
 };
 
-const T0 = Date.now(), REAL = T0;
+const T0 = Date.now(), REAL = Date.parse(new Date(T0 + 5.5 * 3600_000).toISOString().slice(0, 10) + 'T19:00:00+05:30'); // Shift 2 runs, Shift 1 just ended
+await page.clock.setFixedTime(new Date(REAL));
 await go('/login'); await page.evaluate((l) => { localStorage.clear(); localStorage.setItem('srbh.lang', l); }, LANG);
 await login('owner');
 // 15 more Shift 1 bills (6…20), an Extra on bill 6, everyone's language
@@ -68,11 +69,12 @@ await mode('cash'); assert.ok(await on(8)); assert.ok(!(await on(7))); await pic
 await mode('online'); await pick(7).click(); assert.equal(await state(7), 'cash'); await pick(8).click(); await mode('cash'); assert.equal(await state(8), 'online'); await mode('online'); await T('close-save').click(); await T('close-confirm').waitFor(); assert.match(await T('confirm-was-online').innerText(), /: S1-07$/); assert.match(await T('confirm-was-cash').innerText(), /: S1-08$/); await yes(); await until(async () => (await pay(7)) === 'cash' && (await pay(8)) === 'online', 'corrected'); ok('corrections are named in the popup');
 await T('close-search').fill('9'); await T('close-reset').click(); await yes(); await until(async () => (await pay(9)) === null, 'one open again'); await T('close-search-clear').click();
 
-// Order numbers start at 1 in every shift: Shift 2 has its own 1 and 2, a search stays in the chosen shift, "Whole day" says which shift
+// Order numbers start at 1 in every shift: Shift 2 has its own 1 and 2, a search stays in the chosen shift
 const s2 = (await db()).orders.filter((o) => o.time > '18').map((o) => o.billNo).sort(); assert.deepEqual(s2, [N(1, 2), N(2, 2)]);
 await T('shift-2').click(); await until(async () => (await page.locator('[data-testid^=close-bill-]').count()) === 2, 'shift 2 list'); await T('close-search').fill('1 7'); assert.equal(await page.locator('[data-testid^=close-bill-]').count(), 1); assert.match(await T('close-missing').innerText(), /: 7$/);
-await T('close-whole-day').click(); await until(async () => (await T('close-bill-S1-01').count()) + (await T('close-bill-S2-01').count()) === 2, 'both number 1'); await T('close-search').fill('S2-1'); await until(async () => (await page.locator('[data-testid^=close-bill-]').count()) === 1, 'S2-1 is one bill'); await T('close-bill-S2-01').waitFor(); await overflow('2c-whole-day');
-await T('close-whole-day').click(); await T('close-search-clear').click(); await T('shift-1').click(); await T('close-bill-S1-13').waitFor(); ok('order numbers per shift: search and list never mix the shifts');
+assert.equal(await T('close-whole-day').count(), 0); await T('close-search-clear').click(); const listed = () => page.locator('[data-testid^=close-bill-]').evaluateAll((xs) => [...new Set(xs.map((x) => x.dataset.testid.slice('close-bill-'.length, -3)))]);
+for (const s of [1, 2, 1]) { await T(`shift-${s}`).click(); await T(`close-bill-S${s}-01`).or(T(`close-bill-S${s}-13`)).first().waitFor(); assert.deepEqual(await listed(), [`S${s}`]); }
+await T('close-bill-S1-13').waitFor(); ok('payments: each shift lists only its own orders');
 
 // 4-5, 10: the calculation, expense for this shift, next shift's cash
 await until(async () => (await row('extraCash')) === 45, 'extra cash');
@@ -112,7 +114,7 @@ await until(async () => (await db()).orders.some((o) => o.billNo === N(21) && o.
 
 // settings: a list, every line opens its own page and comes back
 await go('/settings'); await T('settings-list').waitFor(); await overflow('s0-settings-list'); const secs = await page.locator('[data-testid^=set-]').evaluateAll((xs) => xs.map((x) => [x.dataset.testid.slice(4), x.getAttribute('href')]));
-for (const id of ['hotel', 'shifts', 'limits', 'printer', 'station', 'text', 'report', 'cash', 'expenses', 'menu', 'users', 'history', 'language', 'password', 'folder', 'update', 'closing', 'backups', 'data', 'about']) assert.ok(secs.some(([x]) => x === id), 'settings line: ' + id);
+for (const id of ['hotel', 'shifts', 'limits', 'printer', 'station', 'text', 'report', 'cash', 'expenses', 'menu', 'users', 'history', 'checks', 'language', 'password', 'folder', 'update', 'closing', 'backups', 'data', 'about']) assert.ok(secs.some(([x]) => x === id), 'settings line: ' + id);
 for (const [id, href] of secs) { await T('set-' + id).click(); await page.waitForURL(BASE + href); if (href.startsWith('/settings/')) { await T('settings-page-' + id).waitFor(); await page.waitForTimeout(150); await overflow('s-' + id); } await page.goBack(); await T('settings-list').waitFor(); }
 await go('/dashboard'); await T('menu-button').click(); const tabs = async () => { await page.locator('[role=dialog] nav a').first().waitFor(); return page.locator('[role=dialog] nav a').evaluateAll((xs) => xs.map((x) => x.getAttribute('href'))); }; assert.deepEqual(await tabs(), ['/dashboard', '/new', '/orders', '/shift', '/reports', '/settings']); await page.waitForTimeout(250); await overflow('s1-menu'); ok('admin menu: nothing that is also in Settings');
 await go('/settings/nothing-here'); await page.waitForURL(BASE + '/settings'); ok(`settings: ${secs.length} lines, each opens its own page and goes back`);
@@ -145,7 +147,7 @@ else console.log('  - APK form: only inside the Android app (e2e/emulator-check.
 const clock = async (iso) => page.clock.setFixedTime(new Date(iso + '+05:30'));
 await go('/settings/shifts'); await T('s2-end').fill('01:00'); await T('shift-add').click(); assert.deepEqual([await T('s3-start').inputValue(), await T('s3-end').inputValue()], ['01:00', '02:00']);
 await T('s3-start').fill('00:30'); assert.ok(await T('shift-times-error').isVisible() && await T('shift-times-save').isDisabled()); await T('s3-start').fill('01:00'); await overflow('b-shifts'); await T('shift-times-save').click(); await until(async () => (await db()).settings.shifts?.length === 3, 'shifts saved');
-await go('/shift'); await T('shift-3').click(); await until(async () => /3/.test(await T('opening-cash').innerText()), 'shift 3 report'); await overflow('c-three-shifts'); ok('admin adds Shift 3 (1 AM - 2 AM): shown in the shift report');
+await go('/shift'); await T('shift-3').click(); await until(async () => /SHIFT 3/i.test(await T('slip-preview').innerText()), 'shift 3 report'); assert.equal(await T('opening-cash').count(), 0, 'not started yet'); await overflow('c-three-shifts'); ok('admin adds Shift 3 (1 AM - 2 AM): shown in the shift report');
 const day0 = await page.evaluate(() => JSON.parse(localStorage.getItem('mock.db')).orders[0].date), day1 = new Date(Date.parse(day0) + 86400000).toISOString().slice(0, 10), dm = (d) => d.split('-').reverse().join('-');
 const menu = async () => { await go('/new?hall=nonac&table=none'); await page.waitForTimeout(300); };
 const add = async () => { await T('menu-thali-full').locator('button', { hasText: /^\+$/ }).click(); await page.locator('button.btn-primary.px-6').click(); await T('confirm-order').waitFor(); };
@@ -160,7 +162,7 @@ await go('/shift'); await until(async () => (await T('shift-3').count()) === 1, 
 
 // waiter: print limits, no admin settings, no cash book
 await login('ramesh', 'newpass456'); await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mock.db')), mine = d.orders.filter((o) => o.waiterId === 'ramesh' && o.shift === undefined && o.status !== 'cancelled'); mine[0].printCount = 1; mine[1].printCount = 2; sessionStorage.setItem('two', JSON.stringify([mine[0].id, mine[1].id])); localStorage.setItem('mock.db', JSON.stringify(d)); });
-const [b1, bFull] = await page.evaluate(() => JSON.parse(sessionStorage.getItem('two'))); await go('/orders/' + b1); assert.match(await T('print-left').innerText(), /1/); await go('/orders/' + bFull); assert.ok((await T('print-bt').isDisabled()) && (await T('print-customer').isDisabled())); assert.ok(await T('share-bill').isEnabled()); await overflow('v-bill-limit'); ok('waiter: a bill printed as often as allowed cannot be printed again');
+const [b1, bFull] = await page.evaluate(() => JSON.parse(sessionStorage.getItem('two'))); await go('/orders/' + b1); assert.match(await T('print-left').innerText(), /1/); await go('/orders/' + bFull); assert.ok((await T('print-bt').isDisabled()) && (await T('print-customer').isDisabled())); assert.ok(await T('share-bill').isDisabled(), 'sharing counts too'); assert.ok(await T('print-check').isVisible()); await overflow('v-bill-limit'); ok('waiter: a bill printed as often as allowed cannot be printed again');
 await T('menu-button').click(); assert.deepEqual(await tabs(), ['/new', '/orders', '/shift', '/expenses', '/settings']);
 await go('/settings'); await T('settings-list').waitFor(); await overflow('w-settings'); const wSecs = await page.locator('[data-testid^=set-]').evaluateAll((xs) => xs.map((x) => x.dataset.testid.slice(4))); assert.deepEqual(wSecs, ['printer', 'station', 'language', 'password', 'folder', 'update', 'about']);
 for (const p of ['/settings/limits', '/settings/hotel', '/settings/data']) { await go(p); await page.waitForURL(BASE + '/settings'); } await go('/cash'); await page.waitForURL(/\/new/); ok('waiter: only their own settings; limits, hotel, data and the cash book are closed');

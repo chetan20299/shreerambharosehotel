@@ -7,6 +7,7 @@ import { SimpleChart } from '../components/Chart';
 import { Empty, PageHeader, SkeletonGrid, Stat, useUi } from '../components/ui';
 import { inr, ampm } from '../utils/format';
 import { orderShiftName, shiftName } from '../utils/shift';
+import { checksSeen } from '../utils/checks';
 import type { Bucket, Order, Summary } from '../types';
 
 interface Dash { from: string; to: string; summary: Summary; recent: Order[]; expensesTotal?: number; openingCash?: number; wholeMonths?: boolean }
@@ -19,6 +20,8 @@ export default function DashboardPage() {
   const [f, setF] = useState(initialFilters('today'));
   const { data, loading, error, reload } = useApi<Dash>('/dashboard', filterQuery(f), { poll: 300_000 }); // every 5 min (≈15 reads each)
   const s = data?.summary;
+  const [seen] = useState(checksSeen);
+  const fresh = useApi<{ count: number; alerts: number }>('/checks/new', { since: seen }).data;
   const avg = s && s.orderCount ? Math.round(s.totalAmount / s.orderCount) : 0;
   const spent = data?.expensesTotal ?? 0;
   const net = r2((s?.totalAmount ?? 0) - spent);
@@ -28,6 +31,7 @@ export default function DashboardPage() {
     <div className="space-y-4">
       <PageHeader back={false} title={t('dash.title')} actions={<Link to="/shift" className="btn-ghost bg-white">🧾 {t('shift.title')}</Link>} />
       <Filters value={f} onChange={setF} times={false} />
+      {!!fresh?.count && <Link to="/checks" className={`flex min-h-12 items-center justify-between gap-2 rounded-2xl border-2 px-3 py-2 font-semibold ${fresh.alerts ? 'border-error bg-error/10 text-error' : 'border-line bg-white'}`} data-testid="checks-new"><span>🛡️ {t('checks.new', { n: fresh.count >= 20 ? '20+' : fresh.count })}</span><span aria-hidden>→</span></Link>}
       {loading && !data ? <SkeletonGrid count={4} /> : error && !data ? <Empty text={errorText(error)} onRetry={() => reload()} /> : s && data && (
         <>
           <p className="text-sm text-muted -mt-1" data-testid="dash-period">📅 {t('dash.showing', { range: data.from === data.to ? data.from : `${data.from} → ${data.to}` })}</p>

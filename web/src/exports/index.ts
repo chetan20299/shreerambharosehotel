@@ -130,7 +130,7 @@ export async function linesPdf(lines: Line[], paperWidth: 58 | 80) {
   return doc.output('blob');
 }
 
-export const billPdf = (order: Order, settings: Settings) => linesPdf(receiptLines(order, settings), settings.paperWidth);
+export const billPdf = (order: Order, settings: Settings, by?: string) => linesPdf(receiptLines(order, settings, undefined, by), settings.paperWidth);
 
 export type DeliverResult = 'shared' | 'downloaded' | 'saved' | 'cancelled';
 

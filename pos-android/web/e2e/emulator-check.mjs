@@ -72,7 +72,7 @@ console.log('    print() with no printer →', JSON.stringify(r)); assert.equal(
 // share + save
 await click('[data-testid=share-bill]'); await sleep(3500); assert.match(top(), /Chooser|intentresolver/i); shot('05-share'); adb('shell input keyevent 4'); await sleep(1500); await connect(); ok('Share PDF → Android share sheet');
 await go('/shift'); await until($('[data-testid=shift-save]')); const before = adb('shell ls /sdcard/Download').split(/\s+/);
-await click('[data-testid=shift-save]'); await sleep(3500); const pdf = adb('shell ls /sdcard/Download').split(/\s+/).find((f) => f.endsWith('.pdf') && !before.includes(f));
+await click('[data-testid=shift-save]'); await until($('[data-testid=close-ask]')); shot('05b-close-shift'); await js(`[...document.querySelectorAll('[role=dialog] .btn-primary')].pop().click()`); await sleep(3500); const pdf = adb('shell ls /sdcard/Download').split(/\s+/).find((f) => f.endsWith('.pdf') && !before.includes(f));
 assert.ok(pdf); assert.equal(adb(`shell head -c 5 "/sdcard/Download/${pdf}"`), '%PDF-'); ok('Save PDF → real file in Downloads');
 // checkbox (shift closing list)
 const cbs = await js(`return document.querySelectorAll('main input[type=checkbox]').length`);
@@ -92,7 +92,7 @@ await go('/settings'); await until($('[data-testid=settings-list]')); shot('06-s
 adb('shell input keyevent 4'); await sleep(1500); await connect(); await until($('[data-testid=settings-list]')); assert.equal(await js('return location.pathname'), '/settings'); ok('Settings line opens its own page; Android Back → the list'); await click('[data-testid=set-setup]'); await until($('[data-testid=app-setup]'));
 const st = await js('return document.body.innerText'); assert.match(st, /setup/i); ok('Settings: App setup section + app update card');
 // admin publishes an update → waiter sees banner
-await login('owner'); await sleep(1500); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); shot('06a-admin-no-setup'); ok('admin: no setup / Bluetooth dialog after login');
+await login('owner'); await sleep(1500); await click('[data-testid=own-yes]'); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); shot('06a-admin-no-setup'); ok('admin: no setup / Bluetooth dialog after login');
 adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect(); await until($('[data-testid=profile-button]')); await sleep(1500);
 assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); ok('admin: still none after the app is closed and opened again');
 await go('/settings/update'); await sleep(1000);

@@ -1,4 +1,4 @@
-import type { PrintLimit, Role, Settings } from '../types';
+import type { Order, PrintLimit, Role, Settings } from '../types';
 
 /** How often a waiter may print (admin: Settings → Print limits). The admin is never limited. */
 export const DEFAULT_PRINT_LIMIT: PrintLimit = { bill: { on: false, max: 1 }, shift: { on: true, max: 1 } };
@@ -17,6 +17,9 @@ export function printsLeft(s: Pick<Settings, 'printLimit'> | undefined, kind: Ki
   const l = printLimits(s)[kind];
   return role === 'admin' || !l.on ? null : Math.max(0, l.max - used);
 }
+
+/** Prints and shares of a bill that count for the limit, less the extra prints the admin allowed. */
+export const billUsed = (o: Pick<Order, 'id' | 'printCount' | 'shareCount' | 'printExtra'>) => printsUsed(o.id, (o.printCount ?? 0) + (o.shareCount ?? 0)) - (o.printExtra ?? 0);
 
 // Prints made on this phone, so the limit also holds while a print is not on the server yet (offline).
 const KEY = 'srbh.printed';

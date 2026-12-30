@@ -6,7 +6,7 @@ import { Spinner, useUi } from './ui';
 import { Pager, usePaged } from './Pager';
 import { inr, ampm } from '../utils/format';
 import { Amount } from './Amount';
-import { orderShift, shiftName, shiftPos, type Shift } from '../utils/shift';
+import { orderShift, type Shift } from '../utils/shift';
 import { billSeq, isOrderNo, orderNumbers } from '../../../functions/src/orders';
 import type { Order, Payment } from '../types';
 
@@ -16,13 +16,12 @@ const sum = (xs: Order[]) => xs.reduce((s, o) => s + Math.round(o.total * 100), 
 /**
  * Shift closing — payments. Choose Online (default) or Cash, then tick the orders paid that way. Save marks the ticked
  * orders, and every order of this shift that is not marked yet gets the other one. Orders already marked keep their mark
- * unless their tick is changed. Waiters see only their own bills; the admin everyone's. Guest and cancelled bills are not listed.
+ * unless their tick is changed. Only the chosen shift's orders are listed (keyed by date + shift). Waiters see only their own bills; the admin everyone's. Guest and cancelled bills are not listed.
  */
 export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: Shift; onSaved: () => void }) {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
-  const { data, loading, error, reload } = useApi<{ orders: Order[] }>('/orders', { from: date, to: date });
-  const [wholeDay, setWholeDay] = useState(false);
+  const { data, loading, error, reload } = useApi<{ orders: Order[] }>('/orders', { from: date, to: date, shift: String(shift) });
   const [q, setQ] = useState('');
   const [mode, setMode] = useState<Payment>('online'); // what a tick means
   const other: Payment = mode === 'online' ? 'cash' : 'online'; // what the rest becomes
@@ -31,24 +30,21 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
   const [saved, setSaved] = useState<Record<string, Mark>>({}); // saved here since the list was read (saves reading every bill again)
   const [saving, setSaving] = useState(false);
   useEffect(() => setSaved({}), [data]);
-  useEffect(() => { setDraft({}); setQ(''); setOnly(''); setMode('online'); }, [date, shift]);
 
-  const day = useMemo(() => (data?.orders ?? [])
-    .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date)
-    .sort((a, b) => shiftPos(orderShift(a)) - shiftPos(orderShift(b)) || billSeq(a) - billSeq(b) || a.time.localeCompare(b.time)), [data, date]);
+  const scope = useMemo(() => (data?.orders ?? [])
+    .filter((o) => o.status !== 'cancelled' && !o.guest && o.total > 0 && o.date === date && orderShift(o) === shift)
+    .sort((a, b) => billSeq(a) - billSeq(b) || a.time.localeCompare(b.time)), [data, date, shift]);
   const savedOf = (o: Order): Mark => (o.id in saved ? saved[o.id]! : o.payment ?? null);
   const markOf = (o: Order): Mark => (o.id in draft ? draft[o.id]! : savedOf(o));
-  const scope = wholeDay ? day : day.filter((o) => orderShift(o) === shift);
-  // Every shift counts its orders from 1, so a search stays in the chosen shift ("Whole day": all, shown with their shift).
   const nums = orderNumbers(q);
   const found = nums.length ? scope.filter((o) => nums.some((n) => isOrderNo(o, n))) : scope;
   const missing = nums.filter((n) => !scope.some((o) => isOrderNo(o, n)));
   const shown = found.filter((o) => !only || [savedOf(o) ?? 'unpaid', markOf(o) ?? 'unpaid'].includes(only)); // a bill ticked just now stays in view
-  const pg = usePaged(shown, 10, `${q}|${only}|${wholeDay}|${shift}|${date}`);
+  const pg = usePaged(shown, 10, `${q}|${only}`);
   const noOf = (o: Order) => o.billNo;
-  /** The mark a bill has after Save: not marked yet → the other one (only this shift, also while "Whole day" is shown). */
-  const willBe = (o: Order): Mark => markOf(o) ?? (orderShift(o) === shift ? other : null);
-  const changed = day.filter((o) => willBe(o) !== savedOf(o));
+  /** The mark a bill has after Save: not marked yet → the other one. */
+  const willBe = (o: Order): Mark => markOf(o) ?? other;
+  const changed = scope.filter((o) => willBe(o) !== savedOf(o));
   const unpaid = scope.filter((o) => !markOf(o));
 
   const tick = (os: Order[], on: boolean) => setDraft((d) => {
@@ -122,8 +118,6 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
             onChange={(e) => setQ(e.target.value.toUpperCase().replace(/[^\dS-]+/g, ' ').trimStart())} aria-label={t('close.searchPh')} data-testid="close-search" />
           {q && <button type="button" onClick={() => setQ('')} aria-label={t('common.close')} className="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center h-10 w-10 text-muted" data-testid="close-search-clear">✕</button>}
         </div>
-        <button type="button" className={`btn border !min-h-11 ${wholeDay ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink'}`} aria-pressed={wholeDay} onClick={() => setWholeDay(!wholeDay)} data-testid="close-whole-day">
-          {wholeDay ? t('close.wholeDay') : t('close.thisShift')}</button>
       </div>
       <p className="text-xs text-muted !mt-1">{t('close.searchHelp')}</p>
       {missing.length > 0 && data && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold" role="status" data-testid="close-missing">⚠️ {t('close.notFound', { list: missing.join(', ') })}</p>}
@@ -146,7 +140,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
                   {p === 'online' ? '📱' : '💵'} {t(`pay.${p}`)}</button>
               ))}
             </div>
-            <p className="text-sm tabular-nums" data-testid="close-rest">{t('close.rest', { mode: t(`pay.${mode}`), n: ticked.length, other: t(`pay.${other}`), rest: scope.filter((o) => !markOf(o) && orderShift(o) === shift).length })}</p>
+            <p className="text-sm tabular-nums" data-testid="close-rest">{t('close.rest', { mode: t(`pay.${mode}`), n: ticked.length, other: t(`pay.${other}`), rest: unpaid.length })}</p>
             <div className={`grid gap-2 ${nums.length ? 'grid-cols-[1fr_auto]' : ''}`}>
               {nums.length > 0 && <button type="button" className="btn border !min-h-11 !px-2 border-ink bg-white text-sm" disabled={saving || !shown.length} onClick={() => tick(shown, !allFound)} data-testid="close-tick-found">{allFound ? '☐' : '☑'} {t(allFound ? 'close.untickFound' : 'close.tickFound', { n: shown.length })}</button>}
               <button type="button" className="btn border !min-h-11 !px-3 border-error/50 bg-white text-sm text-error" disabled={saving || !shown.some(savedOf)} onClick={() => send(shown, () => null)} data-testid="close-reset">↺ {t('close.reset')}</button>
@@ -163,7 +157,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
                     <span aria-hidden className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border-2 text-base font-black leading-none ${on ? (mode === 'online' ? 'border-secondary bg-secondary text-white' : 'border-success bg-success text-white') : 'border-muted/60 bg-white'}`}>{on ? '✓' : ''}</span>
                     <span className="min-w-0 flex-1">
                       <b>{t('bill.billNo')} {o.billNo}</b>
-                      <span className="block text-xs text-muted">{wholeDay ? `${shiftName(t, orderShift(o))} · ` : ''}{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
+                      <span className="block text-xs text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
                     </span>
                     <span className="shrink-0 text-right"><b className="block tabular-nums">{inr(o.total)}</b>
                       <span className={`block text-xs font-semibold ${m === 'online' ? 'text-secondary' : m === 'cash' ? 'text-success' : 'text-muted'}`} data-testid={`state-${o.billNo}`} data-mark={m ?? 'unpaid'}>{m ? markName(m) : will ? `⏳ → ${t(`pay.${will}`)}` : markName(null)}</span>

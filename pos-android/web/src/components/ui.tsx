@@ -82,6 +82,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       if (e.status === 408) return t('err.timeout');
       if (e.status === 401) return t('err.session');
       if (e.status === 403) return t('err.forbidden');
+      if (e.status === 423) return t(e.message === 'day' ? 'lock.dayClosed' : e.message === 'late' ? 'lock.onlyNow' : e.message === 'prev' ? 'lock.prev' : e.message === 'set' ? 'lock.cashSet' : 'lock.closed');
       if (e.status === 429) return t('err.tooMany');
       if (e.status === 509) return t('quota.short', { time: quotaResetText() });
       if (e.status >= 500) return `${t('err.server')}${e.requestId ? ` (ref ${e.requestId})` : ''}`;

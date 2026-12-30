@@ -43,7 +43,11 @@ export interface Order {
   parcel?: boolean;
   /** Table marked free by hand while this bill was not printed (who / when). */
   freedAt?: string | null; freedBy?: string; freedByName?: string;
+  /** Every print / share of this bill, how often it was shared, and extra prints the admin allowed. */
+  prints?: BillPrint[]; shareCount?: number; printExtra?: number;
 }
+/** One print or share of a bill: when (ISO time), by whom (username), what. */
+export interface BillPrint { at: string; by: string; kind: 'desk' | 'customer' | 'share' }
 
 const MAX_PRICE = 100_000;
 const isTwoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
@@ -98,6 +102,12 @@ export function oldShiftTimes(list: ShiftDef[]) {
   return p && q && p.start < p.end && p.end <= q.start && (q.end > q.start || q.end <= p.start) ? { s1: [p.start, p.end], s2: [q.start, q.end] } : undefined;
 }
 // ponytail: one module-level setting (this app has one hotel); set from hotel settings on every device.
+// The clock: a phone with a wrong date or time is corrected by the difference to the server's time (see firebaseBackend syncClock).
+let skew = 0;
+export const clockSkew = () => skew;
+/** Small differences (network delay) are ignored. */
+export function setClockSkew(ms: number) { const next = Math.abs(ms) < 30_000 ? 0 : ms; if (next === skew) return; skew = next; watchers.forEach((f) => f()); }
+export const hotelNow = () => new Date(Date.now() + skew);
 let current: ShiftDef[] = DEFAULT_SHIFTS;
 const KEY = 'srbh.shifts';
 try { current = checkShifts(JSON.parse(globalThis.localStorage?.getItem(KEY) ?? globalThis.localStorage?.getItem('srbh.shiftTimes') ?? 'null')) ?? current; } catch { /* no storage */ }
@@ -132,14 +142,14 @@ export interface ShiftDay { date: string; shift: Shift }
  * one, never a finished one. `date` is the hotel's day: it moves on when the last shift ends, so with Shift 2 till 1 AM
  * and Shift 3 till 2 AM a bill at 1:30 AM on the 30th is Shift 3 of the 29th. `ended`: the shift that finished last.
  */
-export function bizNow(at = new Date(), list = current): ShiftDay & { time: string; inShift: boolean; ended: ShiftDay } {
+export function bizNow(at = hotelNow(), list = current): ShiftDay & { time: string; inShift: boolean; ended: ShiftDay } {
   const { date: today, time } = istParts(at), x = spans(list);
   const date = istParts(new Date(at.getTime() - dayOffset(list) * 60_000)).date;
   const m = mins(time) + (today > date ? DAY : today < date ? -DAY : 0);
   const i = Math.max(0, x.findIndex((s) => m < s.b)); // running, or the next to start
   return { date, time, shift: x[i]!.id, inShift: m >= x[i]!.a, ended: i ? { date, shift: x[i - 1]!.id } : { date: addDays(date, -1), shift: x.at(-1)!.id } };
 }
-export const bizToday = (at = new Date()) => bizNow(at).date;
+export const bizToday = (at = hotelNow()) => bizNow(at).date;
 /** The shift a bill counts in: saved on the bill (newer bills), else from its time. */
 export const orderShift = (o: Pick<Order, 'time'> & { shift?: Shift }): Shift => o.shift ?? shiftOf(o.time ?? '00:00');
 /** The real calendar date of a bill (its `date` is the hotel's day: a 12:30 AM bill counts in the evening before). */
@@ -198,7 +208,7 @@ export function priceOrder(items: Pick<OrderItem, 'amount'>[], discount = 0, gue
  * `extra`: custom amounts ("Extra") that are inside `amount` — shown separately in the shift report.
  * Halls also have the part paid by cash / online (money, extras inside it, thalis) for the shift report.
  */
-type PaidPart = { cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number };
+type PaidPart = { cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number; /** Number of extras (waiters). */ extras?: number };
 type Bucket = PaidPart & { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; extra?: number };
 const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quantity : 0), 0);
 
@@ -232,11 +242,12 @@ export function summarize(orders: Order[]) {
     if (o.parcel) { parcelCount++; parcelP += oP; }
     if (dP > 0) { discP += dP; discOrders++; discThalis += th; }
     if (oP > 0) { if (o.payment === 'cash') cashP += oP; else if (o.payment === 'online') onlineP += oP; else unpaidP += oP; }
-    add(byDay, o.date, o.date, oP, th, dP); add(byWaiter, o.waiterId, o.waiterName, oP, th, dP);
+    add(byDay, o.date, o.date, oP, th, dP);
     if (o.tableId) add(byTable, o.tableId, o.tableLabel, oP, th, dP);
     const cat = o.priceCategory ?? 'nonac';
     // Never more than what was billed (discount bigger than the thalis, guest bill), so hall − extra + extra = the bill.
     const exP = Math.min(oP, o.items.reduce((s, i) => s + (i.type === 'custom' ? Math.round(i.amount * 100) : 0), 0));
+    add(byWaiter, o.waiterId, o.waiterName, oP, th, dP, { extra: exP, extras: o.items.reduce((s, i) => s + (i.type === 'custom' ? i.quantity : 0), 0) });
     const cash = oP > 0 && o.payment === 'cash' ? 1 : 0, online = oP > 0 && o.payment === 'online' ? 1 : 0;
     add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP, { extra: exP, cash: cash * oP, online: online * oP, extraCash: cash * exP, extraOnline: online * exP, thalisCash: cash * th, thalisOnline: online * th });
     const sh = orderShift(o);
@@ -318,7 +329,7 @@ function mergeRows<T extends Row>(a: T[] | undefined, b: T[] | undefined, key: k
 }
 const SCALARS = ['orderCount', 'cancelledCount', 'totalAmount', 'thaliCount', 'extraAmount', 'grossAmount', 'discountAmount', 'discountOrders',
   'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount', 'parcelCount', 'parcelAmount'] as const;
-const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra', 'cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline'] as const;
+const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra', 'cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline', 'extras'] as const;
 
 /** Adds summary `b` into `a` (both shaped like summarize(); older stored docs may miss newer fields). */
 export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
@@ -383,9 +394,31 @@ export function nextOrderNo(day: Partial<DaySummary> | undefined, shift: Shift):
   return { no, counters: { seq: no, seqShift: shift, seqs: { ...Object.fromEntries([...new Set(['1', '2', ...Object.keys(day?.seqs ?? {}), ...Object.keys(day?.shifts ?? {})])].map((s) => [s, last(Number(s))])), [shift]: no } } };
 }
 /** One print of a shift report: when (ISO time), who, and whether an admin printed it (does not count for the waiters' limit). */
-export interface ShiftPrint { at: string; by: string; admin?: boolean }
+export interface ShiftPrint { at: string; by: string; admin?: boolean; /** Username. */ user?: string; /** Sent as PDF / WhatsApp instead of printed. */ kind?: 'pdf' | 'whatsapp' }
 /** Shift end: the last time a waiter printed the report; if none did, the first print by the admin (a later reprint changes nothing). */
 export const shiftEnd = (prints: ShiftPrint[] = []) => (prints.filter((p) => !p.admin).map((p) => p.at).sort().at(-1) ?? prints.map((p) => p.at).sort()[0]) || null;
+/** Prints and shares by waiters that count for their limit: a shift the admin opened again starts from 0. */
+export const waiterPrints = (prints: ShiftPrint[] = [], reopenedAt = '') => prints.filter((p) => !p.admin && p.at > reopenedAt).length;
+/** Closed shift: a waiter's shift report closes it, only the admin opens it again. One document per day, keyed by shift. */
+export interface ShiftLock { on: boolean; at: string; by: string; reopenedAt?: string; reopenedBy?: string }
+export type DayLocks = Partial<Record<ShiftKey, ShiftLock>>;
+export const isLocked = (locks: DayLocks | undefined, shift: Shift) => !!locks?.[shift]?.on;
+/** Where a new bill goes: this shift, or when it is closed the next open one of the same day; null = the whole day is closed. */
+export const openShift = (n: ShiftDay, locks: DayLocks | undefined, list = current): Shift | null =>
+  (!isLocked(locks, n.shift) ? n.shift : list.slice(Math.max(0, list.findIndex((s) => s.id === n.shift)) + 1).find((s) => !isLocked(locks, s.id))?.id ?? null);
+/** The hotel day `n` is in; the day before stays open after its last shift until the first shift of the new day starts. */
+export const dayOpen = (date: string, n: Pick<ReturnType<typeof bizNow>, 'date' | 'inShift' | 'ended'> = bizNow()) => date === n.date || (!n.inShift && date === n.ended.date);
+/** Shifts a waiter may still enter cash or expenses for: the one new bills go to, the running one and the one that just ended (never an earlier day). */
+export const waiterShifts = (locks?: DayLocks, n = bizNow()): ShiftDay[] => [{ date: n.date, shift: openShift(n, locks) ?? n.shift }, { date: n.date, shift: n.shift }, ...(dayOpen(n.ended.date, n) ? [n.ended] : [])];
+/** Bills were taken in this shift. */
+export const hasBills = (day: Partial<DaySummary> | undefined, shift: Shift) => { const s = day?.shifts?.[shift]; return !!s && (s.orderCount ?? 0) + (s.cancelledCount ?? 0) > 0; };
+/** Completed: its report was given or the admin closed it (also when opened again since); a shift without bills needs none. */
+export const shiftDone = (day: Partial<DaySummary> | undefined, locks: DayLocks | undefined, shift: Shift) => !hasBills(day, shift) || !!locks?.[shift] || waiterPrints(day?.prints?.[shift]) > 0;
+/** Its start time has come (also a shift that is over). Before that, the first bill starts it. */
+export const clockStarted = (s: ShiftDay, n = bizNow()) => s.date < n.date || (s.date === n.date && (shiftPos(s.shift) < shiftPos(n.shift) || (s.shift === n.shift && n.inShift)));
+export const sameShift = (a: ShiftDay, b: ShiftDay) => a.date === b.date && a.shift === b.shift;
+/** Order numbers 1 … `last` that no bill has. */
+export const missingNos = (last: number, have: number[]) => { const s = new Set(have); return Array.from({ length: last }, (_, i) => i + 1).filter((n) => !s.has(n)); };
 /** Shift start = first bill: kept with the day. Unknown when the shift already had bills before starts were noted. */
 export const withStart = (day: Partial<DaySummary> | undefined, shift: Shift, at: string): DaySummary['starts'] => {
   const cur = day?.starts?.[shift], had = day?.shifts?.[shift];
@@ -455,6 +488,11 @@ export function mergePeriods(a: PeriodSummary | undefined, b: PeriodSummary): Pe
 }
 /** The shift an expense counts in: chosen when it was added (newer entries), else from its time. */
 export const expenseShift = (e: { time: string; shift?: number }): Shift => (Number.isInteger(e.shift) && e.shift! >= 1 && e.shift! <= 99 ? e.shift! : shiftOf(e.time));
+/** The shift before this one: the one before it in the day; for the first one the last of the day before. */
+export function prevShift(date: string, shift: Shift, list = current): ShiftDay {
+  const i = list.findIndex((s) => s.id === shift);
+  return i > 0 ? { date, shift: list[i - 1]!.id } : { date: addDays(date, -1), shift: list.at(-1)!.id };
+}
 /** The shift that comes after this one: the next of the day; after the last one the first of the next day. */
 export function nextShift(date: string, shift: Shift, list = current): ShiftDay {
   const i = list.findIndex((s) => s.id === shift), n = i < 0 ? undefined : list[i + 1];

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { ShiftNotice } from '../components/ShiftNotice';
+import { OwnPhone } from '../components/OwnPhone';
+import { clockSkew, watchShifts } from '../../../functions/src/orders';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import { useI18n, type Key } from '../i18n';
@@ -21,7 +23,7 @@ import type { User } from '../types';
 
 type Item = { to: string; key: Key; icon: IconName; admin?: boolean; waiter?: boolean };
 /** What the admin manages is only in Settings (its lines open these pages), not in the menu as well. */
-const IN_SETTINGS = ['/menu', '/users', '/expenses', '/cash', '/history'];
+const IN_SETTINGS = ['/menu', '/users', '/expenses', '/cash', '/history', '/checks', '/deleted'];
 const NAV: Item[] = [
   { to: '/dashboard', key: 'nav.dashboard', icon: 'dashboard', admin: true },
   { to: '/new', key: 'tables.newOrder', icon: 'plus' },
@@ -152,6 +154,7 @@ export function AppLayout() {
   const mine = pending.filter((p) => p.waiterId === user?.id);
   const myOps = usePendingOps().filter((x) => x.userId === user?.id);
   const waiting = mine.length + myOps.length;
+  const clockOff = Math.round(Math.abs(useSyncExternalStore(watchShifts, clockSkew)) / 60_000); // minutes
   const others = pending.length - mine.length;
 
   useEffect(() => runStation(!!user), [user]);
@@ -239,6 +242,7 @@ export function AppLayout() {
         {/* Page notices (e.g. "Printer not connected") show here: in the header, never over the page. */}
         <div id="header-notice" />
         {!online && <div className="bg-warning text-white px-4 py-2 text-sm font-semibold">{t('net.offline')}</div>}
+        {clockOff >= 5 && <div className="bg-warning text-white px-4 py-2 text-sm font-semibold" role="status" data-testid="clock-wrong">🕒 {t('clock.wrong', { n: clockOff })}</div>}
         {waiting > 0 && (
           <div className="bg-accent-soft border-t border-accent px-4 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2" data-testid="sync-banner">
             <span>⏳ {[mine.length && t('net.pending', { n: mine.length }), myOps.length && t('net.pendingOps', { n: myOps.length })].filter(Boolean).join(' · ')}</span>
@@ -249,7 +253,7 @@ export function AppLayout() {
       </header>
 
       {/* Bottom padding = bottom bar + breathing room, so the last item of every screen can be scrolled into view. */}
-      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><ShiftNotice /><Outlet /></main>
+      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><ShiftNotice />{isAdmin && <OwnPhone onIdle={doLogout} />}<Outlet /></main>
 
       {/* ===== Bottom bar (phones): docked to the bottom edge, full width, "New order" in the centre ===== */}
       {!focusMode && (

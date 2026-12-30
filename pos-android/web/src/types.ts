@@ -1,4 +1,4 @@
-import { billNumber } from '../../functions/src/orders';
+import { billNumber, type BillPrint, type DayLocks, type ShiftLock, type ShiftPrint } from '../../functions/src/orders';
 
 export type Role = 'admin' | 'waiter';
 export type Lang = 'en' | 'gu' | 'hi';
@@ -7,6 +7,8 @@ export type PriceCategory = 'ac' | 'nonac';
 export interface User {
   id: string; username: string; displayName: string; role: Role; active: boolean; language?: Lang;
   createdAt?: string | null; lastLoginAt?: string | null;
+  /** Phone this person is logged in on; `multi`: may use several at a time (admin's user list). */
+  deviceName?: string; deviceAt?: string | null; multi?: boolean;
   /** Only in the admin's user list; missing until the person logs in or gets a new password. */
   password?: string;
 }
@@ -88,12 +90,16 @@ export interface Order {
   parcel?: boolean;
   /** Table marked free by hand while this bill was not printed (who / when). */
   freedAt?: string | null; freedByName?: string;
+  /** Every print / share, how often it was shared, and extra prints the admin allowed. */
+  prints?: BillPrint[]; shareCount?: number; printExtra?: number;
 }
+export type { BillPrint, DayLocks, ShiftLock, ShiftPrint };
 /** Open bill whose table was freed by hand before it was printed → shown with a warning label. */
 export const freedUnprinted = (o: Pick<Order, 'freedAt' | 'printCount' | 'status'>) => !!o.freedAt && !(o.printCount ?? 0) && o.status !== 'cancelled';
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; /** Custom "Extra" amounts inside `amount`. */ extra?: number;
   /** Halls: the part paid by cash / online (extras inside it, thalis in those bills). */
-  cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number }
+  cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number;
+  /** Waiters: how many extras (`extra` = their amount). */ extras?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;
   grossAmount?: number; discountAmount?: number; discountOrders?: number; discountThalis?: number;
@@ -112,8 +118,10 @@ export interface ShiftReport {
   /** Round off of the cash in hand: added (+) or taken off (−); 0 = none. */
   cashAdjust?: number;
   /** Each time this report was printed (admin only). */
-  prints?: { at: string; by: string; admin?: boolean }[];
-  /** Prints by waiters (they may have a limit). */
+  prints?: ShiftPrint[];
+  /** Closed shift (a waiter printed or sent its report): only the admin changes it. */
+  lock?: ShiftLock;
+  /** Prints and shares by waiters (they may have a limit). */
   waiterPrints?: number;
   /** First bill of the shift / when its report was printed (ISO time); null = not yet or not known. */
   startAt?: string | null; endAt?: string | null;
@@ -136,6 +144,29 @@ export interface Settings {
   printLimit?: PrintLimit;
 }
 export interface PrintLimit { bill: { on: boolean; max: number }; shift: { on: boolean; max: number } }
+/** One line of the admin's history (Checks page). */
+export interface AuditEntry {
+  id: string; at: string | null; date: string; shift?: number; by: string; byName: string;
+  type: 'opening' | 'adjust' | 'merge' | 'delete' | 'lock' | 'unlock' | 'allow' | 'device' | 'mismatch' | 'removed';
+  /** Cash: old and new amount (null = not entered). */ from?: number | null; to?: number | null;
+  /** Bill numbers + amounts: merged `no` (amount) into `into`, new total `total`; deleted `nos`; allowed `no`. */
+  no?: string; into?: string; nos?: string[]; amount?: number; total?: number;
+  /** Deleted (`removed`): what it was, its name (expense, dish, category, person, table; for a bill: the reason or the dishes taken off) and the bill `no`. */
+  what?: 'expense' | 'menuItem' | 'category' | 'user' | 'bill' | 'billItem' | 'table'; label?: string;
+  /** New phone: name of the old and the new one. */ oldDevice?: string; device?: string;
+}
+/** GET /deleted: everything deleted on a day (`delete`, `merge` and `removed` entries, newest first). */
+export interface DayDeleted { date: string; rows: AuditEntry[] }
+/** GET /checks: one day for the admin. */
+export interface DayChecks {
+  date: string; closed: boolean; audit: AuditEntry[]; locks: DayLocks;
+  /** Order numbers per shift: last one given out, bills that exist, merged away / deleted ones, and how many are missing without a reason. */
+  numbers: { shift: number; last: number; have: number; merged: string[]; deleted: string[]; missing: number; missingNos?: string[] }[];
+  waiters: Bucket[];
+  /** Open bills: never printed, or changed after the print (`printCount` > 0). */
+  open: { id: string; billNo: string; total: number; waiterName: string; printCount: number; shift: number }[];
+}
+export interface PrintRow { id?: string; billNo: string; total: number; waiterName: string; prints: BillPrint[] }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 
 export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string; /** Shift it was added for (older entries: from the time). */ shift?: number }

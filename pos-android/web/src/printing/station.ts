@@ -5,6 +5,9 @@ import type { Order, Settings } from '../types';
 import type { Copy } from './receipt';
 import { printMode } from './rawbt';
 import { POLL } from '../utils/polling';
+import { deviceId } from '../utils/device';
+
+export { deviceId };
 
 /**
  * Shared-printer "print station".
@@ -14,16 +17,7 @@ import { POLL } from '../utils/polling';
  * Free-tier pacing: heartbeat every 30 s; queue poll every 5 s ONLY while this device is the station AND the printer
  * is connected. The server answers polls from memory when the queue is empty (no Firestore reads).
  */
-const DEVICE_KEY = 'srbh.deviceId';
 const STATION_KEY = 'srbh.isStation';
-export function deviceId() {
-  try {
-    let id = localStorage.getItem(DEVICE_KEY);
-    if (!id) { id = crypto.randomUUID(); localStorage.setItem(DEVICE_KEY, id); }
-    return id;
-  } catch { return 'nostorage-' + Math.random().toString(36).slice(2, 12); }
-}
-
 export interface StationInfo { deviceId: string; userName: string; printerName: string | null; lastSeen: string | null; online: boolean }
 type State = {
   enabled: boolean;                // user turned "this device is the print station" on
@@ -65,13 +59,13 @@ async function poll() {
   if (busy || !state.active || p.status !== 'connected' || Date.now() < backoffUntil || !navigator.onLine) return;
   busy = true;
   try {
-    const r = await api<{ job: { id: string; billNo: string } | null; order?: Order; copy?: Copy; settings?: Settings }>('/print-jobs/claim', {
+    const r = await api<{ job: { id: string; billNo: string } | null; order?: Order; copy?: Copy; settings?: Settings; by?: string }>('/print-jobs/claim', {
       method: 'POST', silent: true, body: { deviceId: deviceId() },
     });
     if (!r.job || !r.order || !r.settings) return;
     set({ printingBill: r.job.billNo, lastError: null, lastCode: null });
     try {
-      await printBluetooth(r.order, r.settings, r.copy ?? 'desk');
+      await printBluetooth(r.order, r.settings, r.copy ?? 'desk', r.by);
       await api(`/print-jobs/${r.job.id}/result`, { method: 'POST', silent: true, body: { deviceId: deviceId(), ok: true } });
       set({ printedCount: state.printedCount + 1 });
     } catch (e) {

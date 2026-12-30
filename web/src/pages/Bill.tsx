@@ -9,8 +9,10 @@ import { BillView } from '../components/BillView';
 import { MergeBills, SplitBill } from '../components/BillTools';
 import { BackButton, Field, Modal, Spinner, useUi } from '../components/ui';
 import { parseQty } from './OrderEntry';
-import { inr, ampm } from '../utils/format';
-import { dmy, orderShiftName, soldOn } from '../utils/shift';
+import { clock, inr, ampm } from '../utils/format';
+import { useLocks } from '../components/ShiftLock';
+import { dayOpen, isLocked } from '../../../functions/src/orders';
+import { dmy, orderShift, orderShiftName, soldOn } from '../utils/shift';
 import type { Order, Payment } from '../types';
 import { freedUnprinted } from '../types';
 
@@ -24,7 +26,8 @@ export function BillPage() {
   const { t } = useI18n();
   const { errorText } = useUi();
   const nav = useNavigate();
-  const { data: order, loading, error, setData } = useApi<Order>(`/orders/${id}`);
+  const { data: order, loading, error, setData, reload } = useApi<Order>(`/orders/${id}`);
+  const locks = useLocks(user?.role === 'admin' ? null : order?.date ?? null);
   const [editing, setEditing] = useState(false);
   const [discountOnly, setDiscountOnly] = useState(false);
   const [tool, setTool] = useState<'merge' | 'split' | null>(null);
@@ -43,7 +46,9 @@ export function BillPage() {
   const isAdmin = user?.role === 'admin';
   const cancelled = order.status === 'cancelled';
   // Waiters may change items/rates/discount only until the bill is printed; the admin can always correct a bill.
-  const canEdit = !cancelled && (isAdmin || !(order.printCount ?? 0));
+  // Nor in a closed shift (its report was given).
+  const locked = !isAdmin && (isLocked(locks, orderShift(order)) || !dayOpen(order.date));
+  const canEdit = !cancelled && !locked && (isAdmin || !(order.printCount ?? 0));
   const where = [order.priceCategory ? (order.parcel ? t(`parcel.${order.priceCategory}Price`) : t(`hall.${order.priceCategory}`)) : '', order.tableLabel ? `${(order.tableIds?.length ?? 0) > 1 ? '🔗 ' : ''}${t('common.table')} ${order.tableLabel}` : order.parcel ? `🥡 ${t('parcel.title')}` : '',
     order.persons ? `👥 ${t('tables.persons', { n: order.persons })}` : '', order.seatName ?? ''].filter(Boolean).join(' · ');
 
@@ -54,16 +59,17 @@ export function BillPage() {
           <BackButton fallback="/orders" />
           {t('bill.billNo')} {order.billNo}
           {(order.printCount ?? 0) > 0 && <span className="chip bg-[#1F5F4A] text-white font-bold text-sm whitespace-nowrap shadow-sm" data-testid="print-count">✓ 🖨️ {t('bill.printed', { n: order.printCount ?? 0 })}</span>}
+          {isAdmin && order.offline && <span className="chip bg-bg border border-line text-sm" data-testid="offline-chip">📴 {t('orders.offline')}</span>}
           {order.guest && <span className="chip bg-accent-soft text-primary-dark text-sm">🎁 {t('bill.guest')}</span>}
         </h1>
         <div className="text-sm text-muted">{[where, order.waiterName, orderShiftName(t, order), `${dmy(soldOn(order))} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
       </div>
       {/* Phones: three big tiles (large icon above the label, full width); tablets/laptops: normal buttons */}
       <div className="grid grid-cols-3 gap-2.5 mb-4 max-sm:[&>button]:flex-col max-sm:[&>button]:!gap-1 max-sm:[&>button]:!min-h-[4.75rem] max-sm:[&>button]:!px-1 max-sm:[&>button]:rounded-2xl max-sm:[&>button]:text-sm max-sm:[&>button]:font-bold max-sm:[&>button]:leading-tight max-sm:[&>button>span]:text-2xl max-sm:[&>button>span]:leading-none">
-        <button className="btn-ghost bg-white" disabled={cancelled} data-testid="bill-add-item"
+        <button className="btn-ghost bg-white" disabled={cancelled || locked} data-testid="bill-add-item"
           onClick={() => nav(`/new?add=${order.id}&bill=${encodeURIComponent(order.billNo)}&hall=${order.priceCategory ?? 'nonac'}${order.tableLabel ? `&tl=${encodeURIComponent(order.tableLabel)}` : ''}`)}><span aria-hidden>＋</span> {t('bill.addItem')}</button>
         <button className="btn-ghost bg-white" disabled={!canEdit} onClick={() => setEditing(true)} data-testid="bill-edit"
-          title={canEdit ? undefined : t('bill.editLocked')}><span aria-hidden>✏️</span> {t('bill.edit')}</button>
+          title={canEdit ? undefined : t(locked ? 'lock.closed' : 'bill.editLocked')}><span aria-hidden>✏️</span> {t('bill.edit')}</button>
         <button className="btn-ghost bg-white" onClick={() => nav('/new')} data-testid="bill-cancel-print"><span aria-hidden>✕</span> {t('bill.cancelPrint')}</button>
       </div>
       {/* Orders made separately by mistake → one bill; one bill for two groups → two bills */}
@@ -75,9 +81,11 @@ export function BillPage() {
       {tool === 'split' && <SplitBill order={order} onClose={() => setTool(null)} onDone={(o) => { setTool(null); setData(o); }} />}
       {freedUnprinted(order) && <div className="mb-3 rounded-xl border-2 border-error bg-error/10 px-3 py-2 text-sm font-semibold text-error" data-testid="freed-banner">
         ⚠️ {t('bill.freedInfo', { name: order.freedByName ?? '', time: order.freedAt ? new Date(order.freedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true }) : '' })}</div>}
-      {!canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
-      {!cancelled && <SettlePanel order={order} onChange={setData} onDiscount={() => (canEdit ? setEditing(true) : setDiscountOnly(true))} />}
-      <BillView order={order} onPrinted={() => setData({ ...order, status: 'billed', printCount: (order.printCount ?? 0) + 1 })} />
+      {locked ? <p className="mb-3 rounded-xl border border-warning bg-warning/15 px-3 py-2 text-sm font-semibold" role="status" data-testid="bill-locked">🔒 {t('lock.closed')}</p>
+        : !canEdit && !cancelled && <p className="text-xs text-muted -mt-2 mb-3">🔒 {t('bill.editLocked')}</p>}
+      {!cancelled && <SettlePanel locked={locked} order={order} onChange={setData} onDiscount={() => (canEdit ? setEditing(true) : setDiscountOnly(true))} />}
+      <BillView order={order} onPrinted={(p) => setData({ ...order, ...p })} onReload={() => void reload(true)} />
+      {isAdmin && !!order.prints?.length && <PrintHistory order={order} />}
       {editing && <EditBill order={order} onClose={() => setEditing(false)} onSaved={(o) => { setData(o); setEditing(false); }} />}
       {/* Printed bill (waiter): items are locked, the discount can still be corrected */}
       {discountOnly && <EditBill discountOnly order={order} onClose={() => setDiscountOnly(false)} onSaved={(o) => { setData(o); setDiscountOnly(false); }} />}
@@ -85,11 +93,24 @@ export function BillPage() {
   );
 }
 
+const KIND = { desk: ['🖨️', 'bill.deskCopy'], customer: ['🧾', 'bill.customerCopy'], share: ['📤', 'bill.share'] } as const;
+/** Admin: every print and share of a bill: when, who (username), what. */
+export function PrintHistory({ order }: { order: Pick<Order, 'date' | 'prints'> }) {
+  const { t } = useI18n();
+  return (
+    <section className="card mt-4 p-3 text-sm" data-testid="print-history">
+      <h2 className="font-bold">🖨️ {t('bill.history')}</h2>
+      <ul className="mt-1 space-y-0.5 tabular-nums">{[...order.prints ?? []].sort((a, b) => b.at.localeCompare(a.at)).map((p, i) => <li key={i}>{KIND[p.kind][0]} {t(KIND[p.kind][1])} · <b>{clock(p.at, order.date)}</b> · {p.by}</li>)}</ul>
+    </section>
+  );
+}
+
 /** Payment (cash / online), guest bill and discount — before or after printing. */
-function SettlePanel({ order, onChange, onDiscount }: { order: Order; onChange: (o: Order) => void; onDiscount: () => void }) {
+function SettlePanel({ order, onChange, onDiscount, locked }: { /** Closed shift: only the admin. */ locked: boolean; order: Order; onChange: (o: Order) => void; onDiscount: () => void }) {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState(locked ? 'locked' : '');
+  useEffect(() => setBusy(locked ? 'locked' : ''), [locked]);
   const sub = subtotalOf(order);
   const [guestForm, setGuestForm] = useState<string | null>(null); // guest name / remark dialog
   const settle = async (body: { payment?: Payment | null; guest?: boolean; guestName?: string }, k: string) => {
@@ -133,7 +154,7 @@ function SettlePanel({ order, onChange, onDiscount }: { order: Order; onChange: 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-accent-soft px-3 py-2 text-sm" data-testid="guest-name">
           <span className="min-w-0 break-words"><b>🎁 {t('bill.guestName')}:</b> {order.guestName || <span className="text-muted">{t('bill.guestNoName')}</span>}</span>
           <span className="flex shrink-0 gap-1.5">
-            <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white" onClick={() => setGuestForm(order.guestName ?? '')}>✏️ {t('common.edit')}</button>
+            <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white" disabled={!!busy} onClick={() => setGuestForm(order.guestName ?? '')}>✏️ {t('common.edit')}</button>
             {/* Tapped guest bill by mistake → undo here (back to a normal, payable bill) */}
             <button type="button" className="btn-ghost !min-h-10 !px-3 bg-white text-error" disabled={!!busy} onClick={toggleGuest} data-testid="guest-remove">✕ {t('bill.guestRemove')}</button>
           </span>

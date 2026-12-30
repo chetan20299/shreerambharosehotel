@@ -21,6 +21,8 @@ const MenuPage = lazy(() => import('./pages/Menu'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const HistoryPage = lazy(() => import('./pages/History'));
 const CashBookPage = lazy(() => import('./pages/CashBook'));
+const ChecksPage = lazy(() => import('./pages/Checks'));
+const DeletedPage = lazy(() => import('./pages/Deleted'));
 const ShiftPage = lazy(() => import('./pages/Shift'));
 
 function Guard({ children, admin }: { children: ReactNode; admin?: boolean }) {
@@ -65,6 +67,8 @@ export default function App() {
             <Route path="settings" element={<SettingsPage />} />
             <Route path="settings/:section" element={<SettingsPage />} />
             <Route path="cash" element={<Guard admin><CashBookPage /></Guard>} />
+            <Route path="checks" element={<Guard admin><ChecksPage /></Guard>} />
+            <Route path="deleted" element={<Guard admin><DeletedPage /></Guard>} />
             <Route path="dashboard" element={<Guard admin><DashboardPage /></Guard>} />
             <Route path="menu" element={<Guard admin><MenuPage /></Guard>} />
             <Route path="users" element={<Guard admin><UsersPage /></Guard>} />

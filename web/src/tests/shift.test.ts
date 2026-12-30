@@ -5,8 +5,10 @@ import { APK_CODE, directDownload, isNewer, nextApkUpdate, versionCodeOf } from 
 import { appVersion } from '../utils/appUpdate';
 import { nextOrderNo, type DaySummary } from '../../../functions/src/orders';
 import { billSeq, isOrderNo, orderNumbers, shiftEnd, withStart } from '../../../functions/src/orders';
+import { bizNow, clockSkew, clockStarted, shiftDone, dayOpen, hotelNow, missingNos, openShift, prevShift, setClockSkew, waiterPrints, waiterShifts } from '../../../functions/src/orders';
+import { deviceName } from '../utils/device';
 import { cashRows, cashTotal } from '../utils/cashBook';
-import { notePrint, printLimits, printsLeft, printsUsed } from '../utils/printLimit';
+import { billUsed, notePrint, printLimits, printsLeft, printsUsed } from '../utils/printLimit';
 import { receiptLines, shiftLines, columns } from '../printing/receipt';
 import type { Settings, ShiftReport, ShiftSetup } from '../types';
 
@@ -196,5 +198,54 @@ describe('Paid line on the bill', () => {
     expect(paid(2).tall).toBe(true); expect(paid(3).big).toBe(true);
     expect(paid(3).text.length).toBeLessThanOrEqual(columns(58) / 2);
     expect(paid().tall || paid().big).toBe(true); // larger by default
+  });
+});
+
+describe('closed shifts, server time, who printed', () => {
+  const three = [{ id: 1, start: '10:00', end: '16:00' }, { id: 2, start: '18:00', end: '01:00' }, { id: 3, start: '01:00', end: '02:00' }];
+  const at = (s: string) => bizNow(new Date(`${s}:00+05:30`), three), on = { on: true, at: 'x', by: 'ramesh' };
+  it('a new bill goes past closed shifts; nothing left = null', () => {
+    const n = at('2026-12-30T12:00');
+    expect(openShift(n, undefined, three)).toBe(1); expect(openShift(n, { 1: on }, three)).toBe(2); expect(openShift(n, { 1: on, 2: on }, three)).toBe(3);
+    expect(openShift(n, { 1: on, 2: on, 3: on }, three)).toBeNull(); expect(openShift(n, { 1: { ...on, on: false } }, three)).toBe(1);
+  });
+  it('waiters: only the running shift and the one that just ended, never an earlier day', () => {
+    const list = (s: string) => waiterShifts({}, at(s)).map((x) => `${x.date.slice(8)}/${x.shift}`);
+    expect(list('2026-12-30T12:00')).not.toContain('29/3'); // Shift 1 runs: yesterday is over
+    expect(list('2026-12-31T01:05')).toEqual(expect.arrayContaining(['30/3', '30/2'])); // Shift 3 just started, Shift 2 can still be closed
+    expect(list('2026-12-31T02:30')).toContain('30/3'); // closing the last shift after 2 AM
+    expect([dayOpen('2026-12-30', at('2026-12-31T02:30')), dayOpen('2026-12-30', at('2026-12-31T10:05')), dayOpen('2026-12-31', at('2026-12-31T10:05'))]).toEqual([true, false, true]);
+  });
+  it('shift before, missing numbers, prints since it was opened again', () => {
+    expect([prevShift('2026-12-30', 1, three), prevShift('2026-12-30', 3, three)]).toEqual([{ date: '2026-12-29', shift: 3 }, { date: '2026-12-30', shift: 2 }]);
+    expect(missingNos(5, [1, 3, 4])).toEqual([2, 5]);
+    const ps = [{ at: '2026-12-30T10:00:00Z', by: 'R' }, { at: '2026-12-30T11:00:00Z', by: 'O', admin: true }, { at: '2026-12-30T12:00:00Z', by: 'R', kind: 'pdf' as const }];
+    expect([waiterPrints(ps), waiterPrints(ps, '2026-12-30T10:30:00Z')]).toEqual([2, 1]);
+  });
+  it('a wrong phone clock is corrected, small differences are ignored', () => {
+    setClockSkew(5_000); expect(clockSkew()).toBe(0);
+    setClockSkew(-3600_000); expect(Math.abs(hotelNow().getTime() - Date.now() + 3600_000)).toBeLessThan(1000); setClockSkew(0);
+  });
+  it('extras per waiter; prints and shares count together; username on the bill and the report', () => {
+    expect(summarize(day).byWaiter[0]).toMatchObject({ extra: 70.5, extras: 2 });
+    localStorage.removeItem('srbh.printed');
+    expect(billUsed({ id: 'q1', printCount: 1, shareCount: 2 })).toBe(3); expect(billUsed({ id: 'q1', printCount: 1, shareCount: 2, printExtra: 3 })).toBe(0);
+    const s = { hotelName: 'H', address: '', phone: '', gstin: '', footer: '', paperWidth: 58 } as Settings;
+    expect(receiptLines(day[0]!, s, 'desk', 'ramesh').map((l) => l.text).join('\n')).toMatch(/Printed by:? +ramesh/i);
+    expect(shiftLines(report(day), s, '30/12/2026 4:00 PM', 'ramesh').map((l) => l.text).join('\n')).toMatch(/ramesh/);
+  });
+  it('a shift is completed by its report or the admin; it starts at its time', () => {
+    const s = { orderCount: 1, cancelledCount: 0 }, day = (prints = {}) => ({ shifts: { 1: s }, prints }) as never, at = (t: string) => bizNow(new Date(`2026-12-29T${t}:00+05:30`));
+    expect(shiftDone(day(), {}, 1)).toBe(false);
+    expect(shiftDone(day(), {}, 2)).toBe(true); // no bills
+    expect(shiftDone(day({ 1: [{ at: 'x', by: 'A', admin: true }] }), {}, 1)).toBe(false); // the admin's own print does not complete it
+    expect(shiftDone(day({ 1: [{ at: 'x', by: 'R' }] }), {}, 1)).toBe(true);
+    expect(shiftDone(day(), { 1: { on: false, at: '', by: '' } }, 1)).toBe(true); // opened again by the admin
+    expect([1, 2].map((shift) => clockStarted({ date: '2026-12-29', shift }, at('17:00')))).toEqual([true, false]);
+    expect([1, 2].map((shift) => clockStarted({ date: '2026-12-29', shift }, at('18:00')))).toEqual([true, true]);
+  });
+  it('phone names for the admin', () => {
+    expect(deviceName('Mozilla/5.0 (Linux; Android 13; SM-A125F Build/TP1A; wv) Chrome/131 Mobile SRBHPOS/2.0')).toBe('SM-A125F (app)');
+    expect(deviceName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131 Safari/537')).toBe('Windows · Chrome');
   });
 });

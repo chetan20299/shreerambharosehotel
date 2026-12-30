@@ -22,17 +22,18 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, shiftEnd, withStart, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, shiftEnd, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
 const istToday = () => bizToday();
-import { PARTS, keysToFree, keysToMerge, slotKey, tableOrderNo, type Expense, type Settings, type TableBusy } from '../types';
+import { PARTS, keysToFree, keysToMerge, slotKey, tableOrderNo, type AuditEntry, type DayChecks, type Expense, type PrintRow, type Settings, type TableBusy } from '../types';
+import { deviceId, deviceName } from '../utils/device';
 import { printFont } from '../printing/receipt';
 import { DEFAULT_EXPENSE } from '../utils/expenseItems';
 import { shiftSetup } from '../utils/shiftReport';
 import { nextApkUpdate } from '../utils/apkUpdate';
-import { printLimits, printsLeft } from '../utils/printLimit';
+import { billUsed, printLimits, printsLeft } from '../utils/printLimit';
 import { cashKey, cashRows, cashTotal, type CashBook } from '../utils/cashBook';
 
 // ---------------- setup ----------------
@@ -58,7 +59,7 @@ const usernameOf = (email: string | null) => (email ?? '').split('@')[0]!.split(
 
 type Json = Record<string, unknown>;
 type Role = 'admin' | 'waiter';
-interface Me { id: string; username: string; displayName: string; role: Role; active: boolean; language?: string; uid: string; lastSeenAt?: Timestamp }
+interface Me { id: string; username: string; displayName: string; role: Role; active: boolean; language?: string; uid: string; lastSeenAt?: Timestamp; /** Phone of the last login; `multi`: may use several at a time. */ device?: string; deviceName?: string; multi?: boolean }
 
 const USERNAME = /^[a-z0-9._-]{3,32}$/;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -82,6 +83,7 @@ const TABLES = () => doc(db, 'tableStatus/main');
 
 // ---------------- session ----------------
 // The profile is a live listener: 1 read when the app opens, then only when it changes (disabled, new password …).
+let signingIn = false; // a login writes this phone's id: until then the profile still names the old phone
 let meCache: { u: Me } | null = null; // kept so login/logout code can reset it; the listener is the source of truth
 async function me(_force = false): Promise<Me> {
   await authReady;
@@ -89,18 +91,35 @@ async function me(_force = false): Promise<Me> {
   if (!fu) fail(401, 'Please log in');
   const id = usernameOf(fu!.email);
   const u = await liveDoc(`users/${id}`);
-  if (!u || u.uid !== fu!.uid || !u.active) {
+  // One phone per person: a login on another phone ends this one (not for admins, nor when the admin allowed several).
+  const elsewhere = !signingIn && !!u?.device && u.role !== 'admin' && !u.multi && u.device !== deviceId();
+  if (!u || u.uid !== fu!.uid || !u.active || elsewhere) {
+    if (elsewhere) try { localStorage.setItem('srbh.loggedOut', 'other'); } catch { /* ignore */ } // the login page says why
     meCache = null; stopLive(); await signOut(auth);
     fail(401, 'Session expired. Please log in again.');
   }
   meCache = { u: { ...(u as Me), id } };
+  void syncClock();
   return meCache.u;
 }
+// The hotel's time comes from the server: the issue time of a fresh login token (Firebase Auth, no Firestore read). Checked at
+// app start and again when the phone's clock jumps (changed by hand, or after sleep).
+let clock: Promise<void> | null = null, drift = 0;
+const driftNow = () => Date.now() - performance.now();
+const syncClock = () => (clock ??= (async () => {
+  drift = driftNow();
+  const r = await auth.currentUser?.getIdTokenResult(true);
+  if (r) setClockSkew(Date.parse(r.issuedAtTime) - Date.now());
+})().catch(() => { clock = null; }));
+setInterval(() => { if (clock && navigator.onLine && Math.abs(driftNow() - drift) > 30_000) { clock = null; void syncClock(); } }, 30_000);
+/** A time noted by a phone (offline work): trusted only within [-72h, +5min]. */
+const noted = (v: unknown) => { const t = Date.parse(String(v ?? '')), now = hotelNow().getTime(); return new Date(t > now - 72 * 3600_000 && t < now + 5 * 60_000 ? Math.min(t, now) : now); };
+
 const adminOnly = async () => { const u = await me(); if (u.role !== 'admin') fail(403, 'You do not have permission for this action'); return u; };
 
 const publicUser = (id: string, u: DocumentData) => ({
   id, username: u.username, displayName: u.displayName, role: u.role as Role, active: !!u.active, language: u.language ?? 'en',
-  createdAt: iso(u.createdAt), lastLoginAt: iso(u.lastLoginAt),
+  createdAt: iso(u.createdAt), lastLoginAt: iso(u.lastLoginAt), deviceName: u.deviceName as string | undefined, deviceAt: iso(u.deviceAt), multi: !!u.multi,
 });
 
 /** Creates a hidden Auth account; `ramesh`, then `ramesh+1`, ... if an old account already holds the email. */
@@ -138,7 +157,10 @@ type Live = { data: unknown; ready: Promise<void>; unsub: () => void };
 const SETTINGS = 'hotelSettings/main'; // new shift hours reach every open app at once
 const lives = new Map<string, Live>();
 function liveDoc(path: string): Promise<DocumentData | undefined> {
-  return liveOf(path, (set, err) => onSnapshot(doc(db, path), (s) => { if (path === SETTINGS && s.exists()) setShifts(s.data().shifts ?? s.data().shiftTimes); set(s.data()); }, err)) as Promise<DocumentData | undefined>;
+  return liveOf(path, (set, err) => onSnapshot(doc(db, path), (s) => { if (path === SETTINGS && s.exists()) setShifts(s.data().shifts ?? s.data().shiftTimes); set(s.data());
+    // The own profile changed (logged in elsewhere, disabled): this phone reacts at once, not only at its next request.
+    if (path.startsWith('users/') && lives.has(path)) setTimeout(() => { me().catch((e: { status?: number }) => { if (e.status === 401) dispatchEvent(new Event('srbh:kicked')); }); });
+  }, err)) as Promise<DocumentData | undefined>;
 }
 function liveOf(key: string, start: (set: (v: unknown) => void, err: (e: unknown) => void) => () => void) {
   let l = lives.get(key);
@@ -159,7 +181,43 @@ const pendingDocs = () => liveOf('jobs:pending', (set, err) =>
   onSnapshot(query(col('printJobs'), where('status', 'in', ['queued', 'printing'])), (s) => set(s.docs), err)) as Promise<DocumentSnapshot[]>;
 const pendingJobs = async () => (await pendingDocs()).length;
 /** Jobs this station claimed (job id → what the result step needs), so reporting the result needs no read. */
-const claimed = new Map<string, { orderId: string; tableId: string; attempts: number }>();
+const claimed = new Map<string, { orderId: string; tableId: string; attempts: number; by: string; copy: string }>();
+
+// ---------------- closed shifts + the admin's history ----------------
+const lockRef = (date: string) => doc(db, 'shiftLocks', date);
+/** Closed shifts of a day (live: 1 read per phone and day, then only changes). */
+const locksOf = async (date: string) => ((await liveDoc(`shiftLocks/${date}`).catch((e) => { if ((e as { code?: string }).code === 'permission-denied') return undefined; throw e; }))?.s ?? {}) as DayLocks;
+/** Waiters: nothing changes in a closed shift. (firestore.rules refuse it too.) */
+const needOpen = async (u: Me, date: string, shift: Shift) => { if (u.role !== 'admin' && isLocked(await locksOf(date), shift)) fail(423, 'shift'); };
+/** Waiters change bills of the day that is open now, not of earlier days. */
+const needBill = async (u: Me, o: Order, queuedAt?: unknown) => { if (u.role !== 'admin' && !dayOpen(o.date, bizNow(noted(queuedAt)))) fail(423, 'late'); await needOpen(u, o.date, orderShift(o)); };
+/** The shift before this one when it still has to be completed (its report given) before this one starts; null = nothing to do.
+ *  A shift that already has bills is running. Once done it stays done, so it is read once per shift and phone. */
+const readyShifts = new Set<string>();
+async function prevOpen(date: string, shift: Shift) {
+  const k = `${date}_${shift}`;
+  if (readyShifts.has(k)) return null;
+  const p = prevShift(date, shift), day = (await getDoc(dayRef(date))).data() as DaySummary | undefined;
+  if (!hasBills(day, shift) && !shiftDone(p.date === date ? day : (await getDoc(dayRef(p.date))).data() as DaySummary | undefined, await locksOf(p.date), p.shift)) return p;
+  readyShifts.add(k);
+  return null;
+}
+/** Its time has come, or its first bill was taken. */
+const hasStarted = async (s: { date: string; shift: Shift }, n: ReturnType<typeof bizNow>) => clockStarted(s, n) || hasBills((await getDoc(dayRef(s.date))).data() as DaySummary | undefined, s.shift);
+const HISTORY_DAYS = 90;
+type NewAudit = Omit<AuditEntry, 'id' | 'at' | 'by' | 'byName'>;
+const auditDoc = (u: Me, e: NewAudit) => ({ ...clean(e), by: u.id, byName: u.displayName, at: serverTimestamp() });
+const auditRef = (id?: string) => (id ? doc(db, 'audit', id) : doc(col('audit')));
+/** Admin's "Deleted" page: what was removed, by whom (written together with the deletion itself). */
+const removed = (u: Me, what: AuditEntry['what'], label: string, more: Partial<NewAudit> = {}) => auditDoc(u, { type: 'removed', date: istToday(), what, label: label.slice(0, 500), ...more });
+/** Dishes taken off a bill (or fewer of them): "2 × Thali, 1 × Water". */
+const takenOff = (was: Order['items'], now: Order['items']) => {
+  const left = new Map<string, number>(), key = (i: Order['items'][number]) => `${i.menuItemId}|${i.name}`;
+  for (const i of was) left.set(key(i), (left.get(key(i)) ?? 0) + i.quantity);
+  for (const i of now) if (left.has(key(i))) left.set(key(i), left.get(key(i))! - i.quantity);
+  return [...left].filter(([, n]) => n > 0).map(([k, n]) => `${n} × ${k.slice(k.indexOf('|') + 1)}`).join(', ');
+};
+const toAudit = (d: DocumentSnapshot) => ({ ...d.data(), id: d.id, at: iso(d.data()?.at) }) as AuditEntry;
 
 // ---------------- orders ----------------
 const toOrder = (d: DocumentSnapshot): Order => {
@@ -196,10 +254,10 @@ async function queryOrders(u: Me, q: Record<string, string>) {
   const start = r.start, end = q.toTime ? r.end : istToUtc(addDays(to, 1), shifts()[0]!.start);
   const waiterId = u.role === 'waiter' ? u.id : q.waiterId; // waiters only ever see their own orders (rules enforce it too)
   // Order number search (shift closing, Orders page): equality filters only → 1 read per match, no extra index.
-  // Online bills of a day (shift closing) work the same way.
-  if (q.orderNo || q.payment === 'online') {
+  // Online bills, open (not printed) bills and the bills of one shift of a day work the same way.
+  if (q.orderNo || q.payment === 'online' || q.open || q.shift) {
     if (q.orderNo) need(/^\d{1,6}$/.test(q.orderNo), 'Invalid order number');
-    const eq: QueryConstraint[] = [where('date', '==', from), q.orderNo ? where('orderNo', '==', Number(q.orderNo)) : where('payment', '==', 'online')];
+    const eq: QueryConstraint[] = [where('date', '==', from), q.orderNo ? where('orderNo', '==', Number(q.orderNo)) : q.open ? where('status', '==', 'confirmed') : q.shift ? where('shift', '==', Number(q.shift)) : where('payment', '==', 'online')];
     if (waiterId) eq.push(where('waiterId', '==', waiterId));
     return { orders: (await getDocs(query(col('orders'), ...eq))).docs.map(toOrder), from, to, more: false };
   }
@@ -265,9 +323,10 @@ const keysOf = (t: Record<string, unknown>, tableId: string) => Object.keys(t).f
 /** Status entry without empty fields (Firestore refuses undefined). */
 const busyEntry = (e: Record<string, unknown>) => Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined && v !== '' && v !== 0));
 
-/** Bill printed → count it and free its table. */
-async function markPrinted(orderId: string, tableId = '') {
-  await updateDoc(orderRef(orderId), { status: 'billed', printCount: increment(1), lastPrintedAt: serverTimestamp() });
+/** Bill printed → count it, note who and when (same write) and free its table. */
+const printPatch = (by: string, kind: unknown, at = hotelNow()) => ({ status: 'billed', printCount: increment(1), lastPrintedAt: serverTimestamp(), prints: arrayUnion({ at: at.toISOString(), by, kind: kind === 'customer' ? 'customer' : 'desk' } satisfies BillPrint) });
+async function markPrinted(orderId: string, tableId: string, by: string, kind: unknown) {
+  await updateDoc(orderRef(orderId), printPatch(by, kind));
   await freeTable(tableId, orderId).catch(() => undefined);
 }
 
@@ -310,6 +369,17 @@ function readLayout(b: Json): Layout {
 }
 const tableStatusView = (d: DocumentData | undefined) => Object.fromEntries(Object.entries((d?.t ?? {}) as Record<string, DocumentData>)
   .map(([id, v]) => [id, { orderId: v.orderId, orderNo: v.orderNo, shift: v.shift, waiterId: v.waiterId, waiterName: v.waiterName, since: iso(v.since), persons: v.persons, seatName: v.seatName, group: v.group }]));
+
+/** Sale time of a shift's bill no. 1, when the day record does not have the start (app updated during the shift): 1 read, then saved. */
+const noFirst = new Set<string>();
+async function firstSale(date: string, shift: Shift) {
+  const k = `${date}_${shift}`;
+  if (noFirst.has(k)) return null;
+  const at = (await getDocs(query(col('orders'), where('date', '==', date), where('orderNo', '==', 1))).catch(() => null))?.docs.map(toOrder).find((o) => orderShift(o) === shift)?.createdAt;
+  if (!at) { noFirst.add(k); return null; }
+  void updateDoc(dayRef(date), { [`starts.${shift}`]: at }).catch(() => undefined);
+  return at;
+}
 
 // ---------------- opening cash (counter float, per day + shift) ----------------
 const cashRef = (date: string, shift: number) => doc(db, 'openingCash', `${date}_${shift}`);
@@ -377,6 +447,15 @@ async function saveBackup(name: string, data: unknown) {
  *   year  → when a year has ended, its month records become one record (yearlySummaries/{YYYY}), kept for good.
  * Safe to repeat: a day is marked `closed`; month/year records are written and their parts deleted in one batch.
  */
+/** Kept 90 days: one line per bill, "S1-05|450|ramesh|d:ramesh:1767094200;s:ramesh:1767094260" (one document per day). */
+const logRow = (o: Order) => [o.billNo, o.total, o.waiterId, (o.prints ?? []).map((p) => `${p.kind[0]}:${p.by}:${Math.round(Date.parse(p.at) / 1000)}`).join(';')].join('|');
+const readRow = (row: string): PrintRow => {
+  const [billNo = '', total, waiterName = '', prints = ''] = row.split('|');
+  return { billNo, total: Number(total), waiterName, prints: prints ? prints.split(';').map((p) => { const [k, by = '', at] = p.split(':'); return { kind: k === 'c' ? 'customer' : k === 's' ? 'share' : 'desk', by, at: new Date(Number(at) * 1000).toISOString() }; }) : [] };
+};
+/** Order numbers given out in each shift that no bill has any more. */
+const missingOf = (day: Partial<DaySummary> | undefined, all: Order[]) => Object.fromEntries(Object.keys(day?.seqs ?? {})
+  .map((s) => [s, missingNos(nextOrderNo(day, Number(s)).no - 1, all.filter((o) => String(orderShift(o)) === s).map(billSeq))]).filter(([, xs]) => xs!.length));
 async function compactDay(date: string) {
   const ref = dayRef(date);
   const [dayDoc, orders, exps, cash] = await Promise.all([
@@ -391,15 +470,23 @@ async function compactDay(date: string) {
   // First close: totals recomputed from the bills. Already closed (a late offline bill / expense arrived):
   // bills were already added to the totals when saved, so only the new expenses / cash are added.
   const base: DaySummary = day?.closed ? day : { ...daySummary(all), ...(day?.seq ? { seq: day.seq } : {}), ...(day?.seqs ? { seqs: day.seqs, seqShift: day.seqShift } : {}), ...(day?.prints ? { prints: day.prints } : {}), ...(day?.cashAdjust ? { cashAdjust: day.cashAdjust } : {}), ...(day?.starts ? { starts: day.starts } : {}) } as DaySummary;
+  // Start of a shift whose first bill was made before the app noted it.
+  if (!day?.closed) for (const o of all) { const k = String(orderShift(o)), cur = day?.starts?.[k]; if (!cur && o.createdAt) { const s = (base.starts ??= {}); if (!s[k] || o.createdAt < s[k]!) s[k] = o.createdAt; } }
   const next = withDayExtras(base, exps.docs.map((d) => d.data() as { description: string; amount: number; time: string; shift?: number }), cash.docs.map((d) => d.data() as { shift: number; amount: number }));
   // Unprinted bills of that day still holding a table: free the table.
   for (const o of all) if (o.tableId && o.status === 'confirmed') await freeTable(o.tableId, o.id).catch(() => undefined);
   const first = writeBatch(db);
   first.set(ref, clean({ ...next, date, closed: true, updatedAt: null }));
   first.update(ref, { updatedAt: serverTimestamp() });
+  // The admin's history: the saved totals against the bills themselves, who printed what, and numbers without a bill.
+  if (day && !day.closed) {
+    const r2 = (n?: number) => Math.round((n ?? 0) * 100) / 100, real = daySummary(all);
+    if (day.orderCount !== real.orderCount || r2(day.totalAmount) !== real.totalAmount) first.set(auditRef(`total_${date}`), { type: 'mismatch', date, from: r2(day.totalAmount), to: real.totalAmount, by: 'system', byName: '', at: serverTimestamp() });
+  }
+  if (all.length) first.set(doc(db, 'printLog', date), { date, rows: arrayUnion(...all.map(logRow)), ...(day?.closed ? {} : { missing: missingOf(day, all) }) }, { merge: true });
   exps.docs.forEach((d) => first.delete(d.ref));
   cash.docs.forEach((d) => first.delete(d.ref));
-  const room = Math.max(0, 450 - exps.size - cash.size);
+  const room = Math.max(0, 440 - exps.size - cash.size);
   orders.docs.slice(0, room).forEach((d) => first.delete(d.ref));
   await first.commit();
   for (let i = room; i < orders.size; i += 450) { const b = writeBatch(db); orders.docs.slice(i, i + 450).forEach((d) => b.delete(d.ref)); await b.commit(); }
@@ -479,6 +566,9 @@ async function runCompaction() {
   }
   if (full) {
     await compactPeriods(today);
+    // The admin's history is kept for 90 days.
+    const old = addDays(today, -HISTORY_DAYS);
+    for (const c of ['audit', 'shiftLocks', 'printLog']) { const xs = await getDocs(query(col(c), where('date', '<', old), limit(200))); const batch = writeBatch(db); xs.docs.forEach((d) => batch.delete(d.ref)); if (xs.size) await batch.commit(); }
     try { localStorage.setItem(FULL, today); } catch { /* ignore */ }
   }
   // Old print jobs (TTL policies need billing, so the free plan cleans them here).
@@ -569,8 +659,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       bad();
     }
     meCache = null;
-    const u = await me(true);
-    await updateDoc(users(u.id), { lastLoginAt: serverTimestamp(), lastSeenAt: serverTimestamp() });
+    signingIn = true;
+    const u = await me(true).catch((e) => { signingIn = false; throw e; });
+    try { await updateDoc(users(u.id), { lastLoginAt: serverTimestamp(), lastSeenAt: serverTimestamp(), device: deviceId(), deviceName: deviceName(), deviceAt: serverTimestamp() }); } finally { signingIn = false; }
+    // Another phone than last time (or this phone's data was cleared): the admin sees it.
+    if (u.device && u.device !== deviceId()) void setDoc(auditRef(), auditDoc(u, { type: 'device', date: istToday(), oldDevice: u.deviceName, device: deviceName() })).catch(() => undefined);
     void notePassword(u.id, password);
     compactSoon(u, true);
     return { user: publicUser(u.id, u), csrfToken: '' };
@@ -654,6 +747,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const patch: Json = { updatedAt: serverTimestamp() };
     if (b.displayName !== undefined) { patch.displayName = text(b.displayName, 60); need(patch.displayName, 'Name is required'); }
     if (typeof b.active === 'boolean') patch.active = b.active;
+    if (typeof b.multi === 'boolean') patch.multi = b.multi;
     if (b.role === 'admin' || b.role === 'waiter') patch.role = b.role;
     if (b.password) {
       const pw = String(b.password);
@@ -681,8 +775,9 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const a = await adminOnly();
     const id = x[1]!;
     need(id !== a.id, 'You cannot delete your own account');
-    const batch = writeBatch(db);
+    const gone = (await getDoc(users(id))).data(), batch = writeBatch(db);
     for (const ref of [users(id), doc(db, 'logins', id), credentials(id)]) batch.delete(ref);
+    batch.set(auditRef(), removed(a, 'user', gone ? `${gone.displayName} (${id})` : id));
     await batch.commit();
     return { ok: true };
   }
@@ -728,7 +823,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     return { id, ...c };
   }
   if ((x = m(/^\/menu\/categories\/([\w-]+)$/))) {
-    await adminOnly();
+    const a = await adminOnly();
     const id = x[1]!, md = asMenu((await getDoc(MENU())).data());
     if (!md.categories[id]) fail(404, 'Category not found');
     if (method === 'PATCH') {
@@ -738,7 +833,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     }
     if (method === 'DELETE') {
       if (Object.values(md.items).some((i) => i.categoryId === id)) fail(409, 'Move or delete the items in this category first');
-      await updateDoc(MENU(), { [`categories.${id}`]: deleteField() });
+      const batch = writeBatch(db);
+      batch.update(MENU(), { [`categories.${id}`]: deleteField() });
+      batch.set(auditRef(), removed(a, 'category', md.categories[id]!.name));
+      await batch.commit();
       return { ok: true };
     }
   }
@@ -752,7 +850,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     return { id, ...it };
   }
   if ((x = m(/^\/menu\/([\w-]+)$/))) {
-    await adminOnly();
+    const a = await adminOnly();
     const id = x[1]!, md = asMenu((await getDoc(MENU())).data());
     const before = md.items[id] ?? fail(404, 'Menu item not found');
     if (method === 'PATCH') {
@@ -763,7 +861,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       return { id, ...next };
     }
     if (method === 'DELETE') {
-      await updateDoc(MENU(), { [`items.${id}`]: deleteField() }); // past orders keep their own copy of name/price
+      const batch = writeBatch(db);
+      batch.set(auditRef(), removed(a, 'menuItem', before.name, { amount: before.price }));
+      batch.update(MENU(), { [`items.${id}`]: deleteField() }); // past orders keep their own copy of name/price
+      await batch.commit();
       return { ok: true };
     }
   }
@@ -796,17 +897,20 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     // Menu from the live listener (already on this phone, kept fresh): saves 1 read per order.
     const md = asMenu(await liveDoc('config/menu'));
     await loadSettings(); // current shift hours (live listener: no read)
+    await Promise.race([syncClock(), new Promise((ok) => setTimeout(ok, 3000))]); // the server's time (done at app start)
+    // Offline sale time is trusted only within [-72h, +5min]. The hotel's day + shift come from the sale time (so offline
+    // bills agree): the running shift, or between shifts the next one, never a finished one. `createdAt` + `time` keep the
+    // real date and time.
+    const at = noted(offline ? b.clientCreatedAt : undefined), biz = bizNow(at), locks = await locksOf(biz.date);
+    // Closed shift: the bill goes to the next one of the day. Sold offline before it was closed → still its own shift.
+    const before = offline && at.toISOString() < (locks[biz.shift]?.at ?? '');
+    const goesTo = before ? biz.shift : openShift(biz, locks) ?? (offline || u.role === 'admin' ? biz.shift : null);
+    if (!offline && u.role !== 'admin' && goesTo && await prevOpen(biz.date, goesTo)) fail(423, 'prev'); // the shift before is completed first
     return runTransaction(db, async (tx) => {
       const existing = await tx.get(ref);
       if (existing.exists()) return { order: toOrder(existing), duplicate: true };
       const { items } = buildItems(lines, menuMap(md), priceCategory);
-      const nowMs = Date.now();
-      const client = offline && b.clientCreatedAt ? Date.parse(String(b.clientCreatedAt)) : NaN;
-      // Offline sale time is trusted only within [-72h, +5min] (phone clocks drift).
-      const at = new Date(client > nowMs - 72 * 3600_000 && client < nowMs + 5 * 60_000 ? Math.min(client, nowMs) : nowMs);
-      // The hotel's day + shift from the sale time (so offline bills agree): the running shift, or between shifts the
-      // next one, never a finished one. `createdAt` + `time` keep the real date and time.
-      const { date, shift, time } = bizNow(at);
+      const { date, time } = biz, shift = goesTo ?? fail(423, 'day');
       const day = (await tx.get(dayRef(date))).data() as (DaySummary & { seq?: number }) | undefined;
       const st = (tableId ? (await tx.get(TABLES())).data()?.t ?? {} : {}) as Record<string, DocumentData>;
       const taken = tableId ? keysOf(st, tableId) : [];
@@ -869,11 +973,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     let done = 0, skipped = 0;
     const all = [...[...online].map((i) => [i, 'online'] as const), ...cash.map((i) => [i, 'cash'] as const), ...clear.map((i) => [i, null] as const)];
     /** One bill on its own (fallback): its own transaction with the day record. */
+    const closed = async (o: Order) => u.role === 'waiter' && (!dayOpen(o.date) || isLocked(await locksOf(o.date), orderShift(o)));
+    let locked = 0; // bills of a closed shift: left as they are
     const one = (id: string, payment: 'online' | 'cash' | null) => runTransaction(db, async (tx) => {
       const snap = await tx.get(orderRef(id)).catch(() => null);
       if (!snap?.exists()) return false;
       const cur = toOrder(snap);
       if ((u.role === 'waiter' && cur.waiterId !== u.id) || cur.status === 'cancelled' || cur.guest || (cur.payment ?? null) === payment) return false;
+      if (await closed(cur)) { locked++; return false; }
       const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
       tx.update(orderRef(id), { payment, paidAt: serverTimestamp() });
       tx.set(dayRef(cur.date), { ...applyToDay(day, cur, { ...cur, payment }), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
@@ -885,9 +992,12 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const group = all.slice(k, k + 50);
       const r = await runTransaction(db, async (tx) => {
         const snaps = await Promise.all(group.map(([id]) => tx.get(orderRef(id)).catch(() => null)));
-        const todo = group.map(([, payment], n) => ({ payment, snap: snaps[n] }))
+        const open = group.map(([, payment], n) => ({ payment, snap: snaps[n] }))
           .filter((x) => x.snap?.exists()).map((x) => ({ payment: x.payment, cur: toOrder(x.snap!) }))
           .filter(({ cur, payment }) => !((u.role === 'waiter' && cur.waiterId !== u.id) || cur.status === 'cancelled' || cur.guest || (cur.payment ?? null) === payment));
+        const todo: typeof open = [];
+        for (const x of open) if (!(await closed(x.cur))) todo.push(x);
+        if (todo.length < open.length) locked++;
         const days = new Map<string, DaySummary | undefined>();
         for (const d of new Set(todo.map((x) => x.cur.date))) days.set(d, (await tx.get(dayRef(d))).data() as DaySummary | undefined);
         for (const { cur, payment } of todo) {
@@ -900,6 +1010,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       if (r !== null) { done += r; skipped += group.length - r; continue; }
       for (const [id, payment] of group) { if (await one(id, payment)) done++; else skipped++; } // group refused: bill by bill
     }
+    if (!done && locked) fail(423, 'shift');
     return { done, skipped };
   }
   if (key === 'POST /orders/delete') {
@@ -930,10 +1041,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       await batch.commit();
     }
     for (const d of new Set(dates)) await recomputeDay(d);
+    // Noted per day + shift, so a missing order number has a reason.
+    const a = await adminOnly(), gone = new Map<string, Order[]>();
+    for (const o of orders) { const k = `${o.date}|${orderShift(o)}`; gone.set(k, [...(gone.get(k) ?? []), o]); }
+    for (const [k, xs] of [...gone].slice(0, 100)) await setDoc(auditRef(), auditDoc(a, { type: 'delete', date: k.split('|')[0]!, shift: Number(k.split('|')[1]), nos: xs.map((o) => o.billNo).slice(0, 500), amount: Math.round(xs.reduce((s, o) => s + o.total * 100, 0)) / 100 })).catch(() => undefined);
     for (const o of orders) if (o.tableId) await freeTable(o.tableId, o.id).catch(() => undefined);
     return { count: docs.length, backupPath, more: docs.length === 5000 };
   }
-  if ((x = m(/^\/orders\/([\w-]+)(?:\/(items|printed|cancel|settle|merge|split))?$/))) {
+  if ((x = m(/^\/orders\/([\w-]+)(?:\/(items|printed|shared|allow-print|cancel|settle|merge|split))?$/))) {
     const u = await me();
     const id = x[1]!;
     const load = async () => {
@@ -947,7 +1062,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
      * Saves a changed order and adjusts the day totals by the difference, in one transaction.
      * The checks of load() run here on the transaction's own copy (no separate read); the menu comes from the live listener.
      */
-    const change = async (fn: (cur: Order, menu: Map<string, MenuItem>) => { next: Order; patch: Json }) => {
+    const change = async (fn: (cur: Order, menu: Map<string, MenuItem>) => { next: Order; patch: Json; log?: DocumentData }) => {
       const md = asMenu(await liveDoc('config/menu'));
       return runTransaction(db, async (tx) => {
       const snap = await tx.get(orderRef(id)).catch((e) => { if ((e as { code?: string }).code === 'permission-denied') fail(404, 'Order not found'); throw e; });
@@ -955,8 +1070,10 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const cur = toOrder(snap);
       if (u.role === 'waiter' && cur.waiterId !== u.id) fail(404, 'Order not found');
       if (cur.status === 'cancelled') fail(409, 'Order is cancelled');
+      await needBill(u, cur, b.queuedAt);
       const day = (await tx.get(dayRef(cur.date))).data() as DaySummary | undefined;
-      const { next, patch } = fn(cur, menuMap(md));
+      const { next, patch, log } = fn(cur, menuMap(md));
+      if (log) tx.set(auditRef(), log);
       tx.update(orderRef(id), patch);
       tx.set(dayRef(cur.date), { ...applyToDay(day, cur, next), date: cur.date, updatedAt: serverTimestamp() }, { merge: true });
       return next;
@@ -981,7 +1098,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         for (const i of cur.items) if (!menu.has(i.menuItemId)) menu.set(i.menuItemId, { id: i.menuItemId, name: i.name, price: i.unitPrice, type: i.type, isThali: i.isThali, active: true });
         const { items } = buildItems(lines, menu, cur.priceCategory ?? 'nonac', { override: true, allowInactive: true });
         const p = priceOrder(items, discount ?? cur.discount ?? 0, !!cur.guest);
-        return { next: { ...cur, items, ...p }, patch: { items: compactItems(items), ...p } };
+        const off = takenOff(cur.items, items);
+        return { next: { ...cur, items, ...p }, patch: { items: compactItems(items), ...p }, ...(off ? { log: removed(u, 'billItem', off, { date: cur.date, shift: orderShift(cur), no: cur.billNo, amount: Math.max(0, Math.round((cur.total - p.total) * 100) / 100) }) } : {}) };
       });
     }
     // Payment (cash / online / not yet), guest bill on/off and discount: before or after printing (a wrong tap can be undone).
@@ -1011,11 +1129,13 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const ids = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(String).filter((i) => ID.test(i)))].slice(0, 20);
       const srcIds = ids(b.orders).filter((i) => i !== id), freeIds = ids(b.tables);
       need(srcIds.length + freeIds.length, 'Choose the bills or tables to merge');
+      need(srcIds.length <= 14, 'Merge at most 15 bills at a time');
       const halls = asLayout(await liveDoc('config/layout')).halls;
       return runTransaction(db, async (tx) => {
         const st = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
         const bills: Order[] = [];
         for (const s of [id, ...srcIds]) bills.push(openBill(await tx.get(orderRef(s)).catch(() => null)));
+        for (const o of bills) await needBill(u, o);
         const cur = mergeKeeper(bills), rest = bills.filter((o) => o !== cur);
         const labelOf = new Map(halls[cur.priceCategory ?? 'nonac'].tables.map((t) => [t.id, t.label]));
         need(!freeIds.length || !cur.parcel, 'A parcel bill has no table');
@@ -1030,7 +1150,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         days.set(cur.date, applyToDay(days.get(cur.date), cur, next));
         for (const o of rest) days.set(o.date, applyToDay(days.get(o.date), o, null));
         tx.update(orderRef(cur.id), { ...change, items: compactItems(next.items) });
-        for (const o of rest) tx.delete(orderRef(o.id));
+        // The admin's list of merged bills keeps the old number and amount (the rules refuse the merge without it).
+        for (const o of rest) {
+          tx.delete(orderRef(o.id));
+          tx.set(auditRef(`merge_${o.id}`), auditDoc(u, { type: 'merge', date: o.date, shift: orderShift(o), no: o.billNo, amount: o.total, into: cur.billNo, total: next.total }));
+        }
         for (const [d, day] of days) tx.set(dayRef(d), { ...day, date: d, updatedAt: serverTimestamp() }, { merge: true });
         // Every table of the merged bill now points to it (shown as "3+5" on the floor plan).
         const keys = keysToMerge(st, cur.id, rest.map((o) => o.id), freeIds);
@@ -1051,6 +1175,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
         const dup = await tx.get(orderRef(newId));
         const cur = openBill(await tx.get(orderRef(id)).catch(() => null));
         if (dup.exists()) return { order: cur, created: toOrder(dup) }; // sent twice (lost reply)
+        await needBill(u, cur);
         const st = ((await tx.get(TABLES())).data()?.t ?? {}) as Record<string, DocumentData>;
         const day = (await tx.get(dayRef(cur.date))).data() as (DaySummary & { seq?: number }) | undefined;
         const { moved, left } = splitItems(cur.items, take);
@@ -1096,7 +1221,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       // No pre-read: the rules refuse a cancelled bill; the table comes from the bill on screen (only this bill's
       // own table entries are ever freed, so a wrong hint cannot free someone else's table).
       if (typeof b.tableId === 'string') {
-        await updateDoc(orderRef(id), { status: 'billed', printCount: increment(1), lastPrintedAt: serverTimestamp() }).catch((e) => {
+        await updateDoc(orderRef(id), printPatch(u.id, b.copy, noted(b.at))).catch((e) => {
           if ((e as { code?: string }).code === 'permission-denied' || (e as { code?: string }).code === 'not-found') fail(409, 'Order is cancelled');
           throw e;
         });
@@ -1105,8 +1230,22 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       }
       const o = await load();
       if (o.status === 'cancelled') fail(409, 'Order is cancelled');
-      await markPrinted(o.id, o.tableId);
+      await markPrinted(o.id, o.tableId, u.id, b.copy);
       return { ok: true };
+    }
+    // Sent as PDF: counts for the waiters' print limit like a print.
+    if (x[2] === 'shared' && method === 'POST') {
+      await updateDoc(orderRef(id), { ...(u.role === 'admin' ? {} : { shareCount: increment(1) }), prints: arrayUnion({ at: noted(b.at).toISOString(), by: u.id, kind: 'share' } satisfies BillPrint) });
+      return { ok: true };
+    }
+    // Admin: one more print for the waiter although the limit is used up.
+    if (x[2] === 'allow-print' && method === 'POST') {
+      const a = await adminOnly(), o = await load(), batch = writeBatch(db);
+      const max = printLimits(await loadSettings()).bill.max, extra = Math.max(0, (o.printCount ?? 0) + (o.shareCount ?? 0) - max + 1); // so exactly one is left
+      batch.update(orderRef(id), { printExtra: extra });
+      batch.set(auditRef(), auditDoc(a, { type: 'allow', date: o.date, shift: orderShift(o), no: o.billNo }));
+      await batch.commit();
+      return { ...o, printExtra: extra };
     }
     if (x[2] === 'cancel' && method === 'POST') {
       const a = await adminOnly();
@@ -1114,7 +1253,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const reason = text(b.reason, 200);
       need(reason.length >= 3, 'Give a reason');
       if (o.status === 'cancelled') fail(409, 'Already cancelled');
-      await change((cur) => ({ next: { ...cur, status: 'cancelled' }, patch: { status: 'cancelled', cancelReason: reason, cancelledBy: a.id, cancelledAt: serverTimestamp() } }));
+      await change((cur) => ({ next: { ...cur, status: 'cancelled' }, patch: { status: 'cancelled', cancelReason: reason, cancelledBy: a.id, cancelledAt: serverTimestamp() },
+        log: removed(a, 'bill', reason, { date: cur.date, shift: orderShift(cur), no: cur.billNo, amount: cur.total }) }));
       await freeTable(o.tableId, o.id).catch(() => undefined);
       return { ok: true };
     }
@@ -1127,9 +1267,12 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     return { layout: asLayout(lay), status: tableStatusView(st) };
   }
   if (key === 'PUT /layout') {
-    await adminOnly();
-    const lay = readLayout(b);
-    await setDoc(doc(db, 'config/layout'), { ...lay, updatedAt: serverTimestamp() });
+    const a = await adminOnly();
+    const lay = readLayout(b), old = asLayout(await liveDoc('config/layout')), batch = writeBatch(db);
+    const off = (['ac', 'nonac'] as const).flatMap((h) => old.halls[h].tables.filter((tb) => !lay.halls[h].tables.some((n) => n.id === tb.id)).map((tb) => tb.label));
+    if (off.length) batch.set(auditRef(), removed(a, 'table', off.join(', ')));
+    batch.set(doc(db, 'config/layout'), { ...lay, updatedAt: serverTimestamp() });
+    await batch.commit();
     return lay;
   }
   // Manual free: with the bill's id → every table of that bill (a merged bill frees all its tables; a split part only itself).
@@ -1156,7 +1299,23 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     // The cash left for tomorrow's first shift is counted when tonight's last one is closed.
     need(DATE.test(date) && (date <= istToday() || (shift === shifts()[0]!.id && date === addDays(istToday(), 1))), 'Choose a valid date (not in the future)');
     need(Number.isFinite(amount) && amount >= 0 && amount <= 1_000_000 && Math.round(amount * 100) === amount * 100, 'Enter an amount between ₹0 and ₹10,00,000');
-    await setDoc(cashRef(date, shift), { date, shift, amount, by: u.id, byName: u.displayName, at: serverTimestamp() });
+    if (u.role !== 'admin') {
+      // Opening cash of a shift that has started, or (the same record) closing cash of the shift before it while that is not closed.
+      const n = bizNow(noted(b.queuedAt)), now = waiterShifts(await locksOf(n.date), n), it = { date, shift }, before = prevShift(date, shift);
+      const may = async (s: { date: string; shift: Shift }) => now.some((v) => sameShift(v, s)) && await hasStarted(s, n);
+      const closing = await may(before) && !isLocked(await locksOf(before.date), before.shift);
+      if (!closing && !await may(it)) fail(423, 'late');
+      await needOpen(u, date, shift);
+      const of = closing ? before : it;
+      if (!b.queuedAt && await prevOpen(of.date, of.shift)) fail(423, 'prev');
+    }
+    await runTransaction(db, async (tx) => {
+      const old = (await tx.get(cashRef(date, shift))).data()?.amount as number | undefined;
+      if (old === amount) return;
+      if (old !== undefined && u.role !== 'admin') fail(423, 'set'); // entered once: then only the admin changes it
+      tx.set(cashRef(date, shift), { date, shift, amount, by: u.id, byName: u.displayName, at: serverTimestamp() });
+      tx.set(auditRef(), auditDoc(u, { type: 'opening', date, shift, from: old ?? null, to: amount }));
+    });
     return { date, shift, amount, byName: u.displayName };
   }
 
@@ -1169,7 +1328,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const admin = u.role === 'admin', sk = String(shift);
     const after = nextShift(date, shift);
     const dayOf = (d: string) => getDoc(dayRef(d)).then((x) => x.data() as (DaySummary & { closed?: boolean }) | undefined);
-    const [day, cash, nextCash, nextDay, expenses] = await Promise.all([
+    const [locks, day, cash, nextCash, nextDay, expenses] = await Promise.all([
+      locksOf(date),
       dayOf(date),
       getDoc(cashRef(date, shift)),
       getDoc(cashRef(after.date, after.shift)),
@@ -1186,25 +1346,108 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
     const prints: ShiftPrint[] = day?.prints?.[sk] ?? [];
     const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift)] ?? null;
-    return { date, shift, summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: day?.starts?.[sk] ?? null, endAt: shiftEnd(prints), waiterPrints: prints.filter((p) => !p.admin).length, ...(admin ? { prints } : {}) };
+    const lock = locks[sk];
+    return { date, shift, ...(lock ? { lock } : {}), summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: day?.starts?.[sk] ?? (day && !day.closed && summary.orderCount + summary.cancelledCount ? await firstSale(date, shift) : null), endAt: shiftEnd(prints), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(admin ? { prints } : {}) };
   }
   // Round off of the cash in hand (+ / −), kept in the day record like the print log (1 write, no extra read). 0 removes it.
   if (key === 'PUT /shift-report/adjust') {
-    await me();
+    const u = await me();
     const date = String(b.date ?? ''), shift = Number(b.shift), amount = Number(b.amount);
     need(DATE.test(date) && validShift(shift), 'Invalid shift');
     need(Number.isFinite(amount) && Math.abs(amount) <= 1_000_000 && Math.abs(Math.round(amount * 100) - amount * 100) < 1e-6, 'Enter an amount between ₹0 and ₹10,00,000');
-    await updateDoc(dayRef(date), { [`cashAdjust.${shift}`]: amount });
+    if (u.role !== 'admin') { const n = bizNow(); if (!waiterShifts(await locksOf(n.date), n).some((s) => sameShift(s, { date, shift }))) fail(423, 'late'); await needOpen(u, date, shift); }
+    await runTransaction(db, async (tx) => {
+      const day = (await tx.get(dayRef(date))).data() as DaySummary | undefined ?? fail(404, 'No orders in this shift yet'), old = day.cashAdjust?.[shift] ?? 0;
+      if (old === amount) return;
+      tx.update(dayRef(date), { [`cashAdjust.${shift}`]: amount });
+      tx.set(auditRef(), auditDoc(u, { type: 'adjust', date, shift, from: old, to: amount }));
+    });
     return { ok: true };
   }
-  // A shift report was printed: noted in the day record (1 write), so the admin sees when and by whom.
+  // A shift report was printed or sent: noted in the day record, so the admin sees when and by whom. A waiter's report
+  // closes the shift (once): from then on only the admin changes it or opens it again.
   if (key === 'POST /shift-report/printed') {
     const u = await me();
-    const date = String(b.date ?? ''), shift = Number(b.shift), at = Date.parse(String(b.at ?? ''));
+    const date = String(b.date ?? ''), shift = Number(b.shift), at = Date.parse(String(b.at ?? '')), now = hotelNow().getTime();
     need(DATE.test(date) && validShift(shift), 'Invalid shift');
-    need(at > Date.now() - 72 * 3600_000 && at < Date.now() + 5 * 60_000, 'Invalid time');
-    await updateDoc(dayRef(date), { [`prints.${shift}`]: arrayUnion({ at: new Date(at).toISOString(), by: u.displayName, ...(u.role === 'admin' ? { admin: true } : {}) }) });
+    need(at > now - 72 * 3600_000 && at < now + 5 * 60_000, 'Invalid time');
+    const when = new Date(at).toISOString(), batch = writeBatch(db);
+    const entry: ShiftPrint = { at: when, by: u.displayName, user: u.id, ...(b.kind === 'pdf' || b.kind === 'whatsapp' ? { kind: b.kind } : {}), ...(u.role === 'admin' ? { admin: true } : {}) };
+    batch.update(dayRef(date), { [`prints.${shift}`]: arrayUnion(entry) });
+    if (u.role !== 'admin' && !isLocked(await locksOf(date), shift)) {
+      batch.set(lockRef(date), { date, last: String(shift), s: { [shift]: { on: true, at: when, by: u.id } } }, { merge: true });
+      batch.set(auditRef(), auditDoc(u, { type: 'lock', date, shift }));
+    }
+    await batch.commit();
     return { ok: true };
+  }
+  // Waiters: the shift that must be completed before the next bill can be taken (null = go on).
+  if (key === 'GET /shift-ready') {
+    const u = await me(), n = bizNow(), goes = u.role === 'admin' ? null : openShift(n, await locksOf(n.date));
+    return { prev: goes ? await prevOpen(n.date, goes) : null };
+  }
+  if (key === 'GET /shift-lock') { await me(); const date = q.date ?? istToday(); need(DATE.test(date), 'Date must be YYYY-MM-DD'); return { date, locks: await locksOf(date) }; }
+  // Admin: close a shift without printing, or open it again (its report may then be printed again).
+  if (key === 'POST /shift-lock') {
+    const a = await adminOnly(), date = String(b.date ?? ''), shift = Number(b.shift), on = !!b.locked, when = hotelNow().toISOString(), batch = writeBatch(db);
+    need(DATE.test(date) && validShift(shift), 'Invalid shift');
+    batch.set(lockRef(date), { date, last: String(shift), s: { [shift]: on ? { on, at: when, by: a.id } : { on, reopenedAt: when, reopenedBy: a.id } } }, { merge: true });
+    batch.set(auditRef(), auditDoc(a, { type: on ? 'lock' : 'unlock', date, shift }));
+    await batch.commit();
+    return { ok: true };
+  }
+
+  // ===== the admin's checks: who changed what, merged bills, order numbers, prints =====
+  if (key === 'GET /checks') {
+    await adminOnly();
+    const date = q.date ?? istToday();
+    need(DATE.test(date), 'Date must be YYYY-MM-DD');
+    const [dayDoc, aud, locks, open] = await Promise.all([getDoc(dayRef(date)), getDocs(query(col('audit'), where('date', '==', date))), locksOf(date), getDocs(query(col('orders'), where('date', '==', date), where('status', '==', 'confirmed')))]);
+    const day = dayDoc.data() as (DaySummary & { closed?: boolean }) | undefined;
+    const audit = aud.docs.map(toAudit).sort((p, r) => (r.at ?? '').localeCompare(p.at ?? ''));
+    const log = day?.closed ? (await getDoc(doc(db, 'printLog', date))).data()?.missing as Record<string, number[]> | undefined : undefined;
+    const numbers = [...new Set([...Object.keys(day?.seqs ?? {}), ...Object.keys(day?.shifts ?? {})])].map(Number).sort((p, r) => shiftPos(p) - shiftPos(r)).map((shift) => {
+      const last = nextOrderNo(day, shift).no - 1, sum = day?.shifts?.[shift], have = (sum?.orderCount ?? 0) + (sum?.cancelledCount ?? 0);
+      const of = audit.filter((x) => x.shift === shift), merged = of.flatMap((x) => (x.type === 'merge' ? [x.no!] : [])), deleted = of.flatMap((x) => (x.type === 'delete' ? x.nos ?? [] : []));
+      const why = new Set([...merged, ...deleted]);
+      return { shift, last, have, merged, deleted, missing: Math.max(0, last - have - why.size), ...(log?.[shift] ? { missingNos: log[shift]!.map((n) => billNumber(n, shift)).filter((n) => !why.has(n)) } : {}) };
+    }).filter((n) => n.last);
+    return { date, closed: !!day?.closed, audit, locks, numbers, waiters: day?.byWaiter ?? [],
+      open: open.docs.map(toOrder).sort((p, r) => billSeq(p) - billSeq(r)).map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterName, printCount: o.printCount ?? 0, shift: orderShift(o) })) } satisfies DayChecks;
+  }
+  // Everything deleted on a day (by the time it was deleted), and by whom.
+  if (key === 'GET /deleted') {
+    await adminOnly();
+    const date = q.date ?? istToday();
+    need(DATE.test(date), 'Date must be YYYY-MM-DD');
+    const { start, end } = istRange(date, date, undefined, undefined, dayOffset());
+    const rows = (await getDocs(query(col('audit'), where('at', '>=', Timestamp.fromDate(start)), where('at', '<', Timestamp.fromDate(end)), orderBy('at', 'desc')))).docs.map(toAudit);
+    return { date, rows: rows.filter((r) => ['delete', 'merge', 'removed'].includes(r.type)) };
+  }
+  // Every print of a day: today's bills page by page, closed days from their own record (1 read).
+  if (key === 'GET /checks/prints') {
+    const a = await adminOnly(), date = q.date ?? istToday();
+    const log = date < istToday() ? (await getDoc(doc(db, 'printLog', date))).data()?.rows as string[] | undefined : undefined;
+    if (log) return { rows: log.map(readRow).sort((p, r) => p.billNo.localeCompare(r.billNo, undefined, { numeric: true })), more: false };
+    const r = await queryOrders(a, { from: date, to: date, limit: '50', ...(q.before ? { before: q.before } : {}) });
+    return { rows: r.orders.map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterId, prints: o.prints ?? [] })), more: r.more, before: r.orders.at(-1)?.createdAt };
+  }
+  // Counts the bills themselves (1 read per bill, only when the admin asks) and compares with the saved totals.
+  if (key === 'GET /checks/recount') {
+    await adminOnly();
+    const date = String(q.date ?? '');
+    need(DATE.test(date), 'Date must be YYYY-MM-DD');
+    const [dayDoc, docs] = await Promise.all([getDoc(dayRef(date)), getDocs(query(col('orders'), where('date', '==', date)))]);
+    const day = dayDoc.data() as (DaySummary & { closed?: boolean }) | undefined;
+    need(!day?.closed, 'This day is already closed: it was checked when it was closed', 409);
+    const all = docs.docs.map(toOrder), real = daySummary(all), missing = missingOf(day, all) as Record<string, number[]>;
+    return { rows: [...new Set([...Object.keys(day?.shifts ?? {}), ...Object.keys(real.shifts)])].map((s) => ({ shift: Number(s), saved: day?.shifts?.[s]?.totalAmount ?? 0, counted: real.shifts[s]?.totalAmount ?? 0, missing: (missing[s] ?? []).map((n) => billNumber(n, Number(s))) })) };
+  }
+  // Entries by others since the admin last looked (Dashboard hint; at most 20 reads).
+  if (key === 'GET /checks/new') {
+    const a = await adminOnly(), since = Date.parse(q.since ?? '');
+    const xs = (await getDocs(query(col('audit'), where('at', '>', Timestamp.fromMillis(Number.isFinite(since) ? since : Date.now() - 86_400_000)), limit(20)))).docs.map(toAudit).filter((x) => x.by !== a.id && x.type !== 'removed'); // (deletions have their own page)
+    return { count: xs.length, alerts: xs.filter((x) => x.type === 'device' || x.type === 'mismatch').length };
   }
 
   // ===== shared Bluetooth printer: one print station + a queue =====
@@ -1240,7 +1483,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(o.items.length > 0, 'This bill has no items');
     const copy = b.copy === 'customer' ? 'customer' : 'desk';
     const jobRef = (c: string) => doc(db, 'printJobs', `${o.id}-p${o.printCount ?? 0}-${c}`), ref = jobRef(copy);
-    const left = printsLeft(await loadSettings(), 'bill', u.role, o.printCount ?? 0);
+    const left = printsLeft(await loadSettings(), 'bill', u.role, billUsed(o));
     await runTransaction(db, async (tx) => {
       const j = (await tx.get(ref)).data();
       if (j && j.status !== 'failed') return; // already queued / printing / done
@@ -1271,8 +1514,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       const free = j.status === 'queued' || (j.status === 'printing' && (!j.leaseUntil || j.leaseUntil.toMillis() < Date.now()));
       if (!free) continue;
       if (j.attempts >= MAX_ATTEMPTS) { await updateDoc(c.ref, { status: 'failed', error: j.error ?? 'Printer did not confirm the bill' }); continue; }
-      claimed.set(c.id, { orderId: j.orderId, tableId: (j.order?.tableId as string) ?? '', attempts: j.attempts + 1 });
-      return { job: { ...jobView(c), status: 'printing', attempts: j.attempts + 1 }, order: j.order, copy: j.copy ?? 'desk', settings: await loadSettings() };
+      claimed.set(c.id, { orderId: j.orderId, tableId: (j.order?.tableId as string) ?? '', attempts: j.attempts + 1, by: j.requestedBy as string, copy: j.copy as string });
+      return { job: { ...jobView(c), status: 'printing', attempts: j.attempts + 1 }, order: j.order, copy: j.copy ?? 'desk', by: j.requestedBy, settings: await loadSettings() };
     }
     return { job: null };
   }
@@ -1284,19 +1527,19 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     claimed.delete(x[1]!);
     // Claimed by this phone just now: write the result straight away (no read).
     const out = mine ? await (async () => {
-      if (b.ok) { await deleteDoc(ref); return { status: 'done', orderId: mine.orderId, tableId: mine.tableId }; }
+      if (b.ok) { await deleteDoc(ref); return { status: 'done', ...mine }; }
       const failed = mine.attempts >= MAX_ATTEMPTS;
       await updateDoc(ref, { status: failed ? 'failed' : 'queued', attempts: mine.attempts, error: text(b.error, 200) || 'Print failed', leaseUntil: null });
-      return { status: failed ? 'failed' : 'retry', orderId: mine.orderId, tableId: '' };
+      return { status: failed ? 'failed' : 'retry', ...mine, tableId: '' };
     })() : await runTransaction(db, async (tx) => {
       const j = (await tx.get(ref)).data() ?? fail(404, 'Print job not found');
       if (j.status !== 'printing' || j.claimedBy !== b.deviceId) fail(409, 'This print job is no longer assigned to this device');
-      if (b.ok) { tx.update(ref, { status: 'done', printedAt: Timestamp.now(), error: null, leaseUntil: null }); return { status: 'done', orderId: j.orderId as string, tableId: (j.order?.tableId as string) ?? '' }; }
+      if (b.ok) { tx.update(ref, { status: 'done', printedAt: Timestamp.now(), error: null, leaseUntil: null }); return { status: 'done', orderId: j.orderId as string, tableId: (j.order?.tableId as string) ?? '', by: j.requestedBy as string, copy: j.copy as string }; }
       const failed = j.attempts >= MAX_ATTEMPTS;
       tx.update(ref, { status: failed ? 'failed' : 'queued', error: text(b.error, 200) || 'Print failed', leaseUntil: null });
-      return { status: failed ? 'failed' : 'retry', orderId: j.orderId as string, tableId: '' };
+      return { status: failed ? 'failed' : 'retry', orderId: j.orderId as string, tableId: '', by: '', copy: '' };
     });
-    if (out.status === 'done') await markPrinted(out.orderId, out.tableId).catch(() => undefined);
+    if (out.status === 'done') await markPrinted(out.orderId, out.tableId, out.by, out.copy).catch(() => undefined);
     return { status: out.status };
   }
   if ((x = m(/^\/print-jobs\/([\w-]+)$/)) && method === 'GET') {
@@ -1381,6 +1624,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(Number.isFinite(amount) && amount > 0 && amount <= 1_000_000 && Math.round(amount * 100) === amount * 100, 'Enter an amount between ₹0.01 and ₹10,00,000');
     need(DATE.test(date) && date <= istToday(), 'Choose a valid date (not in the future)');
     need(TIME.test(time), 'Choose a valid time');
+    if (u.role !== 'admin') { // waiters: only the shift that is running or ended last, and not once it is closed
+      const n = bizNow(noted(b.queuedAt));
+      if (!waiterShifts(await locksOf(n.date), n).some((s) => sameShift(s, { date, shift }))) fail(423, 'late');
+      await needOpen(u, date, shift);
+    }
     // clientId: given by the offline queue so a resend after a lost reply never adds the expense twice.
     const id = typeof b.clientId === 'string' && ID.test(b.clientId) ? b.clientId : newId('e');
     if (b.clientId) {
@@ -1391,8 +1639,15 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     return { id, description, amount, date, time, shift, addedBy: u.id, addedByName: u.displayName };
   }
   if ((x = m(/^\/expenses\/([\w-]+)$/)) && method === 'DELETE') {
-    await me();
-    await deleteDoc(doc(db, 'expenses', x[1]!)); // rules: admin, or the person who added it
+    const u = await me(), ref = doc(db, 'expenses', x[1]!);
+    const e = (await getDoc(ref)).data();
+    if (!e) return { ok: true }; // already deleted
+    const shift = expenseShift(e as { time: string; shift?: number });
+    if (u.role !== 'admin') { if (!dayOpen(e.date, bizNow(noted(b.queuedAt)))) fail(423, 'late'); await needOpen(u, e.date, shift); }
+    const batch = writeBatch(db);
+    batch.delete(ref); // rules: admin, or the person who added it, only together with its line in the admin's list
+    batch.set(auditRef(`expense_${ref.id}`), removed(u, 'expense', e.description, { date: e.date, shift, amount: e.amount }));
+    await batch.commit();
     return { ok: true };
   }
 

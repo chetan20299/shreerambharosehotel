@@ -14,9 +14,10 @@ import { PROVISIONAL, printable, receiptLines, type Copy } from '../printing/rec
 import { markPendingPrinted } from '../services/offlineQueue';
 import { billPdf, shareOrDownload } from '../exports';
 import { orderShift } from '../utils/shift';
-import { notePrint, printsLeft, printsUsed } from '../utils/printLimit';
+import { billUsed, notePrint, printsLeft } from '../utils/printLimit';
+import { hotelNow } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
-import type { Order, Settings } from '../types';
+import type { BillPrint, Order, Settings } from '../types';
 
 export const DEFAULT_SETTINGS: Settings = { hotelName: 'Shree Ram Bharose Hindu Hotel', address: '', phone: '', gstin: '', footer: 'Thank you! Please visit again.', paperWidth: 58 };
 
@@ -25,7 +26,7 @@ export const DEFAULT_SETTINGS: Settings = { hotelName: 'Shree Ram Bharose Hindu 
  * "Print" gives the desk copy (staff take payment at the desk). "Customer copy" prints another copy only when the
  * customer asks for one. Every print is counted and numbered on the slip.
  */
-export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () => void }) {
+export function BillView({ order, onPrinted, onReload }: { order: Order; /** What a print or share changed on the bill. */ onPrinted?: (patch: Partial<Order>) => void; /** Reads the bill again (the admin may have allowed one more print). */ onReload?: () => void }) {
   const { t } = useI18n();
   const { toast, confirm, errorText } = useUi();
   const printer = usePrinter();
@@ -38,24 +39,29 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
   const [needConnect, setNeedConnect] = useState<Copy | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
-  const nowHHMM = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+  const nowHHMM = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(hotelNow());
+  const { user } = useAuth(), isAdmin = user?.role === 'admin', me = user?.username ?? '';
   const provisional = order.billNo === PROVISIONAL;
-  const left = printsLeft(s, 'bill', useAuth().user?.role, printsUsed(order.id, order.printCount)); // the admin's print limit; null = none
+  const left = printsLeft(s, 'bill', user?.role, billUsed(order)); // the admin's print limit; null = none
   const canPrint = printable(order) && order.status !== 'cancelled' && left !== 0;
-  const lines = receiptLines(order, s, 'desk');
+  const waiterStuck = isAdmin && !provisional && order.status !== 'cancelled' && printsLeft(s, 'bill', 'waiter', billUsed(order)) === 0;
+  const lines = receiptLines(order, s, 'desk', me);
   const fileName = `Shree_Ram_Bharose_Hotel_Order_${order.billNo}_${order.date}_Shift_${orderShift(order)}.pdf`;
 
-  const markPrinted = async () => {
-    notePrint(order.id, order.printCount);
+  const entry = (kind: BillPrint['kind']): BillPrint => ({ at: hotelNow().toISOString(), by: me, kind });
+  const count = () => notePrint(order.id, (order.printCount ?? 0) + (order.shareCount ?? 0));
+  const markPrinted = async (copy: Copy) => {
+    const p = entry(copy);
+    count();
     if (provisional) { markPendingPrinted(order.id); return; } // marked on the server once the order syncs
-    try { await api(`/orders/${order.id}/printed`, { method: 'POST', body: { tableId: order.tableId ?? '' } }); onPrinted?.(); } catch { /* offline: print still happened */ }
+    try { await api(`/orders/${order.id}/printed`, { method: 'POST', body: { tableId: order.tableId ?? '', copy, at: p.at } }); onPrinted?.({ status: 'billed', printCount: (order.printCount ?? 0) + 1, prints: [...(order.prints ?? []), p] }); } catch { /* offline: print still happened */ }
   };
   /** Prints on this phone's connected printer, with the printing -> done animation and a clear result. */
   const doPrint = async (copy: Copy) => {
     setBusy(copy);
     try {
-      await printBluetooth(order, s, copy);
-      await markPrinted();
+      await printBluetooth(order, s, copy, me);
+      await markPrinted(copy);
       setBusy(null); setPrintedMsg(t('anim.printDone')); await pause(1100); setPrintedMsg('');
       setResult({ kind: 'printed', at: nowHHMM(), text: `${t(copy === 'customer' ? 'bill.customerCopy' : 'bill.deskCopy')} · ${t('bill.resultPrinted', { printer: printer.name ?? t('printer.title') })}` });
     } catch (e) {
@@ -74,10 +80,10 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
     if (!canPrint) { toast(t('printer.err.empty'), 'error'); return; }
     // Browser with RawBT chosen (never inside the Android app): same slip, then ask whether it came out.
     if (printMode() === 'rawbt') {
-      try { printRawBT(receiptLines(order, s, copy)); } catch (e) { toast(errorText(e), 'error'); return; }
+      try { printRawBT(receiptLines(order, s, copy, me)); } catch (e) { toast(errorText(e), 'error'); return; }
       await pause(1200); // RawBT opens over the page and returns
-      if (await confirm({ title: t('bill.printed', { n: (order.printCount ?? 0) + 1 }) + ' ?', message: t('rawbt.didPrint'), confirmText: '✓' })) {
-        await markPrinted();
+      if (!isAdmin || await confirm({ title: t('bill.printed', { n: (order.printCount ?? 0) + 1 }) + ' ?', message: t('rawbt.didPrint'), confirmText: '✓' })) {
+        await markPrinted(copy);
         setResult({ kind: 'printed', at: nowHHMM(), text: `${t(copy === 'customer' ? 'bill.customerCopy' : 'bill.deskCopy')} · ${t('rawbt.resultPrinted')}` });
       }
       return;
@@ -98,9 +104,11 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
       }
       if (printer.status === 'unsupported') {
         setBusy(null);
+        // Waiters print only through the app's printer or the print station, where every print is counted.
+        if (!isAdmin) { setResult({ kind: 'failed', at: nowHHMM(), text: t('bill.useApp') }); toast(t('bill.useApp'), 'error'); return; }
         window.print();
         if (!provisional && (await confirm({ title: t('bill.printed', { n: (order.printCount ?? 0) + 1 }) + ' ?', confirmText: '✓' }))) {
-          await markPrinted();
+          await markPrinted(copy);
           setResult({ kind: 'printed', at: nowHHMM(), text: t('bill.resultSystem') });
         }
         return;
@@ -122,11 +130,20 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
     } finally { setConnecting(false); }
   };
   const share = async () => {
+    if (left === 0) { toast(t('limit.billOver'), 'error'); return; }
     setBusy('share');
     try {
-      const r = await shareOrDownload(await billPdf(order, s), fileName, `${s.hotelName} - Order No ${order.billNo}`);
+      const r = await shareOrDownload(await billPdf(order, s, me), fileName, `${s.hotelName} - Order No ${order.billNo}`);
+      if (r !== 'cancelled') { // counted like a print, and in the bill's history
+        const p = entry('share');
+        if (!isAdmin) count();
+        void api(`/orders/${order.id}/shared`, { method: 'POST', body: { at: p.at } }).then(() => onPrinted?.({ prints: [...(order.prints ?? []), p], ...(isAdmin ? {} : { shareCount: (order.shareCount ?? 0) + 1 }) })).catch(() => undefined);
+      }
       if (r !== 'cancelled') toast(r === 'shared' ? t('bill.shared') : t('bill.downloaded'), 'success');
     } catch (e) { toast(errorText(e), 'error'); } finally { setBusy(null); }
+  };
+  const allow = async () => {
+    try { const r = await api<Order>(`/orders/${order.id}/allow-print`, { method: 'POST' }); onPrinted?.({ printExtra: r.printExtra }); toast(t('limit.allowed'), 'success'); } catch (e) { toast(errorText(e), 'error'); }
   };
   const printing = busy === 'desk' || busy === 'customer';
 
@@ -149,10 +166,12 @@ export function BillView({ order, onPrinted }: { order: Order; onPrinted?: () =>
         <div className="grid grid-cols-2 gap-2">
           <button className="btn-secondary !min-h-12" onClick={() => print('customer')} disabled={!!busy || !canPrint} data-testid="print-customer">
             {busy === 'customer' ? <Spinner /> : '🧾'} {t('bill.customerCopy')}</button>
-          <button className="btn-ghost bg-white !min-h-12" onClick={share} disabled={!!busy} data-testid="share-bill">
+          <button className="btn-ghost bg-white !min-h-12" onClick={share} disabled={!!busy || left === 0} data-testid="share-bill">
             {busy === 'share' ? <Spinner /> : '📤'} {t('bill.share')}</button>
         </div>
         {left !== null && <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${left ? 'bg-secondary-soft' : 'bg-warning/15'}`} role="status" data-testid="print-left">{left ? `🖨️ ${t('limit.left', { n: left })}` : `🔒 ${t('limit.billOver')}`}</p>}
+        {left === 0 && onReload && <button className="btn-ghost w-full bg-white !min-h-11" onClick={onReload} data-testid="print-check">🔄 {t('limit.check')}</button>}
+        {waiterStuck && <button className="btn-ghost w-full bg-white !min-h-11" onClick={allow} data-testid="allow-print">➕ {t('limit.allow')}</button>}
         <p className="text-xs text-muted">{t('bill.copyHelp')}</p>
       </div>
 
