@@ -35,7 +35,7 @@ export function ShiftLockBar({ date, shift, lock, canClose, canOpen, onChange }:
   if (!lock?.on) return canClose ? <button type="button" className="btn-ghost w-full bg-white !min-h-11" onClick={() => void set(true)} data-testid="lock-close">🔒 {t('lock.close')}</button> : null;
   return (
     <div className="rounded-2xl border-2 border-warning bg-warning/15 p-3" role="status" data-testid="shift-locked">
-      <b className="block">🔒 {t('lock.banner', { time: clock(lock.at, date), name: lock.by })}</b>
+      <b className="block">🔒 {t('lock.banner', { time: clock(lock.at, date), name: lock.given ?? lock.by })}</b>
       <p className="text-sm">{t('lock.bannerHelp')}</p>
       {canOpen && <button type="button" className="btn-secondary mt-2 w-full !min-h-11 sm:w-auto" onClick={() => void set(false)} data-testid="lock-open">🔓 {t('lock.open')}</button>}
     </div>

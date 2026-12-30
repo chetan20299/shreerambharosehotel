@@ -43,7 +43,7 @@ export JAVA_HOME="C:/Java/jdk-18.0.1.1" GRADLE_USER_HOME="D:/Android/gradle-home
 - Change both places when a fix should reach both versions: `web/src/...` (website) and `pos-android/web/src/...` (app).
 - New app version:
   1. Website and app always have the same version: set the same `version` in `web/package.json` and `pos-android/web/package.json`.
-     The APK's version name and code (2.22.0 → 22200) come from there; the APK build and a unit test fail if they differ.
+     The APK's version name and code (2.23.0 → 22300) come from there; the APK build and a unit test fail if they differ.
   2. Rebuild and upload the APK to Google Drive as a **new file**, shared as "Anyone with the link".
   3. As admin, on the website or in the app: Settings → App update → paste the Drive link → Save. Nothing else to fill in.
 

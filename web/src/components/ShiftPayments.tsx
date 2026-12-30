@@ -6,7 +6,7 @@ import { Spinner, useUi } from './ui';
 import { Pager, usePaged } from './Pager';
 import { inr, ampm } from '../utils/format';
 import { Amount } from './Amount';
-import { orderShift, type Shift } from '../utils/shift';
+import { orderShift, type Shift, orderBy, orderHall } from '../utils/shift';
 import { billSeq, isOrderNo, orderNumbers } from '../../../functions/src/orders';
 import type { Order, Payment } from '../types';
 
@@ -157,7 +157,7 @@ export function ShiftPayments({ date, shift, onSaved }: { date: string; shift: S
                     <span aria-hidden className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg border-2 text-base font-black leading-none ${on ? (mode === 'online' ? 'border-secondary bg-secondary text-white' : 'border-success bg-success text-white') : 'border-muted/60 bg-white'}`}>{on ? '✓' : ''}</span>
                     <span className="min-w-0 flex-1">
                       <b>{t('bill.billNo')} {o.billNo}</b>
-                      <span className="block text-xs text-muted">{ampm(o.time)}{o.tableLabel ? ` · ${o.priceCategory ? t(`hall.${o.priceCategory}`) : ''} ${o.tableLabel}` : ''}{o.waiterName ? ` · ${o.waiterName}` : ''}</span>
+                      <span className="block text-xs text-muted">{[ampm(o.time), orderHall(t, o), o.tableLabel, orderBy(t, o)].filter(Boolean).join(' · ')}</span>
                     </span>
                     <span className="shrink-0 text-right"><b className="block tabular-nums">{inr(o.total)}</b>
                       <span className={`block text-xs font-semibold ${m === 'online' ? 'text-secondary' : m === 'cash' ? 'text-success' : 'text-muted'}`} data-testid={`state-${o.billNo}`} data-mark={m ?? 'unpaid'}>{m ? markName(m) : will ? `⏳ → ${t(`pay.${will}`)}` : markName(null)}</span>

@@ -92,7 +92,7 @@ await go('/settings'); await until($('[data-testid=settings-list]')); shot('06-s
 adb('shell input keyevent 4'); await sleep(1500); await connect(); await until($('[data-testid=settings-list]')); assert.equal(await js('return location.pathname'), '/settings'); ok('Settings line opens its own page; Android Back → the list'); await click('[data-testid=set-setup]'); await until($('[data-testid=app-setup]'));
 const st = await js('return document.body.innerText'); assert.match(st, /setup/i); ok('Settings: App setup section + app update card');
 // admin publishes an update → waiter sees banner
-await login('owner'); await sleep(1500); await click('[data-testid=own-yes]'); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); shot('06a-admin-no-setup'); ok('admin: no setup / Bluetooth dialog after login');
+await login('owner'); await sleep(1500); assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); shot('06a-admin-no-setup'); ok('admin: no setup / Bluetooth dialog after login');
 adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(5000); await connect(); await until($('[data-testid=profile-button]')); await sleep(1500);
 assert.equal(await js(`return !!document.querySelector('[role=dialog]')`), false); ok('admin: still none after the app is closed and opened again');
 await go('/settings/update'); await sleep(1000);
@@ -119,11 +119,11 @@ await until(`!/login/.test(location.pathname)`); ok('close + reopen: still logge
 // app update (APK=path of the same build: installed over the running app): fresh start, still logged in, says so
 if (process.env.APK) {
   const stamp = () => adb('shell run-as com.srbh.pos cat shared_prefs/app.xml').match(/name="installed" value="(\d+)"/)?.[1];
-  await js(`localStorage.setItem('srbh.apkSeen', '1.3.0')`); const was = stamp(); assert.ok(was);
+  await js(`localStorage.setItem('srbh.version', '1.3.0')`); const was = stamp(); assert.ok(was);
   await js(`[...document.querySelectorAll('a')].find((a) => /settings/.test(a.href))?.click()`);
   await sleep(7000); /* let the web view write that to disk */ adb(`install -r "${process.env.APK}"`); adb('shell am start -n com.srbh.pos/.MainActivity'); await connect(); // (the message stays 3.5 s)
   await until(`document.body.innerText.includes('App updated to v${VERSION}')`); shot('09b-updated'); assert.notEqual(stamp(), was);
-  assert.equal(await js(`return /login/.test(location.pathname)`), false); assert.equal(await js(`return localStorage.getItem('srbh.apkSeen')`), VERSION);
+  assert.equal(await js(`return /login/.test(location.pathname)`), false); assert.equal(await js(`return localStorage.getItem('srbh.version')`), VERSION); await click('[data-testid=update-close]'); await sleep(7000);
   adb('shell am force-stop com.srbh.pos'); adb('shell am start -n com.srbh.pos/.MainActivity'); await sleep(4000); await connect(); await sleep(1500);
   assert.equal(await js(`return document.body.innerText.includes('App updated to')`), false); ok('after an update: web view cache cleared, starts fresh on the new version, still logged in, message shown once');
 }

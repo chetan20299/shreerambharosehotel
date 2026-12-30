@@ -6,12 +6,34 @@ import { ShiftPick } from './ShiftPick';
 import { inr, istToday } from '../utils/format';
 import { hotelNow, isLocked, sameShift, waiterShifts, type ShiftDay } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
+import { useApi } from '../hooks';
+import { DEFAULT_EXPENSE, expenseLabel } from '../utils/expenseItems';
+import type { Expense } from '../types';
 import { useLocks } from './ShiftLock';
 import { dmy, reportShift, shiftIcon, shiftName, type Shift } from '../utils/shift';
 
 /** Current time in India as HH:mm. */
 const istNow = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(hotelNow());
 export const validAmount = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim()) && Number(v) > 0 && Number(v) <= 1_000_000;
+
+/** Shift report: this shift's expenses under the form (waiters: their own), so a wrong one can be deleted. */
+export function ShiftExpenses({ date, shift, onChange }: { date: string; shift: Shift; onChange: () => void }) {
+  const { t, lang } = useI18n();
+  const { toast, confirm, errorText } = useUi();
+  const rows = useApi<{ expenses: Expense[] }>('/expenses', { from: date, to: date }).data?.expenses.filter((x) => x.shift === shift) ?? [];
+  const label = (x: Expense) => expenseLabel(x.description || DEFAULT_EXPENSE, lang);
+  const remove = async (x: Expense) => {
+    if (!(await confirm({ title: t('exp.deleteConfirm', { name: label(x), amount: inr(x.amount) }), danger: true, confirmText: t('common.delete') }))) return;
+    try { await api(`/expenses/${x.id}`, { method: 'DELETE' }); onChange(); } catch (e) { toast(errorText(e), 'error'); }
+  };
+  if (!rows.length) return null;
+  return (
+    <ul className="card divide-y divide-line px-4 py-1" data-testid="shift-expenses">
+      {rows.map((x) => <li key={x.id} className="flex items-center gap-3 py-1.5"><span className="min-w-0 flex-1"><b className="block truncate">{label(x)}</b><span className="text-xs text-muted">{x.time} · {x.addedByName}</span></span>
+        <b className="shrink-0 tabular-nums">{inr(x.amount)}</b><button type="button" className="btn-ghost shrink-0 !min-h-10 !px-3 text-error" onClick={() => void remove(x)} aria-label={t('common.delete')}>🗑️</button></li>)}
+    </ul>
+  );
+}
 
 /** Add an expense: just the amount (the name is optional), for one shift. `fixed`: that day + shift, else the person chooses. */
 export function ExpenseForm({ fixed, onSaved }: { fixed?: { date: string; shift: Shift }; onSaved: () => void }) {

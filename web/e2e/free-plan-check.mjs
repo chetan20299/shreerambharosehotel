@@ -198,7 +198,8 @@ const yUrl = `${DOCS}/dailyStats/${yday}`, yHead = { authorization: 'Bearer owne
 delete yDoc.seqs; delete yDoc.seqShift; yDoc.seq = { integerValue: '7' };
 assert.equal((await fetch(yUrl, { method: 'PATCH', headers: yHead, body: JSON.stringify({ fields: yDoc }) })).status, 200);
 assert.equal((await late('20:20')).orderNo, 8); assert.ok((await late('11:30')).orderNo > 2);
-const lateSplit = await late('20:30'); await denied(`/orders/${lateSplit.id}/items`, 'POST', { items: [small(1)] }, 423); // a waiter does not change bills of an earlier day
+const lateSplit = await late('20:30'), beforeOpen = new Date(Date.now() + 5.5 * 3600_000).getUTCHours() < 10; // (before the first shift starts the evening before is still open)
+if (beforeOpen) await late('20:32'); else await denied(`/orders/${lateSplit.id}/items`, 'POST', { items: [small(1)] }, 423); // a waiter does not change bills of an earlier day
 await asOwner(); await must('/maintenance/rollup', { method: 'POST' }); const own1 = await late('20:31'); // (the admin's login closes that day in the background: wait for it, then change a bill that came later)
 const both = await must(`/orders/${own1.id}/items`, { method: 'POST', body: { items: [small(1)] } });
 const cut = await must(`/orders/${own1.id}/split`, { method: 'POST', body: { idempotencyKey: uuid(), take: both.items.map(() => 1) } });
@@ -286,9 +287,10 @@ assert.deepEqual((await must('/settings')).shifts, three);
 const nightDay = new Date(Date.parse(yday) - 86_400_000).toISOString().slice(0, 10); // 1:30 AM yesterday belongs to the day before
 const n1 = await late('01:30'), n2 = await late('01:40');
 assert.deepEqual([n1, n2].map((o) => [o.date, o.shift, o.orderNo]), [[nightDay, 3, 1], [nightDay, 3, 2]]);
-const nightNow = [{ date: today0, shift: 3, amount: 700 }, { amount: 44, description: 'Tea', date: today0, shift: 3, time: '12:00' }];
+const hotelDay = new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10); // with Shift 3 a day ends at 2 AM
+const nightNow = [{ date: hotelDay, shift: 3, amount: 700 }, { amount: 44, description: 'Tea', date: hotelDay, shift: 3, time: '12:00' }];
 await asOwner(); await must('/opening-cash', { method: 'PUT', body: nightNow[0] }); await must('/expenses', { method: 'POST', body: nightNow[1] }); await login('mahesh', 'Mahesh@123');
-const night = await must('/shift-report', { query: { date: today0, shift: '3' } });
+const night = await must('/shift-report', { query: { date: hotelDay, shift: '3' } });
 assert.deepEqual([night.openingCash?.amount ?? night.openingCash, night.expensesTotal], [700, 44]);
 await denied('/settings', 'PUT', { shifts: two });
 await asOwner(); await must('/settings', { method: 'PUT', body: { shifts: two } });
@@ -404,13 +406,23 @@ if (after1.ok && after1.data.order.orderNo === 1) { // the app was updated after
 const ctx2 = await browser.newContext(), page2 = await ctx2.newPage(); await page2.goto(`${APP}/login`);
 const on2 = (path, opts = {}) => page2.evaluate(async ([p, o]) => { const { api } = await import('/src/services/api.ts'); try { return { ok: true, data: await api(p, o) }; } catch (e) { return { ok: false, status: e.status }; } }, [path, opts]);
 assert.ok((await on2('/auth/login', { method: 'POST', body: { username: 'ramesh', password: 'Own@12345' } })).ok);
-for (let i = 0; (await api('/auth/me')).ok; i++) { assert.ok(i < 20, 'the first phone is logged out'); await new Promise((r) => setTimeout(r, 250)); }
-assert.equal(await page.evaluate(() => localStorage.getItem('srbh.loggedOut')), 'other'); assert.ok((await on2('/menu')).ok);
+await new Promise((r) => setTimeout(r, 800)); assert.ok((await on2('/menu')).ok && (await api('/menu')).ok && (await api('/auth/me')).ok, 'both phones stay logged in');
+const phonesOf = async (id) => (await must('/users')).find((u) => u.id === id).phones; assert.equal((await api('/users')).status, 403); assert.ok(!('phones' in (await must('/auth/me')).user), 'only the admin sees the number of logins');
 await must('/auth/login', { method: 'POST', body: { username: 'owner', password: 'Owner@1234' } }); assert.ok((await must('/checks', { query: { date: today0 } })).audit.some((x) => x.type === 'device' && x.by === 'ramesh'));
-await must('/users/ramesh', { method: 'PATCH', body: { multi: true } }); await asWaiter(); await new Promise((r) => setTimeout(r, 800)); assert.ok((await on2('/menu')).ok && (await api('/menu')).ok);
-await ctx2.close(); step('one login on one phone: the old phone is logged out and the admin sees it; allowed on several when the admin says so');
+const count = async (n, why) => assert.equal((await phonesOf('ramesh')).length, n, why);
+await count(2, 'on two phones'); await asWaiter(); await asOwner(); await count(1, 'logged out on the first phone'); await on2('/auth/logout', { method: 'POST' }); await count(0, 'logged out on both'); await asWaiter();
+await ctx2.close(); step('one login on several phones: nobody is logged out; the admin sees on how many, a logout takes one off');
 const orders0 = (await must('/orders', { query: { from: date, to: date } })).orders, open0 = orders0.find((o) => o.status === 'confirmed' && !o.printCount && o.shift === shift);
 await report(); // closed again for the direct attacks below
+// a report given by an older app: printed, but no lock was written. The next request of a waiter closes the shift.
+assert.equal((await fetch(`${DOCS}/shiftLocks/${date}`, { method: 'DELETE', headers: adminDb })).status, 200); await page.reload(); await asWaiter();
+for (const x of [{ payment: 'cash' }, { payment: 'online' }, { guest: true }, { discount: 5 }]) await denied(`/orders/${lk.id}/settle`, 'POST', x, 423);
+await denied(`/orders/${lk.id}/items`, 'POST', { items: [small(1)] }, 423); await denied('/shift-report/adjust', 'PUT', { date, shift, amount: 9 }, 423);
+assert.deepEqual((({ on, by, given }) => ({ on, by, given }))((await must('/shift-lock', { query: { date } })).locks[shift]), { on: true, by: 'ramesh', given: 'ramesh' }); assert.deepEqual((await shiftNow()).summary.byWaiter, [], 'waiters never get the numbers per user');
+step('a shift whose report came from an older app (no lock) is closed at the first request of a waiter');
+await asOwner(); const per = (await shiftNow()).summary; assert.ok(per.byWaiter.length); for (const w of per.byWaiter) assert.equal(w.ac + w.nonac + w.parcel, w.orders, w.key); assert.equal(per.byWaiter.reduce((n, w) => n + w.orders, 0), per.orderCount);
+const mineOnly = await must('/orders', { query: { from: today0, to: today0, limit: '50', waiterId: 'ramesh' } }); assert.ok(mineOnly.orders.every((o) => o.waiterId === 'ramesh')); assert.equal(mineOnly.summary.orderCount, mineOnly.summary.byWaiter.find((w) => w.key === 'ramesh')?.orders ?? 0);
+step('admin: orders per user (AC + Non-AC + parcel = total), and the list of one user'); await asWaiter();
 
 
 // ---- direct attacks on the database (what a curious user could try with devtools) ----

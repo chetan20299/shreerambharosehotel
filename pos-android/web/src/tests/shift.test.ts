@@ -5,7 +5,7 @@ import { APK_CODE, directDownload, isNewer, nextApkUpdate, versionCodeOf } from 
 import { appVersion } from '../utils/appUpdate';
 import { nextOrderNo, type DaySummary } from '../../../functions/src/orders';
 import { billSeq, isOrderNo, orderNumbers, endIn, shiftEnd, startIn, withStart } from '../../../functions/src/orders';
-import { bizNow, clockSkew, clockStarted, shiftDone, dayOpen, hotelNow, missingNos, openShift, prevShift, setClockSkew, waiterPrints, waiterShifts } from '../../../functions/src/orders';
+import { bizNow, clockSkew, clockStarted, shiftDone, lostLocks, userCountsOk, dayOpen, hotelNow, missingNos, openShift, prevShift, setClockSkew, waiterPrints, waiterShifts } from '../../../functions/src/orders';
 import { deviceName } from '../utils/device';
 import { cashRows, cashTotal } from '../utils/cashBook';
 import { billUsed, notePrint, printLimits, printsLeft, printsUsed } from '../utils/printLimit';
@@ -238,11 +238,22 @@ describe('closed shifts, server time, who printed', () => {
   });
   it('extras per waiter; prints and shares count together; username on the bill and the report', () => {
     expect(summarize(day).byWaiter[0]).toMatchObject({ extra: 70.5, extras: 2 });
+    const u = summarize(day).byWaiter[0]!, old = { ...u, ac: undefined, nonac: undefined, parcel: undefined };
+    expect((u.ac ?? 0) + (u.nonac ?? 0) + (u.parcel ?? 0)).toBe(u.orders); expect(userCountsOk({ byWaiter: [u] })).toBe(true); expect(userCountsOk({ byWaiter: [old] })).toBe(false);
     localStorage.removeItem('srbh.printed');
     expect(billUsed({ id: 'q1', printCount: 1, shareCount: 2 })).toBe(3); expect(billUsed({ id: 'q1', printCount: 1, shareCount: 2, printExtra: 3 })).toBe(0);
     const s = { hotelName: 'H', address: '', phone: '', gstin: '', footer: '', paperWidth: 58 } as Settings;
     expect(receiptLines(day[0]!, s, 'desk', 'ramesh').map((l) => l.text).join('\n')).toMatch(/Printed by:? +ramesh/i);
     expect(shiftLines(report(day), s, '30/12/2026 4:00 PM', 'ramesh').map((l) => l.text).join('\n')).toMatch(/ramesh/);
+  });
+  it('a report given by an older app (no lock) closes its shift afterwards; not when the admin opened it again', () => {
+    const s = { orderCount: 1, cancelledCount: 0 }, p = { at: '2026-12-29T10:30:00.000Z', by: 'Ramesh', user: 'ramesh' }, d = '2026-12-29';
+    const day = (prints: object[], shifts: object = { 1: s }) => ({ shifts, prints: { 1: prints } }) as never;
+    expect(lostLocks(day([p]), {}, d)).toEqual([{ shift: 1, at: p.at, by: 'ramesh' }]);
+    expect(lostLocks(day([p]), { 1: { on: false, at: '', by: 'owner', reopenedAt: p.at } }, d)).toEqual([]);
+    expect(lostLocks(day([]), {}, d)).toEqual([]);
+    expect(lostLocks(day([{ ...p, admin: true }]), {}, d)).toEqual([]); // the admin only looked
+    expect(lostLocks(day([{ ...p, admin: true }], { 1: s, 2: s }), {}, d)).toHaveLength(1); // the next shift is running
   });
   it('a shift is completed by its report or the admin; it starts at its time', () => {
     const s = { orderCount: 1, cancelledCount: 0 }, day = (prints = {}) => ({ shifts: { 1: s }, prints }) as never, at = (t: string) => bizNow(new Date(`2026-12-29T${t}:00+05:30`));

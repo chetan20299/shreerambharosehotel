@@ -9,6 +9,8 @@ import { PublishApk } from './PublishApk';
 import { printerErrorKey } from './PrinterStatus';
 import { connectPrinter, PrinterError, usePrinter } from '../printing/printer';
 import { call, nativeBridge, nativeInfo, nativeUpdateStatus, type BluetoothResult, type NativeInfo, type UpdateStatus } from '../printing/native';
+import { UpdateFrame } from './UpdateScreen';
+import { showUpdate, useUpdateScreen } from '../utils/appUpdate';
 import { directDownload, isNewer, type ApkUpdate } from '../utils/apkUpdate';
 
 /** Android-app-only screens: App setup (permissions), APK update card and banner. */
@@ -102,7 +104,6 @@ export function AppSetupPrompt() {
 
 const get = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const put = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
-const SEEN = 'srbh.apkSeen'; // app version last started on this phone
 const DONE = 'srbh.apkDone', TRY = 'srbh.apkTry'; // link already installed here · link being installed + the version it started from
 /** The link this phone needs no more: its app was installed, or it turned out to be the version already on the phone. */
 function doneLink(installed: number | undefined) {
@@ -126,23 +127,46 @@ export function useApkUpdate() {
   const info = app ? nativeInfo() : null;
   return { latest, info, newer: app && isNewer(latest.data, info?.versionCode, doneLink(info?.versionCode)) };
 }
+let lastUrl = '';
 export const startApkUpdate = (url: string) => {
+  lastUrl = url; showUpdate('apk');
   put(TRY, JSON.stringify({ url, from: nativeInfo()?.versionCode ?? 0 }));
   return nativeBridge()?.downloadUpdate(directDownload(url));
 };
+
+/** The update in the middle of the screen: download with its real progress, then Android's own "Install" question. */
+export function ApkUpdateScreen() {
+  const { t } = useI18n();
+  const on = useUpdateScreen() === 'apk';
+  const [st, setSt] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const look = () => setSt(nativeUpdateStatus());
+    look();
+    const id = setInterval(look, 500);
+    return () => { clearInterval(id); setSt(null); };
+  }, [on]);
+  if (!on) return null;
+  const s = st?.state ?? 'idle', close = () => showUpdate(null), pct = Math.round(Math.max(0, Math.min(100, st?.progress ?? 0)));
+  const again = <button type="button" className="btn-primary w-full !min-h-12" onClick={() => startApkUpdate(lastUrl)} data-testid="apk-screen-retry">🔄 {t('common.retry')}</button>;
+  const hide = <button type="button" className="btn-ghost w-full bg-white !min-h-11" onClick={close} data-testid="apk-screen-close">{t(s === 'downloading' || s === 'idle' ? 'upd.hide' : 'common.close')}</button>;
+  if (s === 'latest') return <UpdateFrame testId="apk-screen" done title={t('update.latest')}>{hide}</UpdateFrame>;
+  if (s === 'failed') return (
+    <UpdateFrame testId="apk-screen" title={`⚠️ ${st!.error === 'allowInstall' ? t('appSetup.install') : t('upd.failed')}`} sub={st!.error === 'allowInstall' ? t('appSetup.installHint') : t('apk.failed', { error: st!.error ?? '' })}>
+      {st!.error === 'allowInstall' && <button type="button" className="btn-secondary w-full !min-h-12" onClick={() => nativeBridge()?.openInstallSettings()}>{t('appSetup.allow')}</button>}{again}{hide}
+    </UpdateFrame>);
+  if (s === 'installing') return (
+    <UpdateFrame testId="apk-screen" pct={100} title={t('upd.title')} sub={t('apk.installing')}>
+      <button type="button" className="btn-secondary w-full !min-h-12" onClick={() => nativeBridge()?.installUpdate()}>{t('apk.installAgain')}</button>{hide}
+    </UpdateFrame>);
+  return <UpdateFrame testId="apk-screen" pct={pct} title={t('upd.title')} sub={<><b className="text-base text-ink tabular-nums">{t('apk.downloading')} {pct}%</b><p className="mt-2 text-xs">{t('upd.keep')}</p></>}>{hide}</UpdateFrame>;
+}
 
 /** Header banner in the app: a newer version was published. */
 export function ApkUpdateBanner() {
   const { t } = useI18n();
   const nav = useNavigate();
-  const { toast } = useUi();
-  const { latest, info, newer } = useApkUpdate();
-  const v = info?.versionName;
-  useEffect(() => { // first start after an update: say so
-    if (!v || get(SEEN) === v) return;
-    if (get(SEEN)) toast(t('apk.updated', { v: `v${v}` }), 'success');
-    put(SEEN, v);
-  }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { latest, newer } = useApkUpdate();
   if (!newer || !latest.data) return null;
   const go = () => { startApkUpdate(latest.data!.url); nav('/settings/update'); };
   return (

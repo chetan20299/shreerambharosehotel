@@ -189,7 +189,7 @@ function HotelSettings() {
 
 /** Sample bill for the print-size preview (never saved). */
 const SAMPLE: Order = {
-  id: 'sample', billNo: 'S1-25', date: istToday(), time: '13:05:00', waiterId: '', waiterName: '', tableId: '', tableLabel: 'T4',
+  id: 'sample', billNo: 'S1-25', date: istToday(), time: '13:05:00', waiterId: '', waiterName: 'Ramesh', tableId: '', tableLabel: 'T4',
   status: 'confirmed', createdAt: '', priceCategory: 'ac', total: 340, payment: 'cash',
   items: [
     { menuItemId: 'a', name: 'Gujarati Thali - Full', type: 'fixed', isThali: true, quantity: 2, unitPrice: 150, amount: 300, description: '' },

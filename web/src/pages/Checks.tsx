@@ -8,7 +8,7 @@ import { Pager, usePaged } from '../components/Pager';
 import { Empty, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { clock, inr, istToday } from '../utils/format';
 import { setChecksSeen } from '../utils/checks';
-import { shiftName } from '../utils/shift';
+import { shiftName, orderBy, orderHall } from '../utils/shift';
 import type { AuditEntry, DayChecks, PrintRow } from '../types';
 
 type Tab = 'changes' | 'merged' | 'numbers' | 'open' | 'prints' | 'waiters';
@@ -40,7 +40,7 @@ export default function ChecksPage() {
           : tab === 'merged' ? <Merged rows={data.audit.filter((x) => x.type === 'merge')} date={date} />
             : tab === 'numbers' ? <Numbers key={date} data={data} />
               : tab === 'open' ? <Rows>{data.open.map((o) => <li key={o.id}><Link to={`/orders/${o.id}`} className="flex min-h-12 items-center justify-between gap-3 py-2" data-testid={`open-${o.billNo}`}>
-                <span><b>{o.billNo}</b> · {o.waiterName}<span className={`block text-sm font-semibold ${o.printCount ? 'text-warning' : 'text-error'}`}>{t(o.printCount ? 'checks.after' : 'checks.never')}</span></span><b className="tabular-nums">{inr(o.total)}</b></Link></li>)}</Rows>
+                <span><b>{o.billNo}</b> · {[orderHall(t, o), orderBy(t, o)].filter(Boolean).join(' · ')}<span className={`block text-sm font-semibold ${o.printCount ? 'text-warning' : 'text-error'}`}>{t(o.printCount ? 'checks.after' : 'checks.never')}</span></span><b className="tabular-nums">{inr(o.total)}</b></Link></li>)}</Rows>
                 : tab === 'prints' ? <Prints key={date} date={date} />
                   : <Rows>{[...data.waiters].sort((a, b) => (b.extra ?? 0) - (a.extra ?? 0)).map((w) => <li key={w.key} className="flex items-center justify-between gap-3 py-2" data-testid={`extra-${w.key}`}>
                     <span><b>{w.label}</b><span className="block text-sm text-muted">{t('checks.extras', { n: w.extras ?? 0 })} · {t('dash.orders')}: {w.orders}</span></span><b className="tabular-nums">{inr(w.extra ?? 0)}</b></li>)}</Rows>

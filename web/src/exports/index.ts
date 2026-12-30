@@ -2,7 +2,7 @@ import type { Order, Settings, ShiftReport, Summary } from '../types';
 import { orderShift, shiftHours, shiftLabel } from '../utils/shift';
 import { clock } from '../utils/format';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
-import { ascii, columns, receiptLines, type Line } from '../printing/receipt';
+import { ascii, columns, HALL, receiptLines, type Line } from '../printing/receipt';
 
 // All exported files are English-only, regardless of the UI language.
 export const HOTEL = 'Shree Ram Bharose Hindu Hotel';
@@ -18,10 +18,10 @@ const csvCell = (v: unknown) => {
 
 /** One row per order item (detailed report). Guards against CSV/formula injection. */
 export function toCsv(orders: Order[]) {
-  const head = ['Order ID', 'Bill No', 'Date', 'Shift', 'Time', 'Waiter', 'Item', 'Note', 'Quantity', 'Rate', 'Amount', 'Order Total', 'Status'];
+  const head = ['Order ID', 'Bill No', 'Date', 'Shift', 'Time', 'Waiter', 'Item', 'Note', 'Quantity', 'Rate', 'Amount', 'Order Total', 'Status', 'Hall', 'Parcel'];
   const rows = orders.flatMap((o) => o.items.map((i) => [
     o.id, o.billNo, o.date, orderShift(o), o.time, o.waiterName, i.name, i.description, i.quantity,
-    i.unitPrice.toFixed(2), i.amount.toFixed(2), o.total.toFixed(2), o.status,
+    i.unitPrice.toFixed(2), i.amount.toFixed(2), o.total.toFixed(2), o.status, o.priceCategory ? HALL[o.priceCategory] : '', o.parcel ? 'Yes' : '',
   ]));
   return '﻿' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
@@ -29,7 +29,7 @@ export function toCsv(orders: Order[]) {
 export const toJson = (orders: Order[], from: string, to: string) => JSON.stringify({
   hotel: HOTEL, exportDate: new Date().toISOString(), fromDate: from, toDate: to,
   transactions: orders.map((o) => ({
-    orderId: o.id, billNo: o.billNo, date: o.date, shift: orderShift(o), time: o.time, waiterId: o.waiterId, waiterName: o.waiterName,
+    orderId: o.id, billNo: o.billNo, date: o.date, shift: orderShift(o), time: o.time, waiterId: o.waiterId, waiterName: o.waiterName, hall: o.priceCategory ? HALL[o.priceCategory] : null, parcel: !!o.parcel,
     status: o.status, createdAt: o.createdAt,
     items: o.items.map((i) => ({ menuItemId: i.menuItemId, name: i.name, quantity: i.quantity, price: i.unitPrice, amount: i.amount, description: i.description })),
     subtotal: o.subtotal ?? o.total, discount: o.discount ?? 0, guest: !!o.guest, payment: o.payment ?? null,

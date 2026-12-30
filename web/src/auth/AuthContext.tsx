@@ -3,7 +3,6 @@ import { api, ApiError, setCsrf, setUnauthorizedHandler } from '../services/api'
 import { useI18n } from '../i18n';
 import type { Lang, User } from '../types';
 import { clearApiCache } from '../hooks';
-import { forgetOwnPhone } from '../utils/device';
 
 // Last known session (user + CSRF token) so the app keeps working offline. The session itself is an HttpOnly cookie.
 const CACHE = 'srbh.session';
@@ -50,7 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(clear);
-    addEventListener('srbh:kicked', clear); // logged in on another phone, or disabled by the admin
+    addEventListener('srbh:kicked', clear); // disabled, or a new password from the admin
     api<{ user: User; csrfToken: string }>('/auth/me')
       .then(accept)
       .catch((e) => {
@@ -67,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (username: string, password: string) => {
     await accept(await api('/auth/login', { method: 'POST', body: { username, password } }));
   };
-  const logout = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => undefined); forgetOwnPhone(); clear(); };
+  const logout = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => undefined); clear(); };
   const setLanguage = async (l: Lang) => {
     await setLang(l);
     if (!user) { try { localStorage.setItem(PICKED, l); } catch { /* ignore */ } } // login screen: saved for whoever logs in next

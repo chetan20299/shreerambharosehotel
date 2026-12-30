@@ -12,7 +12,7 @@ import { parseQty } from './OrderEntry';
 import { clock, inr, ampm } from '../utils/format';
 import { useLocks } from '../components/ShiftLock';
 import { dayOpen, isLocked } from '../../../functions/src/orders';
-import { dmy, orderShift, orderShiftName, soldOn } from '../utils/shift';
+import { dmy, orderBy, orderShift, orderShiftName, soldOn } from '../utils/shift';
 import type { Order, Payment } from '../types';
 import { freedUnprinted } from '../types';
 
@@ -62,7 +62,8 @@ export function BillPage() {
           {isAdmin && order.offline && <span className="chip bg-bg border border-line text-sm" data-testid="offline-chip">📴 {t('orders.offline')}</span>}
           {order.guest && <span className="chip bg-accent-soft text-primary-dark text-sm">🎁 {t('bill.guest')}</span>}
         </h1>
-        <div className="text-sm text-muted">{[where, order.waiterName, orderShiftName(t, order), `${dmy(soldOn(order))} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
+        <div className="text-sm text-muted">{[where, orderShiftName(t, order), `${dmy(soldOn(order))} ${ampm(order.time)}`].filter(Boolean).join(' · ')}</div>
+        {order.waiterName && <div className="mt-0.5 font-semibold" data-testid="order-by">👤 {orderBy(t, order)}</div>}
       </div>
       {/* Phones: three big tiles (large icon above the label, full width); tablets/laptops: normal buttons */}
       <div className="grid grid-cols-3 gap-2.5 mb-4 max-sm:[&>button]:flex-col max-sm:[&>button]:!gap-1 max-sm:[&>button]:!min-h-[4.75rem] max-sm:[&>button]:!px-1 max-sm:[&>button]:rounded-2xl max-sm:[&>button]:text-sm max-sm:[&>button]:font-bold max-sm:[&>button]:leading-tight max-sm:[&>button>span]:text-2xl max-sm:[&>button>span]:leading-none">

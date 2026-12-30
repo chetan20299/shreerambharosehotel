@@ -3,7 +3,7 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, billNumber, billSeq, endIn, startIn, waiterPrints, hasBills, shiftDone, clockStarted, waiterShifts, dayOpen, isLocked, openShift, sameShift, prevShift, hotelNow, missingNos, type BillPrint, type DayLocks, type ShiftPrint, type MenuItem, type Order } from '../../../functions/src/orders';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, billNumber, billSeq, endIn, startIn, waiterPrints, hasBills, shiftDone, clockStarted, waiterShifts, dayOpen, isLocked, openShift, sameShift, prevShift, lostLocks, hotelNow, missingNos, type BillPrint, type DayLocks, type ShiftPrint, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, addDays } from '../../../functions/src/time';
 const istToday = () => bizToday();
 import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
@@ -14,7 +14,7 @@ import { cashKey, cashRows, cashTotal } from '../../src/utils/cashBook';
 import type { AuditEntry, Settings } from '../../src/types';
 
 type Json = Record<string, unknown>;
-type User = { id: string; username: string; displayName: string; role: 'admin' | 'waiter'; active: boolean; language: string; createdAt: string; lastLoginAt: string | null; password?: string; device?: string; deviceName?: string; deviceAt?: string; multi?: boolean };
+type User = { id: string; username: string; displayName: string; role: 'admin' | 'waiter'; active: boolean; language: string; createdAt: string; lastLoginAt: string | null; password?: string; deviceName?: string; deviceAt?: string; phoneIds?: Record<string, { name: string; at: string; out?: boolean }> };
 interface DB {
   users: User[]; me: string | null; seq: Record<string, number>; orders: Order[];
   menu: { categories: { id: string; name: string; active: boolean; sort: number }[]; items: (MenuItem & { categoryId: string; description: string; sort: number })[] };
@@ -109,7 +109,8 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   const inRange = (o: { date: string }, f: string, t: string) => o.date >= f && o.date <= t;
   let x: RegExpMatchArray | null;
   const locksOf = (d: string): DayLocks => db.locks?.[d] ?? {};
-  const needOpen = (u: User, d: string, s: number) => { if (u.role !== 'admin' && isLocked(locksOf(d), s)) fail(423, 'shift'); };
+  const heal = (d: string) => { if (dayOpen(d)) for (const x of lostLocks(dayOf(d), locksOf(d), d)) ((db.locks ??= {})[d] ??= {})[x.shift] = { on: true, at: x.at, by: x.by, given: x.by }; };
+  const needOpen = (u: User, d: string, s: number) => { heal(d); if (u.role !== 'admin' && isLocked(locksOf(d), s)) fail(423, 'shift'); };
   const dayOf = (d: string) => ({ shifts: Object.fromEntries(shifts().map((s) => [s.id, summarize(db.orders.filter((o) => o.date === d && orderShift(o) === s.id))])), prints: Object.fromEntries(shifts().map((s) => [s.id, (db.prints ?? []).filter((p) => p.date === d && p.shift === s.id)])) }) as Parameters<typeof hasBills>[0];
   const prevOpen = (d: string, s: number) => { const p = prevShift(d, s); return hasBills(dayOf(d), s) || shiftDone(dayOf(p.date), locksOf(p.date), p.shift) ? null : p; };
   const needNow = (u: User, d: string, s: number, next = false) => { if (u.role === 'admin') return; const n = bizNow(), xs = waiterShifts(locksOf(n.date), n); if (![...xs, ...(next ? xs.map((v) => nextShift(v.date, v.shift)) : [])].some((v) => sameShift(v, { date: d, shift: s }))) fail(423, 'late'); needOpen(u, d, s); };
@@ -118,17 +119,18 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /setup/status') return { needed: false };
   if (key === 'POST /auth/login') {
     const u = db.users.find((v) => v.username === String(b.username).toLowerCase()) ?? fail(401, 'Invalid username or password');
-    if (u.device && u.device !== deviceId()) note(u, { type: 'device', date: istToday(), oldDevice: u.deviceName, device: deviceName() });
-    Object.assign(u, { device: deviceId(), deviceName: deviceName(), deviceAt: new Date().toISOString() });
+    const ids = (u.phoneIds ??= {});
+    if (Object.keys(ids).length && !ids[deviceId()]) note(u, { type: 'device', date: istToday(), oldDevice: u.deviceName, device: deviceName() });
+    ids[deviceId()] = { name: deviceName(), at: new Date().toISOString() }; Object.assign(u, { deviceName: deviceName(), deviceAt: new Date().toISOString() });
     db.me = u.id; u.password = String(b.password); return { user: u, csrfToken: '' };
   }
   if (key === 'POST /users') { admin(); const u: User = { id: String(b.username), username: String(b.username), displayName: String(b.displayName), role: b.role === 'admin' ? 'admin' : 'waiter', active: true, language: 'en', createdAt: new Date().toISOString(), lastLoginAt: null, password: String(b.password) }; db.users.push(u); return u; }
-  if ((x = path.match(/^\/users\/([\w.-]+)$/)) && method === 'PATCH') { admin(); const u = db.users.find((v) => v.id === x![1]) ?? fail(404, 'User not found'); for (const k of ['displayName', 'role', 'active', 'password', 'multi'] as const) if (b[k] !== undefined) (u as Json)[k] = b[k]; return u; }
+  if ((x = path.match(/^\/users\/([\w.-]+)$/)) && method === 'PATCH') { admin(); const u = db.users.find((v) => v.id === x![1]) ?? fail(404, 'User not found'); for (const k of ['displayName', 'role', 'active', 'password'] as const) if (b[k] !== undefined) (u as Json)[k] = b[k]; return u; }
   if (key === 'GET /auth/me') return { user: me(), csrfToken: '' };
-  if (key === 'POST /auth/logout') { db.me = null; return { ok: true }; }
+  if (key === 'POST /auth/logout') { const p = db.users.find((v) => v.id === db.me)?.phoneIds?.[deviceId()]; if (p) p.out = true; db.me = null; return { ok: true }; }
   if (key === 'PUT /auth/preferences') { me().language = String(b.language); return { ok: true }; }
   if (x && method === 'DELETE') { if (admin().id === x[1]) fail(400, 'You cannot delete your own account'); const old = db.users.find((v) => v.id === x![1]); if (old) note(me(), { type: 'removed', date: istToday(), what: 'user', label: `${old.displayName} (${old.id})` }); db.users = db.users.filter((v) => v.id !== x![1]); return { ok: true }; }
-  if (key === 'GET /users') { admin(); return db.users; }
+  if (key === 'GET /users') { admin(); return db.users.map(({ phoneIds, ...u }) => ({ ...u, phones: Object.values(phoneIds ?? {}).filter((p) => !p.out).map(({ name, at }) => ({ name, at })) })); }
   if (key === 'GET /menu') { const u = me(); return u.role === 'admin' ? db.menu : { categories: db.menu.categories.filter((c) => c.active), items: db.menu.items.filter((i) => db.menu.categories.find((c) => c.id === i.categoryId)?.active) }; }
   if ((x = path.match(/^\/menu\/(?:(categories)\/)?([\w-]+)$/)) && method === 'DELETE') {
     const a = admin(), list = db.menu[x[1] ? 'categories' : 'items'] as { id: string; name: string }[], k = list.findIndex((v) => v.id === x![2]); if (k < 0) fail(404, 'Item not found');
@@ -149,7 +151,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
   if (key === 'GET /orders') {
     const u = me(); const f = q.from ?? istToday(), t = q.to ?? f;
     const orders = mine(u).filter((o) => inRange(o, f, t) && (!q.waiterId || o.waiterId === q.waiterId) && (!q.orderNo || String(billSeq(o)) === q.orderNo) && (!q.open || o.status === 'confirmed') && (!q.shift || orderShift(o) === Number(q.shift)));
-    return { from: f, to: t, orders, summary: summarize(orders) };
+    return { from: f, to: t, orders, summary: { ...summarize(orders), byWaiter: u.role === 'admin' ? summarize(db.orders.filter((o) => inRange(o, f, t))).byWaiter : [] } };
   }
   const all = (f: string, t: string) => summarize(db.orders.filter((o) => inRange(o, f, t)));
   if (key === 'GET /dashboard') {
@@ -166,9 +168,9 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const u = me(); const d = q.date ?? istToday(), sh = Number(q.shift) || 1;
     const os = db.orders.filter((o) => o.date === d && orderShift(o) === sh);
     const prints = (db.prints ?? []).filter((p) => p.date === d && p.shift === sh);
-    const lock = locksOf(d)[sh];
+    heal(d); const lock = locksOf(d)[sh];
     const cash = (day: string, s: number) => db.cash.find((c) => c.date === day && c.shift === s)?.amount, nx = nextShift(d, sh);
-    return { date: d, shift: sh, ...(lock ? { lock } : {}), summary: summarize(os), openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, cashAdjust: db.adjust?.[`${d}_${sh}`] ?? 0, dayShifts: [...new Set(db.orders.filter((o) => o.date === d).map((o) => orderShift(o)))], expensesTotal: db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0),
+    return { date: d, shift: sh, ...(lock ? { lock } : {}), summary: { ...summarize(os), ...(u.role === 'admin' ? {} : { byWaiter: [] }) }, openingCash: cash(d, sh) ?? 0, nextOpening: cash(nx.date, nx.shift) ?? null, cashAdjust: db.adjust?.[`${d}_${sh}`] ?? 0, dayShifts: [...new Set(db.orders.filter((o) => o.date === d).map((o) => orderShift(o)))], expensesTotal: db.expenses.filter((e) => e.date === d && expenseShift(e) === sh).reduce((s, e) => s + e.amount, 0),
       startAt: startIn(os.map((o) => o.createdAt).sort()[0] ?? null, d, sh), endAt: endIn(prints, d, sh, db.orders.filter((o) => nx.date === d && o.date === d && orderShift(o) === nx.shift).map((o) => o.createdAt).sort()[0]), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(u.role === 'admin' ? { prints } : {}) };
   }
   if (key === 'PUT /shift-report/adjust') { const u = me(), k = `${b.date}_${b.shift}`; needNow(u, String(b.date), Number(b.shift)); note(u, { type: 'adjust', date: String(b.date), shift: Number(b.shift), from: db.adjust?.[k] ?? 0, to: Number(b.amount) }); (db.adjust ??= {})[k] = Number(b.amount); return { ok: true }; }
@@ -179,7 +181,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     return { ok: true };
   }
   if (key === 'GET /shift-ready') { const u = me(), n = bizNow(), goes = u.role === 'admin' ? null : openShift(n, locksOf(n.date)); return { prev: goes ? prevOpen(n.date, goes) : null }; }
-  if (key === 'GET /shift-lock') { me(); const d = q.date ?? istToday(); return { date: d, locks: locksOf(d) }; }
+  if (key === 'GET /shift-lock') { me(); const d = q.date ?? istToday(); heal(d); return { date: d, locks: locksOf(d) }; }
   if (key === 'POST /shift-lock') {
     const a = admin(), d = String(b.date), s = Number(b.shift), t = hotelNow().toISOString(), cur = locksOf(d)[s];
     ((db.locks ??= {})[d] ??= {})[s] = b.locked ? { ...cur, on: true, at: t, by: a.id } : { at: t, by: a.id, ...cur, on: false, reopenedAt: t, reopenedBy: a.id };

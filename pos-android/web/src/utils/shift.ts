@@ -18,6 +18,11 @@ export const dmy = (date: string) => date.split('-').reverse().join('-');
 /** "Shift 2"; after midnight also the day it counts in: "Shift 2 (29-12)". */
 export const orderShiftName = (t: T, o: Pick<Order, 'date' | 'time' | 'shift' | 'createdAt'>) => `${shiftName(t, orderShift(o))}${soldOn(o) !== o.date ? ` (${dmy(o.date).slice(0, 5)})` : ''}`;
 
+/** "AC Hall", "Non-AC Hall · 🥡 Parcel": where an order was made for. */
+export const orderHall = (t: T, o: Pick<Order, 'priceCategory' | 'parcel'>) => [o.priceCategory && t(`hall.${o.priceCategory}`), o.parcel && `🥡 ${t('parcel.title')}`].filter(Boolean).join(' · ');
+/** "Order by: Ramesh": who made the order ('' when not known). */
+export const orderBy = (t: T, o: Pick<Order, 'waiterName'>) => (o.waiterName ? t('order.by', { name: o.waiterName }) : '');
+
 /** File name for a saved report: DD-MM-YYYY-HH_MM-Shift-N.pdf (time it was made + the shift). */
 export function reportName(shift: Shift = currentShift(), now = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })

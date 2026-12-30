@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, lostLocks, userCountsOk, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
@@ -59,7 +59,9 @@ const usernameOf = (email: string | null) => (email ?? '').split('@')[0]!.split(
 
 type Json = Record<string, unknown>;
 type Role = 'admin' | 'waiter';
-interface Me { id: string; username: string; displayName: string; role: Role; active: boolean; language?: string; uid: string; lastSeenAt?: Timestamp; /** Phone of the last login; `multi`: may use several at a time. */ device?: string; deviceName?: string; multi?: boolean }
+interface Me { id: string; username: string; displayName: string; role: Role; active: boolean; language?: string; uid: string; lastSeenAt?: Timestamp; /** Phone of the last login (`device`: only written by apps before v2.23); `phones`: every phone, see phoneIn(). */ device?: string; deviceName?: string; phones?: Record<string, Phone> }
+/** A phone this login was used on: its name, when last used, and whether it was logged out there. */
+interface Phone { name: string; at?: Timestamp; out?: boolean }
 
 const USERNAME = /^[a-z0-9._-]{3,32}$/;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -83,7 +85,6 @@ const TABLES = () => doc(db, 'tableStatus/main');
 
 // ---------------- session ----------------
 // The profile is a live listener: 1 read when the app opens, then only when it changes (disabled, new password …).
-let signingIn = false; // a login writes this phone's id: until then the profile still names the old phone
 let meCache: { u: Me } | null = null; // kept so login/logout code can reset it; the listener is the source of truth
 async function me(_force = false): Promise<Me> {
   await authReady;
@@ -91,10 +92,8 @@ async function me(_force = false): Promise<Me> {
   if (!fu) fail(401, 'Please log in');
   const id = usernameOf(fu!.email);
   const u = await liveDoc(`users/${id}`);
-  // One phone per person: a login on another phone ends this one (not for admins, nor when the admin allowed several).
-  const elsewhere = !signingIn && !!u?.device && u.role !== 'admin' && !u.multi && u.device !== deviceId();
-  if (!u || u.uid !== fu!.uid || !u.active || elsewhere) {
-    if (elsewhere) try { localStorage.setItem('srbh.loggedOut', 'other'); } catch { /* ignore */ } // the login page says why
+  // A login stays until logout, on any number of phones; only a new password from the admin or a disabled user ends it.
+  if (!u || u.uid !== fu!.uid || !u.active) {
     meCache = null; stopLive(); await signOut(auth);
     fail(401, 'Session expired. Please log in again.');
   }
@@ -119,7 +118,13 @@ const adminOnly = async () => { const u = await me(); if (u.role !== 'admin') fa
 
 const publicUser = (id: string, u: DocumentData) => ({
   id, username: u.username, displayName: u.displayName, role: u.role as Role, active: !!u.active, language: u.language ?? 'en',
-  createdAt: iso(u.createdAt), lastLoginAt: iso(u.lastLoginAt), deviceName: u.deviceName as string | undefined, deviceAt: iso(u.deviceAt), multi: !!u.multi,
+  createdAt: iso(u.createdAt), lastLoginAt: iso(u.lastLoginAt), deviceName: u.deviceName as string | undefined, deviceAt: iso(u.deviceAt),
+});
+const onlyHere = () => ({ [deviceId()]: { name: deviceName(), at: serverTimestamp() } });
+/** This phone is logged in: kept in the person's own profile for the admin's Users page (the 20 used last). */
+const phoneIn = (u: Me) => ({
+  [`phones.${deviceId()}`]: { name: deviceName(), at: serverTimestamp() },
+  ...Object.fromEntries(Object.entries(u.phones ?? {}).filter(([id]) => id !== deviceId()).sort(([, p], [, r]) => (r.at?.toMillis() ?? 0) - (p.at?.toMillis() ?? 0)).slice(19).map(([id]) => [`phones.${id}`, deleteField()])),
 });
 
 /** Creates a hidden Auth account; `ramesh`, then `ramesh+1`, ... if an old account already holds the email. */
@@ -187,8 +192,19 @@ const claimed = new Map<string, { orderId: string; tableId: string; attempts: nu
 const lockRef = (date: string) => doc(db, 'shiftLocks', date);
 /** Closed shifts of a day (live: 1 read per phone and day, then only changes). */
 const locksOf = async (date: string) => ((await liveDoc(`shiftLocks/${date}`).catch((e) => { if ((e as { code?: string }).code === 'permission-denied') return undefined; throw e; }))?.s ?? {}) as DayLocks;
+const healedAt = new Map<string, number>(), RECOUNTED = 'srbh.recountedAt';
+/** Closes shifts whose report was given without a lock (see lostLocks). Reads the day at most every 10 minutes per phone. */
+async function heal(u: Me, date: string, known?: DaySummary) {
+  if (!dayOpen(date) || (!known && Date.now() - (healedAt.get(date) ?? 0) < 10 * 60_000)) return;
+  try {
+    healedAt.set(date, Date.now());
+    const day = known ?? (await getDoc(dayRef(date))).data() as DaySummary | undefined;
+    for (const x of lostLocks(day, await locksOf(date), date))
+      await setDoc(lockRef(date), { date, last: String(x.shift), s: { [x.shift]: { on: true, at: x.at, by: u.id, given: x.by } } }, { merge: true });
+  } catch { healedAt.delete(date); } // offline, or another phone was first: looked at again next time
+}
 /** Waiters: nothing changes in a closed shift. (firestore.rules refuse it too.) */
-const needOpen = async (u: Me, date: string, shift: Shift) => { if (u.role !== 'admin' && isLocked(await locksOf(date), shift)) fail(423, 'shift'); };
+const needOpen = async (u: Me, date: string, shift: Shift) => { if (u.role === 'admin') return; await heal(u, date); if (isLocked(await locksOf(date), shift)) fail(423, 'shift'); };
 /** Waiters change bills of the day that is open now, not of earlier days. */
 const needBill = async (u: Me, o: Order, queuedAt?: unknown) => { if (u.role !== 'admin' && !dayOpen(o.date, bizNow(noted(queuedAt)))) fail(423, 'late'); await needOpen(u, o.date, orderShift(o)); };
 /** The shift before this one when it still has to be completed (its report given) before this one starts; null = nothing to do.
@@ -659,19 +675,25 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       bad();
     }
     meCache = null;
-    signingIn = true;
-    const u = await me(true).catch((e) => { signingIn = false; throw e; });
-    try { await updateDoc(users(u.id), { lastLoginAt: serverTimestamp(), lastSeenAt: serverTimestamp(), device: deviceId(), deviceName: deviceName(), deviceAt: serverTimestamp() }); } finally { signingIn = false; }
-    // Another phone than last time (or this phone's data was cleared): the admin sees it.
-    if (u.device && u.device !== deviceId()) void setDoc(auditRef(), auditDoc(u, { type: 'device', date: istToday(), oldDevice: u.deviceName, device: deviceName() })).catch(() => undefined);
+    const u = { ...(await me(true)) }; // as it was before this login
+    // (`device` is removed: apps before v2.23 log out every other phone when it is there)
+    await updateDoc(users(u.id), { lastLoginAt: serverTimestamp(), lastSeenAt: serverTimestamp(), device: deleteField(), deviceName: deviceName(), deviceAt: serverTimestamp(), ...phoneIn(u) }).catch((e) => console.warn('login not noted', (e as { code?: string }).code)); // never blocks a login
+    // A phone this login was never used on (or its data was cleared): the admin sees it.
+    if (u.device !== deviceId() && !u.phones?.[deviceId()] && (u.device || Object.keys(u.phones ?? {}).length)) void setDoc(auditRef(), auditDoc(u, { type: 'device', date: istToday(), oldDevice: u.deviceName, device: deviceName() })).catch(() => undefined);
     void notePassword(u.id, password);
     compactSoon(u, true);
     return { user: publicUser(u.id, u), csrfToken: '' };
   }
-  if (key === 'POST /auth/logout') { meCache = null; stopLive(); await signOut(auth); return { ok: true }; }
+  if (key === 'POST /auth/logout') {
+    // Off the admin's list first (needs the login); offline it stays there until this phone logs in again.
+    const u = meCache?.u;
+    if (u && navigator.onLine) await Promise.race([updateDoc(users(u.id), { [`phones.${deviceId()}.out`]: true }), new Promise((r) => setTimeout(r, 3000))]).catch(() => undefined);
+    meCache = null; stopLive(); await signOut(auth); return { ok: true };
+  }
   if (key === 'GET /auth/me') {
     const u = await me(true);
-    if (!u.lastSeenAt || Date.now() - u.lastSeenAt.toMillis() > 3600_000) void updateDoc(users(u.id), { lastSeenAt: serverTimestamp() }).catch(() => undefined);
+    const here = u.phones?.[deviceId()]; // (a phone logged in before v2.23 is not noted yet)
+    if (!here || here.out || Date.now() - (here.at?.toMillis() ?? Date.now()) > 3600_000) void updateDoc(users(u.id), { lastSeenAt: serverTimestamp(), ...phoneIn(u) }).catch(() => undefined);
     compactSoon(u); // at most every 30 min (each app open used to run it)
     return { user: publicUser(u.id, u), csrfToken: '' };
   }
@@ -686,6 +708,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     }
     await updatePassword(fu, next);
     await notePassword(u.id, next);
+    await updateDoc(users(u.id), { phones: onlyHere() }).catch(() => undefined); // the other phones have to log in again
     return { ok: true, csrfToken: '' };
   }
   if (key === 'PUT /auth/preferences') {
@@ -721,7 +744,8 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     await adminOnly();
     const [list, pws] = await Promise.all([getDocs(query(col('users'), orderBy('createdAt'))), getDocs(col('credentials')).catch(() => null)]); // (rules not deployed yet → no passwords)
     const pw = new Map(pws?.docs.map((d) => [d.id, String(d.data().password)]));
-    return list.docs.map((d) => ({ ...publicUser(d.id, d.data()), password: pw.get(d.id) }));
+    return list.docs.map((d) => ({ ...publicUser(d.id, d.data()), password: pw.get(d.id),
+      phones: Object.values((d.data().phones ?? {}) as Record<string, Phone>).filter((p) => !p.out && Date.now() - (p.at?.toMillis() ?? 0) < 30 * 86_400_000).map((p) => ({ name: p.name, at: iso(p.at) })).sort((p, r) => (r.at ?? '').localeCompare(p.at ?? '')) }));
   }
   if (key === 'POST /users') {
     const a = await adminOnly();
@@ -747,7 +771,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const patch: Json = { updatedAt: serverTimestamp() };
     if (b.displayName !== undefined) { patch.displayName = text(b.displayName, 60); need(patch.displayName, 'Name is required'); }
     if (typeof b.active === 'boolean') patch.active = b.active;
-    if (typeof b.multi === 'boolean') patch.multi = b.multi;
+    if (b.active === false || b.password) patch.phones = id === a.id ? onlyHere() : {}; // logged out everywhere (else)
     if (b.role === 'admin' || b.role === 'waiter') patch.role = b.role;
     if (b.password) {
       const pw = String(b.password);
@@ -952,14 +976,14 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const r = await queryOrders(u, q);
     // One page of bills: the count/total line comes from today's day record (1 read) instead of every bill
     // (earlier days are closed every night, so today's bills are the only ones a page can show).
-    const plain = !q.waiterId && !q.tableId && !q.status && !q.menuItemId && !q.fromTime && !q.toTime && !q.payment && !q.orderNo;
+    const who = u.role === 'waiter' ? u.id : q.waiterId, plain = !q.tableId && !q.status && !q.menuItemId && !q.fromTime && !q.toTime && !q.payment && !q.orderNo;
     const today = istToday();
     if (q.limit && plain && r.from <= today && today <= r.to) {
       const day = (await getDoc(dayRef(today))).data() as Summary | undefined;
-      const mine = u.role === 'waiter' ? day?.byWaiter?.find((w) => w.key === u.id) : null;
+      const mine = who ? day?.byWaiter?.find((w) => w.key === who) : null;
       const s = summarize([]);
-      if (u.role === 'waiter') Object.assign(s, { orderCount: mine?.orders ?? 0, totalAmount: mine?.amount ?? 0 });
-      else if (day) Object.assign(s, mergeSummaries(summarize([]), day));
+      if (u.role !== 'waiter' && day) Object.assign(s, mergeSummaries(summarize([]), day));
+      if (who) Object.assign(s, { orderCount: mine?.orders ?? 0, totalAmount: mine?.amount ?? 0 });
       return { ...r, summary: s };
     }
     return { ...r, summary: summarize(r.orders) };
@@ -1328,7 +1352,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const admin = u.role === 'admin', sk = String(shift);
     const after = nextShift(date, shift);
     const dayOf = (d: string) => getDoc(dayRef(d)).then((x) => x.data() as (DaySummary & { closed?: boolean }) | undefined);
-    const [locks, day, cash, nextCash, nextDay, expenses] = await Promise.all([
+    const [locks0, day, cash, nextCash, nextDay, expenses] = await Promise.all([
       locksOf(date),
       dayOf(date),
       getDoc(cashRef(date, shift)),
@@ -1337,17 +1361,21 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       // everyone's expenses, for waiters too (the POS is usually logged in as one): only their sum leaves this function
       queryExpenses(u, date, date, true).then((xs) => xs.filter((e) => e.shift === shift)),
     ]);
+    if (day && lostLocks(day, locks0, date).length) await heal(u, date, day);
+    const locks = await locksOf(date); // (live: no read)
     // The day record keeps each shift's totals up to date with every bill (same transaction), so nobody needs to
     // read the bills themselves (that was up to 2,000 reads per open on a busy day).
     let summary = day?.shifts?.[sk] ?? summarize([]);
     // Bills counted before halls kept their cash / online part: the admin's report counts that day once more.
-    if (admin && day && !day.closed && !paidSplitOk(summary)) summary = (await recountDay(date)).shifts[sk] ?? summary;
+    // The same for the admin's numbers per user (at most every 30 minutes, in case a phone still has an older app).
+    const recount = admin && day && !day.closed && (!paidSplitOk(summary) || (!userCountsOk(summary) && Date.now() - Number(localStorage.getItem(RECOUNTED)) > 30 * 60_000));
+    if (recount) { localStorage.setItem(RECOUNTED, String(Date.now())); summary = (await recountDay(date)).shifts[sk] ?? summary; }
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
     const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
     const prints: ShiftPrint[] = day?.prints?.[sk] ?? [];
     const nextOpening = (nextCash.data()?.amount as number | undefined) ?? (after.date === date ? day : nextDay)?.openingCashByShift?.[String(after.shift)] ?? null;
     const lock = locks[sk], nextStart = after.date === date ? day?.starts?.[after.shift] : undefined;
-    return { date, shift, ...(lock ? { lock } : {}), summary: mergeSummaries(summarize([]), summary), openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: startIn(day?.starts?.[sk] ?? (day && !day.closed && summary.orderCount + summary.cancelledCount ? await firstSale(date, shift) : null), date, shift), endAt: endIn(prints, date, shift, nextStart), ...(nextStart ? { nextStart } : {}), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(admin ? { prints } : {}) };
+    return { date, shift, ...(lock ? { lock } : {}), summary: { ...mergeSummaries(summarize([]), summary), ...(admin ? {} : { byWaiter: [] }) }, openingCash: opening, expensesTotal: spent, nextOpening, cashAdjust: day?.cashAdjust?.[sk] ?? 0, dayShifts: Object.keys(day?.shifts ?? {}).map(Number), startAt: startIn(day?.starts?.[sk] ?? (day && !day.closed && summary.orderCount + summary.cancelledCount ? await firstSale(date, shift) : null), date, shift), endAt: endIn(prints, date, shift, nextStart), ...(nextStart ? { nextStart } : {}), waiterPrints: waiterPrints(prints, lock?.reopenedAt), ...(admin ? { prints } : {}) };
   }
   // Round off of the cash in hand (+ / −), kept in the day record like the print log (1 write, no extra read). 0 removes it.
   if (key === 'PUT /shift-report/adjust') {
@@ -1386,7 +1414,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const u = await me(), n = bizNow(), goes = u.role === 'admin' ? null : openShift(n, await locksOf(n.date));
     return { prev: goes ? await prevOpen(n.date, goes) : null };
   }
-  if (key === 'GET /shift-lock') { await me(); const date = q.date ?? istToday(); need(DATE.test(date), 'Date must be YYYY-MM-DD'); return { date, locks: await locksOf(date) }; }
+  if (key === 'GET /shift-lock') { const u = await me(), date = q.date ?? istToday(); need(DATE.test(date), 'Date must be YYYY-MM-DD'); if (u.role !== 'admin') await heal(u, date); return { date, locks: await locksOf(date) }; }
   // Admin: close a shift without printing, or open it again (its report may then be printed again).
   if (key === 'POST /shift-lock') {
     const a = await adminOnly(), date = String(b.date ?? ''), shift = Number(b.shift), on = !!b.locked, when = hotelNow().toISOString(), batch = writeBatch(db);
@@ -1413,7 +1441,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       return { shift, last, have, merged, deleted, missing: Math.max(0, last - have - why.size), ...(log?.[shift] ? { missingNos: log[shift]!.map((n) => billNumber(n, shift)).filter((n) => !why.has(n)) } : {}) };
     }).filter((n) => n.last);
     return { date, closed: !!day?.closed, audit, locks, numbers, waiters: day?.byWaiter ?? [],
-      open: open.docs.map(toOrder).sort((p, r) => billSeq(p) - billSeq(r)).map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterName, printCount: o.printCount ?? 0, shift: orderShift(o) })) } satisfies DayChecks;
+      open: open.docs.map(toOrder).sort((p, r) => billSeq(p) - billSeq(r)).map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterName, priceCategory: o.priceCategory, parcel: o.parcel, printCount: o.printCount ?? 0, shift: orderShift(o) })) } satisfies DayChecks;
   }
   // Everything deleted on a day (by the time it was deleted), and by whom.
   if (key === 'GET /deleted') {

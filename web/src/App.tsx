@@ -5,6 +5,7 @@ import { I18nProvider, useI18n } from './i18n';
 import { UiProvider } from './components/ui';
 import { Loader } from './components/Brand';
 import { OfflineNotice } from './components/OfflineNotice';
+import { UpdateScreen } from './components/UpdateScreen';
 import { AppLayout } from './layouts/AppLayout';
 import { LoginPage } from './pages/Login';
 import { ResetPasswordPage } from './pages/ResetPassword';
@@ -50,6 +51,7 @@ export default function App() {
     <BrowserRouter>
       <SwitchingOverlay />
       <OfflineNotice />
+      <UpdateScreen />
       <Suspense fallback={<Loader label={t('loader.loading')} />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

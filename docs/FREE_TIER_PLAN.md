@@ -19,6 +19,9 @@ check Firebase console → Usage after a busy day.
 | Page "Deleted" (what was deleted and by whom) | the history entries of that day, each time it opens | 1 per deletion |
 | Print list of a day | 50 per page (today), 1 (ended days) | 1 per ended day |
 | "Count the bills again" | 1 per bill, only when the admin taps it | 0 |
+| v2.23.0: closing a shift whose report came from an older app | 1 per waiter phone every 10 minutes at most (about 150) | 1 per such shift |
+| v2.23.0: orders per user (AC / Non-AC / parcel / extra) | 0 (part of the day record). Once after the update: 1 per bill of today; again at most every 30 minutes while a phone still has an older app | 0 (once: 1) |
+| v2.23.0: expenses listed on the Shift page | the expenses of that day (a few), each time it opens | 0 |
 
 Saved: the Shift page no longer loads the payments list for earlier dates, and for the current date it reads only the
 bills of the chosen shift instead of the whole day.

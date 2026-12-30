@@ -16,7 +16,7 @@ const call = (method, path, body) => page.evaluate(async ([m, p, b]) => { const 
 const go = async (p) => { await page.goto(BASE + p); await page.waitForLoadState('networkidle'); };
 const until = async (f, m) => { for (let i = 0; i < 60; i++) { if (await f().catch(() => false)) return; await page.waitForTimeout(100); } assert.fail('timeout: ' + m); };
 const yes = async () => { await page.locator('[role=dialog] .btn-primary').last().click(); await page.locator('[role=dialog]').waitFor({ state: 'detached' }); await page.waitForTimeout(150); };
-const KEYS = '(?:srow|close|bill|exp|cash|limit|set|shift|users|pay|lock|checks|deleted|own|login|clock|adjust|orders)\\.[a-z]\\w+';
+const KEYS = '(?:srow|close|bill|exp|cash|limit|set|shift|users|pay|lock|checks|deleted|login|clock|adjust|orders|order|uwise|upd|update|apk)\\.[a-z]\\w+';
 const look = async (name) => {
   const bad = await page.evaluate((keys) => { const W = document.documentElement.clientWidth, out = [], raw = document.body.innerText.match(new RegExp(`\\b${keys}\\b`));
     if (document.documentElement.scrollWidth > W + 1) out.push('page wider');
@@ -24,9 +24,9 @@ const look = async (name) => {
     if (raw) out.push('raw text key: ' + raw[0]); return out; }, KEYS);
   assert.deepEqual(bad, [], name); if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/${LANG}-lock-${name}.png`, fullPage: true }); }
 };
-const login = async (u, own = '1') => {
+const login = async (u) => {
   await edit((d) => { d.me = null; }).catch(() => undefined);
-  await page.evaluate((o) => { for (const k of Object.keys(localStorage)) if (!/^mock|lang|deviceId/.test(k)) localStorage.removeItem(k); if (o) localStorage.setItem('srbh.ownPhone', o); }, own);
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (!/^mock|lang|deviceId/.test(k)) localStorage.removeItem(k); });
   await go('/login'); await page.fill('input[name=username]', u); await page.fill('input[type=password]', 'secret123');
   await page.locator('form button.btn-primary').click(); await page.waitForURL(/dashboard|new/); await page.waitForLoadState('networkidle'); await page.waitForTimeout(400);
 };
@@ -34,11 +34,9 @@ const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10), 
 
 await clock('15:00'); await go('/login'); await page.evaluate((l) => { localStorage.clear(); localStorage.setItem('srbh.lang', l); }, LANG); await go('/login'); await call('GET', '/setup/status'); await edit((d, l) => { d.users.forEach((u) => { u.language = l; }); }, LANG);
 
-// the admin on someone else's phone: asked once, logged out when not used for 10 minutes
-await login('owner', ''); await T('own-phone').waitFor(); await look('own'); await T('own-no').click(); await T('own-phone').waitFor({ state: 'detached' });
-await clock('15:08'); await page.mouse.click(5, 300); await page.waitForTimeout(200); assert.match(page.url(), /dashboard/); await clock('15:30'); await page.mouse.click(5, 300); await page.waitForURL(/login/); await T('logged-out').waitFor(); await look('idle');
-await login('owner', ''); await T('own-yes').click(); await go('/dashboard'); assert.equal(await T('own-phone').count(), 0); await clock('15:55'); await page.mouse.click(5, 300); await page.waitForTimeout(300); assert.match(page.url(), /dashboard/); ok('admin: "own phone?" asked once; someone else\'s phone logs out after 10 minutes, the own one does not');
-await clock('15:00');
+// nobody is logged out for not using the app; nothing is asked after the login
+for (const who of ['owner', 'ramesh']) { await clock('10:00'); await login(who); assert.equal(await T('own-phone').count(), 0); await clock('22:00'); await page.mouse.click(5, 300); await page.waitForTimeout(300); await go('/orders'); await page.waitForTimeout(300); assert.match(page.url(), /orders/, who); }
+ok('admin and waiter stay logged in, also after 12 hours without use'); await clock('15:00');
 
 // waiter: a parcel has the Non-AC price, no choice; the browser's own print is only for the admin
 await login('ramesh'); await go('/new?hall=ac&table=none'); await T('menu-thali-full').waitFor(); assert.equal(await T('parcel-price').count() + await T('both-prices-thali-full').count(), 0); assert.match(await T('menu-thali-full').innerText(), /130/);
@@ -55,14 +53,14 @@ await until(async () => !(await T('expense-form').count()), 'closed'); assert.de
 assert.match(await T('shift-endAt').innerText(), /3:00 PM/); await look('closed'); ok('waiter: warned about open bills and missing closing cash; report given → shift closed: no cash cards, payments, expenses, round off or second report');
 for (const [m, p, body] of [['POST', `/orders/${a.id}/settle`, { payment: 'cash' }], ['POST', `/orders/${a.id}/settle`, { payment: 'online' }], ['POST', `/orders/${a.id}/settle`, { guest: true }], ['POST', `/orders/${a.id}/settle`, { discount: 5 }], ['PUT', `/orders/${a.id}`, { items: [] }], ['PUT', '/opening-cash', { date: today, shift: 1, amount: 1 }], ['PUT', '/opening-cash', { date: today, shift: 2, amount: 1 }], ['PUT', '/shift-report/adjust', { date: today, shift: 1, amount: 1 }], ['POST', '/expenses', { date: today, shift: 1, time: '12:00', amount: 5 }]]) assert.equal((await call(m, p, body)).status, 423, p);
 await go('/orders/' + a.id); await T('bill-locked').waitFor(); for (const x of ['bill-add-item', 'bill-edit', 'bill-merge', 'bill-split', 'pay-cash', 'pay-online', 'guest-toggle', 'discount-button']) assert.ok(await T(x).isDisabled(), x); assert.equal(await T('print-bt').count() + await T('print-customer').count() + await T('share-bill').count(), 0, 'only to look at'); await T('slip-preview').first().waitFor(); await look('bill');
-await go('/new'); await T('shift-goes').waitFor(); await look('goes-to'); const c = await place(); assert.deepEqual([c.billNo, c.shift], ['S2-03', 2]); await go('/expenses'); await T('expense-shift-2').waitFor(); assert.equal(await T('expense-shift-1').count(), 0); assert.equal(await T('expense-date').count(), 0); await look('expense'); ok('bills of the closed shift cannot be changed; a new customer goes to the next shift');
+await go('/new'); await T('shift-goes').waitFor(); await look('goes-to'); const c = await place(); assert.deepEqual([c.billNo, c.shift], ['S2-03', 2]); await T('menu-button').click(); assert.equal(await page.locator('nav a[href$="/expenses"], aside a[href$="/expenses"]').count(), 0, 'no Expenses in the menu'); await go('/expenses'); await T('expense-shift-2').waitFor(); assert.equal(await T('expense-shift-1').count(), 0); assert.equal(await T('expense-date').count(), 0); await look('expense'); ok('bills of the closed shift cannot be changed; a new customer goes to the next shift');
 
 // the admin sees it and opens the shift again
 await login('owner'); await T('checks-new').waitFor(); await look('hint'); await go('/shift'); await T('shift-1').click(); await T('shift-locked').waitFor(); assert.match(await T('shift-locked').innerText(), /3:00 PM[^]*ramesh/); assert.match(await T('shift-prints').innerText(), /PDF[^]*ramesh/); for (const x of ['expense-form', 'opening-cash-edit', 'next-cash-edit', 'shift-payments', 'adjust-edit']) await T(x).waitFor(); await look('admin-closed'); // the admin may change everything
 await T('lock-open').click(); await yes(); await until(async () => !(await db()).locks[today][1].on, 'open again'); await T('lock-close').waitFor(); await T('shift-payments').waitFor(); await T('opening-cash').waitFor();
 // only the running shift can be filled in: not a coming one, not an earlier day (admin and waiter)
-const only = async (n) => { for (const x of ['expense-form', 'opening-cash', 'next-cash', 'shift-payments', 'adjust-edit', 'lock-close']) assert.equal(await T(x).count(), 0, `${n}: ${x}`); };
-await T('shift-2').click(); await until(async () => !(await T('expense-form').count()), 'coming shift'); await T('cash-table').waitFor(); assert.equal(await T('opening-cash').count(), 1); assert.equal(await T('adjust-edit').count() + await T('shift-payments').count(), 0);
+const only = async (n) => { for (const x of ['expense-form', 'opening-cash', 'next-cash', 'shift-payments', 'lock-close', ...(n.startsWith('owner') ? [] : ['adjust-edit', 'user-counts'])]) assert.equal(await T(x).count(), 0, `${n}: ${x}`); };
+await T('shift-2').click(); await until(async () => !(await T('expense-form').count()), 'coming shift'); await T('cash-table').waitFor(); assert.equal(await T('opening-cash').count(), 1); assert.equal(await T('shift-payments').count(), 0); assert.equal(await T('adjust-edit').count(), 1, 'the admin may always round off');
 const cards = async (n) => { await until(async () => (await T('opening-cash').count()) && (await T('next-cash').count()), n); for (const x of ['opening-cash-edit', 'next-cash-edit', 'expense-form', 'shift-payments', 'adjust-edit']) assert.equal(await T(x).count(), 0, `${n}: ${x}`); }; // shown, not to be changed yet
 const yday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10); await edit((d, y) => { const o = structuredClone(d.orders.at(-1)); d.orders.push({ ...o, id: 'old-bill-1', date: y }); }, yday);
 for (const who of ['owner', 'ramesh']) { await login(who); await go('/shift'); await page.locator('[data-testid=shift-date] button').first().click(); for (const n of [1, 2]) { await T('shift-' + n).click(); await page.waitForTimeout(500); await only(`${who} yesterday ${n}`); } await T('shift-1').click(); await page.waitForTimeout(400); await T('cash-table').waitFor(); await T('slip-preview').waitFor(); await look('old-' + who); }
@@ -99,8 +97,22 @@ await T('shift-save').click(); await yes(); await T('shift-locked').waitFor(); a
 await go('/new?hall=nonac&table=none'); await T('ask-shift-ok').click(); await T('menu-thali-full').locator('button', { hasText: /^\+$/ }).click(); await page.locator('button.btn-primary.px-6').click(); await T('confirm-order').click(); await page.waitForURL(/orders\/[0-9a-f-]{36}/); const early = (await db()).orders[0]; assert.equal(early.shift, 2); await go('/shift?date=' + today + '&shift=2'); await T('next-cash-edit').waitFor(); assert.equal(await T('opening-cash-edit').count(), 0); assert.match(await T('shift-startAt').innerText(), /5:00 PM/); await look('early-start');
 await login('owner'); await go('/shift?date=' + today + '&shift=2'); await T('opening-cash-edit').waitFor(); await clock('15:05'); ok('next shift: only after the one before is completed; the first bill starts it before its time; a waiter enters cash once, the admin can change it');
 
+// a report given by an older app (print noted, no lock): locked as soon as a waiter opens one of its bills; who and where on every order; numbers per user
+await edit((d, t) => { delete d.locks[t][1]; d.prints = [{ date: t, shift: 1, at: `${t}T09:20:00.000Z`, by: 'Ramesh Kumar', user: 'ramesh' }]; }, today); await login('ramesh'); await go('/orders/' + a.id); await T('bill-locked').waitFor();
+for (const x of ['bill-add-item', 'bill-edit', 'bill-merge', 'bill-split', 'pay-cash', 'pay-online', 'guest-toggle', 'discount-button']) assert.ok(await T(x).isDisabled(), x); assert.equal((await call('POST', `/orders/${a.id}/settle`, { payment: 'cash' })).status, 423);
+assert.match(await T('order-by').innerText(), /Ramesh/); assert.match(await T('slip-preview').first().innerText(), /Hall: Non-AC Hall[^]*Order by: Ramesh/); await look('healed');
+await go('/shift'); await T('shift-1').click(); await T('shift-locked').waitFor(); assert.equal(await T('adjust-edit').count() + await T('user-counts').count(), 0); await go('/orders'); await T('order-by').first().waitFor(); assert.equal(await T('user-filter').count(), 0); ok('shift closed by an older app: a waiter can change nothing; order by + hall on screen and on the bill');
+await login('owner'); await go('/shift'); await T('shift-1').click(); await T('shift-locked').waitFor(); await T('user-counts').waitFor(); const u1 = async (k) => Number(await T('user-count-ramesh').locator(`[data-testid=user-${k}]`).innerText()); assert.ok(await u1('orders') > 0); assert.equal(await u1('ac') + await u1('nonac') + await u1('parcel'), await u1('orders'));
+const cash0 = await T('cash-final').innerText(); await T('adjust-edit').click(); await T('adjust-amount').fill('7'); await T('adjust-save').click(); await until(async () => (await T('cash-row-adjust').count()) === 1 && (await T('cash-final').innerText()) !== cash0, 'admin rounds off a completed shift'); await look('user-counts');
+await go('/orders'); await T('user-filter-ramesh').click(); await until(async () => { const xs = await T('order-by').allInnerTexts(); return xs.length > 0 && xs.every((x) => /Ramesh/.test(x)); }, 'only this user'); await look('user-filter'); await T('user-filter-all').click(); ok('admin: orders per user in the shift report, user filter on the orders, round off also after the shift is completed');
+
+// update: the animation in the middle, then the new version says so once
+await page.evaluate(() => window.__srbhUpdateReady()); await T('update-banner').locator('button').click(); await T('update-screen').waitFor(); await page.waitForTimeout(700); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${LANG}-lock-updating.png` }); await look('updating-page');
+await page.evaluate(() => localStorage.setItem('srbh.version', '2.0.0')); await go('/orders'); await T('update-done').waitFor(); await page.waitForTimeout(900); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${LANG}-lock-updated.png` }); assert.match(await T('update-done').innerText(), /v\d+\.\d+\.\d+/);
+await T('update-close').click(); await T('update-done').waitFor({ state: 'detached' }); await go('/orders'); assert.equal(await T('update-done').count(), 0); ok('update: animation in the middle of the screen, "updated to v…" once, closed by the user');
+
 // users: which phone, several phones; a wrong clock is said
-await go('/users'); assert.ok((await T('phone-ramesh').innerText()).length > 5); assert.equal(await T('multi-owner').count(), 0); await T('multi-ramesh').click(); await until(async () => (await db()).users.find((u) => u.id === 'ramesh').multi === true, 'multi'); await look('users');
+await go('/users'); assert.equal(await T('logins-ramesh').innerText(), '1'); await edit((d) => { d.users.find((u) => u.id === 'ramesh').phoneIds['second-phone'] = { name: 'SM-A125F (app)', at: new Date().toISOString() }; }); await go('/users'); await until(async () => (await T('logins-ramesh').innerText()) === '2', 'two phones'); assert.match(await T('phones-ramesh').innerText(), /SM-A125F/); await look('users');
 await page.evaluate(async () => { const u = (await (await fetch('/e2e/mock/mockBackend.ts')).text()).match(/"([^"]*functions\/src\/orders\.ts[^"]*)"/)[1]; (await import(u)).setClockSkew(-30 * 60_000); }); await T('clock-wrong').waitFor(); assert.match(await T('clock-wrong').innerText(), /30/); await look('clock'); ok('users: phone and "several phones"; a wrong phone clock is shown');
 await login('ramesh'); await go('/checks'); await page.waitForURL(/\/new/); ok('waiter: no access to the checks');
 assert.deepEqual(errors, []); await browser.close(); console.log(`LOCK OK ${LANG}`);

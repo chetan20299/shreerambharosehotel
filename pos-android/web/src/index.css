@@ -126,6 +126,23 @@ input[type='date'].input::-webkit-calendar-picker-indicator, input[type='time'].
   @page { margin: 0; }
 }
 
+/* Update screen (UpdateScreen.tsx) */
+@keyframes up-card { from { transform: translateY(24px) scale(.9); opacity: 0; } 60% { transform: translateY(-4px) scale(1.02); opacity: 1; } to { transform: none; } }
+@keyframes up-glow { 50% { transform: scale(1.12); opacity: .6; } }
+@keyframes up-wave { to { transform: translateX(-48px); } }
+@keyframes up-drop { 0% { transform: translateY(-84px) rotate(-20deg); opacity: 0; } 35% { transform: translateY(0) rotate(0); opacity: 1; } 45% { transform: translateY(-8px); } 55%, 80% { transform: none; opacity: 1; } 100% { transform: scale(.4); opacity: 0; } }
+@keyframes up-petal { to { transform: translateY(112vh) rotate(540deg); } }
+.up-card { animation: up-card .45s ease-out both; }
+.up-glow { transform-origin: 120px 120px; animation: up-glow 2.2s ease-in-out infinite; }
+.up-ring { transition: stroke-dashoffset .4s ease-out; }
+.up-orbit { transform-origin: 120px 120px; animation: rim-spin 14s linear infinite; }
+.up-level { transition: transform .4s ease-out; }
+.up-wave { animation: up-wave 1.6s linear infinite; }
+.up-wave2 { animation-duration: 2.3s; animation-direction: reverse; }
+.up-drop { transform-origin: 120px 112px; animation: up-drop 2.2s ease-in infinite both; }
+.up-petal { animation: up-petal 4s linear infinite both; }
+@media (prefers-reduced-motion: reduce) { .up-card, .up-glow, .up-orbit, .up-wave, .up-drop { animation: none; } .up-petal { display: none; } }
+
 /* Action overlay animations (ActionOverlay.tsx) */
 @keyframes ov-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ov-plate { to { transform: rotate(360deg); } }

@@ -52,7 +52,8 @@ describe('receipt', () => {
       expect(text).toContain('2 x Gujarati Thali - Full');
       expect(text).toMatch(/TOTAL\s+Rs\.285/);
       expect(text).toContain('Order No: 261115-007');
-      expect(text).not.toContain('Waiter'); // waiter name is not printed
+      expect(text.replace(/\n/g, ' ')).toContain(`Order by: ${o.waiterName}`); // who made the order
+      if (o.priceCategory) expect(text).toMatch(/Hall: (Non-)?AC Hall/);
       expect(text).not.toMatch(/Qty x Rate|Item\s+Amount/); // no column header row
       expect(text).not.toContain('Ph:');
     }
@@ -129,7 +130,7 @@ describe('exports', () => {
     const j = JSON.parse(toJson([order], '2026-11-15', '2026-11-15'));
     expect(j).toMatchObject({ hotel: 'Shree Ram Bharose Hindu Hotel', fromDate: '2026-11-15', toDate: '2026-11-15' });
     expect(j.transactions[0]).toMatchObject({ orderId: 'abc', totalAmount: 285 });
-    expect(j.transactions[0]).not.toHaveProperty('hall');
+    expect(j.transactions[0]).toMatchObject({ hall: 'Non-AC Hall', parcel: false });
     expect(j.transactions[0].items[0]).toEqual({ menuItemId: 'thali-full', name: 'Gujarati Thali – Full', quantity: 2, price: 130, amount: 260, description: '' });
   });
   it('meaningful file names', () => {

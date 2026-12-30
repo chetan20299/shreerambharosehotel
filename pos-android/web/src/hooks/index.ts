@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { api, ApiError } from '../services/api';
-import { appVersion } from '../utils/appUpdate';
+import { appVersion, showUpdate } from '../utils/appUpdate';
 import { getPending, getPendingOps, subscribePending } from '../services/offlineQueue';
 
 export function useOnline() {
@@ -36,7 +36,12 @@ export const clearApiCache = () => {
 };
 /** First start of a new version: forget lists and settings saved by the old one, so it never shows them mixed with the new screens. Login, unsent orders, printer and language stay. */
 export function freshAfterUpdate(v = appVersion()) {
-  try { if (localStorage.getItem('srbh.version') !== v) { clearApiCache(); localStorage.setItem('srbh.version', v); } } catch { /* ignore */ }
+  try {
+    const old = localStorage.getItem('srbh.version');
+    if (old === v) return;
+    clearApiCache(); localStorage.setItem('srbh.version', v);
+    if (old) showUpdate('done'); // "App updated to v…"
+  } catch { /* ignore */ }
 }
 function readCache<T>(key: string): { at: number; data: T } | null {
   try { return JSON.parse(localStorage.getItem(CACHE_PREFIX + key) ?? 'null'); } catch { return null; }

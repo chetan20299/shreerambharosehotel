@@ -5,7 +5,7 @@ import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { Field, Modal, Spinner, useUi } from './ui';
 import { inr, ampm } from '../utils/format';
-import { orderShiftName } from '../utils/shift';
+import { orderShiftName, orderBy, orderHall } from '../utils/shift';
 import { isOrderNo, mergeKeeper, orderNumbers } from '../../../functions/src/orders';
 import type { Order } from '../types';
 
@@ -47,7 +47,7 @@ export function MergeBills({ order, onClose, onDone }: { order: Order; onClose: 
             <li key={o.id}><label className="flex min-h-14 cursor-pointer items-center gap-3 px-3 py-1" data-testid={`merge-bill-${o.billNo}`}>
               <input type="checkbox" className="h-6 w-6 shrink-0 accent-primary" checked={picked.has(o.id)} onChange={() => toggle(o.id)} />
               <span className="min-w-0 flex-1"><b>{t('bill.billNo')} {o.billNo}</b>
-                <span className="block text-xs text-muted">{[orderShiftName(t, o), ampm(o.time), o.tableLabel && `${t('common.table')} ${o.tableLabel}`, o.waiterName, (o.printCount ?? 0) > 0 && '🖨️'].filter(Boolean).join(' · ')}</span></span>
+                <span className="block text-xs text-muted">{[orderShiftName(t, o), ampm(o.time), orderHall(t, o), o.tableLabel && `${t('common.table')} ${o.tableLabel}`, orderBy(t, o), (o.printCount ?? 0) > 0 && '🖨️'].filter(Boolean).join(' · ')}</span></span>
               <b className="shrink-0 tabular-nums">{inr(o.total)}</b></label></li>
           ))}
         </ul>

@@ -76,7 +76,8 @@ export function receiptLines(o: Order, s: Settings, copy?: Copy, by = '', printN
     ...pair(o.billNo === PROVISIONAL ? 'Order No: -' : `Order No: ${o.billNo}`, o.tableLabel ? `Table: ${ascii(o.tableLabel)}` : o.parcel ? 'PARCEL' : '', od.w, { bold: true, ...od.style }),
     // The real date and time; order numbers start at 1 in every shift, so the shift is on the bill too.
     ...pair(`${ddmmyyyy(soldOn(o))} ${ampm(o.time)}`, o.billNo === PROVISIONAL ? '' : shiftLabel(orderShift(o)), w),
-    ...(o.priceCategory ? [{ text: HALL[o.priceCategory] }] : []),
+    ...(o.priceCategory ? [{ text: `Hall: ${HALL[o.priceCategory]}`, bold: true }] : []),
+    ...(ascii(o.waiterName || '').trim() ? wrap(ascii(`Order by: ${o.waiterName}`), w).map((text) => ({ text, bold: true })) : []),
     hr,
   ];
   for (const item of o.items) {

@@ -6,7 +6,7 @@ import { Filters, filterQuery, initialFilters } from '../components/Filters';
 import { SimpleChart } from '../components/Chart';
 import { Empty, PageHeader, SkeletonGrid, Stat, useUi } from '../components/ui';
 import { inr, ampm } from '../utils/format';
-import { orderShiftName, shiftName } from '../utils/shift';
+import { orderShiftName, shiftName, orderBy, orderHall } from '../utils/shift';
 import { checksSeen } from '../utils/checks';
 import type { Bucket, Order, Summary } from '../types';
 
@@ -112,7 +112,7 @@ export default function DashboardPage() {
                   {data.recent.slice(0, 5).map((o) => ( // latest 5 only
                     <li key={o.id}>
                       <Link to={`/orders/${o.id}`} className={`flex items-center justify-between gap-2 py-2 ${o.status === 'cancelled' ? 'opacity-60 line-through' : ''}`}>
-                        <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{orderShiftName(t, o)} · {ampm(o.time)}{o.tableLabel ? ` · ${o.tableLabel}` : ''} · {o.waiterName}</span></span>
+                        <span className="min-w-0"><b className="text-primary">{t('bill.billNo')} {o.billNo}</b> <span className="text-sm text-muted">{[orderShiftName(t, o), ampm(o.time), orderHall(t, o), o.tableLabel, orderBy(t, o)].filter(Boolean).join(' · ')}</span></span>
                         <span className="shrink-0 text-right"><b className="tabular-nums">{inr(o.total)}</b>
                           <span className="block text-xs text-muted">{o.guest ? `🎁 ${t('bill.guest')}` : o.payment ? t(`pay.${o.payment}`) : t('pay.unpaid')}</span></span>
                       </Link>

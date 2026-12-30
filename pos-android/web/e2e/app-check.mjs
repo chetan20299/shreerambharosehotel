@@ -44,8 +44,9 @@ async function session(ua, user, { app = false, w = 360 } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: 800 }, userAgent: ua, isMobile: w < 800, hasTouch: w < 800 });
   if (app) await ctx.addInitScript(fakeApp);
   const page = await ctx.newPage();
+  await page.clock.setFixedTime(new Date(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10) + 'T19:00:00+05:30')); // same result at any time of the day
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
-  await page.goto(`${APP}/login`); await page.evaluate(() => { localStorage.clear(); localStorage.setItem('srbh.ownPhone', '1'); });
+  await page.goto(`${APP}/login`); await page.evaluate(() => { localStorage.clear(); });
   await login(page, user);
   return { page, ctx, errs, log: () => page.evaluate(() => JSON.parse(localStorage.getItem('fake.log') ?? '[]')), set: (k, v) => page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [k, v]) };
 }
@@ -110,6 +111,7 @@ async function newOrder(page) {
   ok('app: Shift report prints through the bridge, the slip has the shift end; coverOpen shows steps');
   await page.getByTestId('shift-print').click(); await page.locator('[data-testid=shift-print]:disabled').waitFor(); await page.getByText('Ask the admin').waitFor(); await page.waitForTimeout(1500);
   await page.reload(); await page.getByText('Ask the admin').waitFor(); assert.ok(await page.getByTestId('shift-print').isDisabled());
+  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mock.db')); delete d.locks; d.prints = []; localStorage.setItem('mock.db', JSON.stringify(d)); }); // (bills of the shift just closed are only to look at)
   await page.goto(`${APP}/orders`); await page.locator('a[href^="/orders/"]').first().click(); await page.getByText('Prints left: 1').waitFor(); await page.getByTestId('print-customer').click(); await page.locator('[data-testid=print-bt]:disabled').waitFor(); await page.waitForTimeout(1500);
   await page.reload(); await page.getByText('Ask the admin').waitFor(); assert.ok((await page.getByTestId('print-bt').isDisabled()) && (await page.getByTestId('print-customer').isDisabled())); await page.screenshot({ path: OUT + 'print-limit.png' });
   ok('app: print limits: failed prints do not count; after the last allowed print both buttons stay locked');
@@ -155,6 +157,8 @@ async function newOrder(page) {
   await page.waitForURL(/\/settings/); await page.getByTestId('apk-progress').waitFor();
   assert.ok((await s.log()).some((x) => x.f === 'download' && x.url === 'https://drive.usercontent.google.com/download?id=1AbCdEfGhIjK_lmnop&export=download&confirm=t'));
   assert.match(await page.getByTestId('apk-progress').innerText(), /40%/);
+  assert.match(await page.getByTestId('apk-screen').innerText(), /40%/); await page.waitForTimeout(700); await page.screenshot({ path: OUT + 'apk-screen.png' });
+  await page.getByTestId('apk-screen-close').click(); assert.equal(await page.getByTestId('apk-screen').count(), 0);
   await page.screenshot({ path: OUT + 'apk-progress.png' });
   ok('app (waiter): "New app version" banner → Update downloads the APK (direct Drive link), progress shown');
   // Settings → Check for updates: a newer version is downloaded with that one tap; on the latest version nothing starts

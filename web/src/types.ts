@@ -7,8 +7,9 @@ export type PriceCategory = 'ac' | 'nonac';
 export interface User {
   id: string; username: string; displayName: string; role: Role; active: boolean; language?: Lang;
   createdAt?: string | null; lastLoginAt?: string | null;
-  /** Phone this person is logged in on; `multi`: may use several at a time (admin's user list). */
-  deviceName?: string; deviceAt?: string | null; multi?: boolean;
+  /** Phone of the last login. */ deviceName?: string; deviceAt?: string | null;
+  /** Only in the admin's user list: the phones this person is logged in on now, and when each was last used. */
+  phones?: { name: string; at: string | null }[];
   /** Only in the admin's user list; missing until the person logs in or gets a new password. */
   password?: string;
 }
@@ -99,7 +100,7 @@ export const freedUnprinted = (o: Pick<Order, 'freedAt' | 'printCount' | 'status
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; /** Custom "Extra" amounts inside `amount`. */ extra?: number;
   /** Halls: the part paid by cash / online (extras inside it, thalis in those bills). */
   cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number;
-  /** Waiters: how many extras (`extra` = their amount). */ extras?: number }
+  /** Users: how many extras (`extra` = their amount), and their bills in the AC hall, the Non-AC hall and as parcels. */ extras?: number; ac?: number; nonac?: number; parcel?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;
   grossAmount?: number; discountAmount?: number; discountOrders?: number; discountThalis?: number;
@@ -164,7 +165,7 @@ export interface DayChecks {
   numbers: { shift: number; last: number; have: number; merged: string[]; deleted: string[]; missing: number; missingNos?: string[] }[];
   waiters: Bucket[];
   /** Open bills: never printed, or changed after the print (`printCount` > 0). */
-  open: { id: string; billNo: string; total: number; waiterName: string; printCount: number; shift: number }[];
+  open: { id: string; billNo: string; total: number; waiterName: string; priceCategory?: PriceCategory; parcel?: boolean; printCount: number; shift: number }[];
 }
 export interface PrintRow { id?: string; billNo: string; total: number; waiterName: string; prints: BillPrint[] }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }

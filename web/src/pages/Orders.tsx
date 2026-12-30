@@ -10,7 +10,7 @@ import { BillView } from '../components/BillView';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { PROVISIONAL } from '../printing/receipt';
 import { inr, ampm, istToday } from '../utils/format';
-import { dmy, orderShiftName, soldOn } from '../utils/shift';
+import { dmy, orderBy, orderShiftName, soldOn } from '../utils/shift';
 import type { Order, Summary } from '../types';
 import { freedUnprinted } from '../types';
 import { isOrderNo, orderNumbers } from '../../../functions/src/orders';
@@ -43,19 +43,21 @@ export function OrdersPage() {
   const isAdmin = user?.role === 'admin';
   // Today's bills only (the hotel's day): earlier days are closed every night and kept as totals (see Reports).
   const today = istToday();
-  const { data, loading, error, reload } = useApi<{ orders: Order[]; summary: Summary; more?: boolean }>('/orders', { from: today, to: today, limit: String(PAGE) });
+  const [who, setWho] = useState(''); // admin: only this user's orders
+  const { data, loading, error, reload } = useApi<{ orders: Order[]; summary: Summary; more?: boolean }>('/orders', { from: today, to: today, limit: String(PAGE), waiterId: who || undefined });
   // "Load more": next pages, appended (cleared whenever the first page reloads).
   const [extra, setExtra] = useState<{ orders: Order[]; more: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   useEffect(() => setExtra(null), [data]);
-  const loaded = [...(data?.orders ?? []), ...(extra?.orders ?? [])];
+  const loaded = [...(data?.orders ?? []), ...(extra?.orders ?? [])].filter((o) => !who || o.waiterId === who);
+  const users = isAdmin ? data?.summary.byWaiter ?? [] : [];
   const hasMore = extra ? extra.more : !!data?.more;
   const loadMore = async () => {
     const last = loaded.at(-1);
     if (!last) return;
     setLoadingMore(true);
     try {
-      const r = await api<{ orders: Order[]; more: boolean }>('/orders', { query: { from: today, to: today, limit: String(PAGE), before: last.createdAt } });
+      const r = await api<{ orders: Order[]; more: boolean }>('/orders', { query: { from: today, to: today, limit: String(PAGE), before: last.createdAt, waiterId: who || undefined } });
       setExtra((x) => ({ orders: [...(x?.orders ?? []), ...r.orders], more: r.more }));
     } catch (e) { toast(errorText(e), 'error'); } finally { setLoadingMore(false); }
   };
@@ -75,11 +77,11 @@ export function OrdersPage() {
   // A bill number typed in the search: asked from the server directly (1 read), even if its page is not loaded.
   const no = orderNumbers(q).length === 1 && /^(s\d{1,2}-)?\d{1,6}$/i.test(q.trim()) ? orderNumbers(q)[0]! : ''; // "12" (any shift) or "S1-12"
   const num = no && String(Number(no.split('-').at(-1)));
-  const byNo = useApi<{ orders: Order[] }>(num ? '/orders' : null, { from: today, to: today, orderNo: num });
-  const pool = [...(byNo.data?.orders ?? []).filter((o) => num && !loaded.some((x) => x.id === o.id)), ...loaded];
+  const byNo = useApi<{ orders: Order[] }>(num ? '/orders' : null, { from: today, to: today, orderNo: num, waiterId: who || undefined });
+  const pool = [...(byNo.data?.orders ?? []).filter((o) => num && (!who || o.waiterId === who) && !loaded.some((x) => x.id === o.id)), ...loaded];
   const shown = pool.filter((o) => payMatch(o, pay) && (!q.trim() || (no.startsWith('S') ? isOrderNo(o, no) :
     norm(`${o.billNo} ${o.tableLabel} ${o.waiterName} ${o.guestName ?? ''} ${o.items.map((i) => `${i.name} ${i.description}`).join(' ')}`).includes(norm(q)))));
-  const pg = usePaged(shown, 10, `${today}|${q}|${pay}`); // 10 bills per page, newest first
+  const pg = usePaged(shown, 10, `${today}|${q}|${pay}|${who}`); // 10 bills per page, newest first
 
   const discard = async (p: PendingOrder) => {
     if (await confirm({ title: t('net.discard'), message: t('net.discardConfirm', { table: p.tableLabel }), danger: true, confirmText: t('net.discard') })) removePending(p.idempotencyKey);
@@ -137,6 +139,14 @@ export function OrdersPage() {
         {q && <button type="button" onClick={() => setQ('')} aria-label={t('common.close')} className="absolute right-1 top-1/2 -translate-y-1/2 grid place-items-center h-10 w-10 text-muted">✕</button>}
       </div>
 
+      {(users.length > 0 || who) && (
+        <div className="flex gap-2 overflow-x-auto pb-2 mb-1 -mx-1 px-1" role="tablist" aria-label={t('uwise.title')} data-testid="user-filter">
+          {[{ key: '', label: t('uwise.all'), orders: users.reduce((n, w) => n + w.orders, 0) }, ...users].map((w) => (
+            <button key={w.key} role="tab" aria-selected={who === w.key} onClick={() => { setWho(w.key); setSelected(new Set()); }} data-testid={`user-filter-${w.key || 'all'}`}
+              className={`chip whitespace-nowrap border !min-h-10 ${who === w.key ? 'bg-secondary text-white border-secondary' : 'bg-white border-line'}`}>👤 {w.label} ({w.orders})</button>
+          ))}
+        </div>
+      )}
       <div className="flex gap-2 overflow-x-auto pb-2 mb-2 -mx-1 px-1" role="tablist" aria-label={t('pay.title')}>
         {PAY_FILTERS.map((k) => (
           <button key={k} role="tab" aria-selected={pay === k} onClick={() => setPay(k)} data-testid={`pay-filter-${k}`}
@@ -181,6 +191,7 @@ export function OrdersPage() {
                     </div>
                   </div>
                   <div className="mt-2 text-sm sm:text-base font-semibold text-muted tabular-nums" data-testid="order-when">🕒 {dmy(soldOn(o))} · {orderShiftName(t, o)} · {ampm(o.time)}</div>
+                  {o.waiterName && <div className="mt-0.5 text-sm sm:text-base font-bold" data-testid="order-by">👤 {orderBy(t, o)}</div>}
                   {(freedUnprinted(o) || o.seatName || o.conflict || (isAdmin && o.offline)) && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       {freedUnprinted(o) && <span className="chip bg-error text-white text-sm font-bold !py-0.5" data-testid="freed-unprinted">⚠️ {t('bill.freedShort')}</span>}

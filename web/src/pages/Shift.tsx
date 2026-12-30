@@ -7,7 +7,8 @@ import { SlipPreview } from '../components/SlipPreview';
 import { PrevShiftFirst, ShiftLockBar, useLocksApi, useShiftReady } from '../components/ShiftLock';
 import { DateStepper } from '../components/DateStepper';
 import { ShiftPick } from '../components/ShiftPick';
-import { ExpenseForm } from '../components/ExpenseForm';
+import { ExpenseForm, ShiftExpenses } from '../components/ExpenseForm';
+import { UserCounts } from '../components/UserCounts';
 import { Amount } from '../components/Amount';
 import { ShiftPayments } from '../components/ShiftPayments';
 import { CashAdjust } from '../components/CashAdjust';
@@ -156,6 +157,7 @@ export default function ShiftPage() {
 
       {/* This shift's expenses (they come off the cash in hand) */}
       {open && <ExpenseForm key={`e-${date}-${shift}`} fixed={{ date, shift }} onSaved={() => void reload(true)} />}
+      {open && <ShiftExpenses key={`x-${date}-${shift}-${data?.expensesTotal}`} date={date} shift={shift} onChange={() => void reload(true)} />}
 
       {/* Closing: which bills were paid online / in cash; the report is below */}
       {open && <ShiftPayments key={`p-${date}-${shift}`} date={date} shift={shift} onSaved={() => void reload(true)} />}
@@ -174,7 +176,8 @@ export default function ShiftPage() {
               <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="font-bold text-secondary"><Amount n={data.summary.onlineAmount ?? 0} /></div></div>
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
-            {calc && <CashTable calc={calc} summary={data.summary}>{!empty && open && <CashAdjust key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
+            {calc && <CashTable calc={calc} summary={data.summary}>{!empty && (isAdmin || open) && <CashAdjust key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
+            {isAdmin && !empty && <UserCounts users={data.summary.byWaiter} />}
             {left !== null && <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${left ? 'bg-secondary-soft' : 'bg-warning/15'}`} role="status" data-testid="shift-print-left">{left ? `🖨️ ${t('limit.left', { n: left })}` : `🔒 ${t('limit.shiftOver')}`}</p>}
             {isAdmin && (
               <div className="card p-3 text-sm" data-testid="shift-prints">

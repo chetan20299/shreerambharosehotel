@@ -9,7 +9,7 @@ import { reportModel, reportPdf, shareOrDownload, HOTEL, type ReportModel } from
 import { ReportPreview } from '../components/ReportPreview';
 import { Pager, usePaged } from '../components/Pager';
 import { saveReport } from '../utils/saveFolder';
-import { dmy, orderShiftName, reportName, soldOn } from '../utils/shift';
+import { dmy, orderShiftName, reportName, soldOn, orderBy, orderHall } from '../utils/shift';
 import { api } from '../services/api';
 import { inr, istToday, ampm } from '../utils/format';
 import type { Expense, Order, Summary } from '../types';
@@ -147,7 +147,8 @@ export default function ReportsPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className={`font-bold ${o.status === 'cancelled' ? 'line-through' : ''}`}>{t('bill.billNo')} {o.billNo}</div>
-                      <div className="text-xs text-muted">{dmy(soldOn(o))} · {orderShiftName(t, o)} · {ampm(o.time)}{o.priceCategory ? ` · ${t(`hall.${o.priceCategory}`)}` : ''}{o.tableLabel ? ` · ${t('common.table')} ${o.tableLabel}` : o.parcel ? ` · 🥡 ${t('parcel.title')}` : ''}</div>
+                      <div className="text-xs text-muted">{dmy(soldOn(o))} · {orderShiftName(t, o)} · {ampm(o.time)}{orderHall(t, o) && ` · ${orderHall(t, o)}`}{o.tableLabel ? ` · ${t('common.table')} ${o.tableLabel}` : ''}</div>
+                      {o.waiterName && <div className="text-xs font-semibold">👤 {orderBy(t, o)}</div>}
                     </div>
                     <div className="text-right shrink-0">
                       <div className="font-bold tabular-nums">{inr(o.total)}</div>
@@ -162,12 +163,12 @@ export default function ReportsPage() {
             </div>
             <div className="card overflow-x-auto max-sm:hidden">
               <table className="w-full text-sm min-w-[760px]">
-                <thead><tr>{(['bill.billNo', 'common.date', 'common.time', 'common.hall', 'common.table', 'common.item', 'common.qty', 'common.amount', 'pay.title', 'common.total'] as const).map((k) =>
+                <thead><tr>{(['bill.billNo', 'common.date', 'common.time', 'common.waiter', 'common.hall', 'common.table', 'common.item', 'common.qty', 'common.amount', 'pay.title', 'common.total'] as const).map((k) =>
                   <th key={k} className={`th ${['common.qty', 'common.amount', 'common.total'].includes(k) ? 'text-right' : ''}`}>{t(k)}</th>)}</tr></thead>
                 <tbody>{billsPg.rows.flatMap((o) => o.items.map((i, k) => (
                   <tr key={`${o.id}-${k}`} className={o.status === 'cancelled' ? 'line-through text-muted' : ''}>
                     <td className="td">{k ? '' : o.billNo}</td><td className="td">{k ? '' : soldOn(o)}</td><td className="td">{k ? '' : `${ampm(o.time)} · ${orderShiftName(t, o)}`}</td>
-                    <td className="td">{k ? '' : o.priceCategory ? t(`hall.${o.priceCategory}`) : ''}</td><td className="td">{k ? '' : o.tableLabel}</td>
+                    <td className="td">{k ? '' : o.waiterName}</td><td className="td">{k ? '' : orderHall(t, o)}</td><td className="td">{k ? '' : o.tableLabel}</td>
                     <td className="td">{i.name}{i.description ? ` (${i.description})` : ''}</td>
                     <td className="td text-right tabular-nums">{i.quantity}</td><td className="td text-right tabular-nums">{inr(i.amount)}</td>
                     <td className="td">{k ? '' : o.guest ? t('bill.guest') : o.payment ? t(`pay.${o.payment}`) : '—'}</td>

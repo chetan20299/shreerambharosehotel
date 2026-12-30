@@ -50,10 +50,18 @@ export async function checkForUpdate(): Promise<CheckResult> {
   return { status: newer ? 'unsupported' : 'latest', live };
 }
 
+/** The update animation in the middle of the screen (UpdateScreen.tsx): web = installing, apk = Android app download, done = first start of a new version. */
+export type UpdateScreenKind = 'web' | 'apk' | 'done';
+let screen: UpdateScreenKind | null = null;
+export const showUpdate = (k: UpdateScreenKind | null) => { screen = k; emit(); };
+export const useUpdateScreen = () => useSyncExternalStore((cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; }, () => screen);
+
+/** "Update now": the animation starts; it calls installUpdate() after a moment (never during a print). */
+export const applyUpdate = () => showUpdate('web');
 /** Installs the waiting version and restarts the app with it. */
-export function applyUpdate() {
+export function installUpdate() {
   intentional = true;
-  if (apply) void apply();
+  if (apply) void apply(); // (UpdateScreen reloads should the new version not take over by itself)
   else location.reload();
 }
 /** Restarts the app (fresh copy of the current version). */

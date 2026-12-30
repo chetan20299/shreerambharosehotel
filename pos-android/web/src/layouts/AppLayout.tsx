@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { ShiftNotice } from '../components/ShiftNotice';
-import { OwnPhone } from '../components/OwnPhone';
 import { clockSkew, watchShifts } from '../../../functions/src/orders';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
@@ -23,7 +22,7 @@ import { nativeBridge } from '../printing/native';
 import { Icon, type IconName } from '../components/Icon';
 import type { User } from '../types';
 
-type Item = { to: string; key: Key; icon: IconName; admin?: boolean; waiter?: boolean };
+type Item = { to: string; key: Key; icon: IconName; admin?: boolean };
 /** What the admin manages is only in Settings (its lines open these pages), not in the menu as well. */
 const IN_SETTINGS = ['/menu', '/users', '/expenses', '/history', '/checks', '/deleted'];
 const NAV: Item[] = [
@@ -33,7 +32,6 @@ const NAV: Item[] = [
   { to: '/shift', key: 'shift.title', icon: 'shift' },
   { to: '/reports', key: 'nav.reports', icon: 'reports', admin: true }, // waiters: Shift report only
   { to: '/cash', key: 'cashbook.title', icon: 'cash', admin: true },
-  { to: '/expenses', key: 'nav.expenses', icon: 'expense', waiter: true }, // admin: Settings
   { to: '/settings', key: 'nav.settings', icon: 'settings' },
 ];
 const reported = new WeakSet<object>();
@@ -147,7 +145,7 @@ export function AppLayout() {
     return window.innerWidth >= 1024; // tablets start collapsed (icons), desktops expanded
   });
   const isAdmin = user?.role === 'admin';
-  const items = NAV.filter((n) => (isAdmin ? !n.waiter : !n.admin)).map((n) => (n.to === '/settings' && !isAdmin ? { ...n, key: 'nav.account' as Key } : n));
+  const items = NAV.filter((n) => isAdmin || !n.admin).map((n) => (n.to === '/settings' && !isAdmin ? { ...n, key: 'nav.account' as Key } : n));
   // Bottom bar: 2 tabs · big centre "New order" · 1 tab · More (drawer). Admin: Dashboard/Tables · Orders; waiter: Tables/Orders · Reports.
   const find = (to: string) => items.find((i) => i.to === to)!;
   const bottomLeft = isAdmin ? [find('/dashboard'), find('/orders')] : [find('/orders'), find('/shift')];
@@ -256,7 +254,7 @@ export function AppLayout() {
       </header>
 
       {/* Bottom padding = bottom bar + breathing room, so the last item of every screen can be scrolled into view. */}
-      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><ShiftNotice />{isAdmin && <OwnPhone onIdle={doLogout} />}<Outlet /></main>
+      <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-4 md:px-6 md:pt-6 pb-[calc(var(--bottom-bar)+1.25rem)] md:pb-8"><ShiftNotice /><Outlet /></main>
 
       {/* ===== Bottom bar (phones): docked to the bottom edge, full width, "New order" in the centre ===== */}
       {!focusMode && (
