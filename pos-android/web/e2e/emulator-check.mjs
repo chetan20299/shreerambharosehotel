@@ -71,7 +71,9 @@ const r = await js(`return await new Promise(res => { const id='t'+Date.now(); c
 console.log('    print() with no printer →', JSON.stringify(r)); assert.equal(r.ok, false); assert.equal(r.error, 'notConnected'); ok('native print() returns a real error (notConnected) instead of a blind success');
 // share + save
 await click('[data-testid=share-bill]'); await sleep(3500); assert.match(top(), /Chooser|intentresolver/i); shot('05-share'); adb('shell input keyevent 4'); await sleep(1500); await connect(); ok('Share PDF → Android share sheet');
-await go('/shift'); await until($('[data-testid=shift-save]')); const before = adb('shell ls /sdcard/Download').split(/\s+/);
+// the shift of the bill above (before the first shift the page opens on the evening before)
+const [, sh, dd, mm, yy] = (await js(`return document.querySelector('main').innerText`)).match(/Shift (\d) · (\d\d)-(\d\d)-(\d{4})/);
+await go(`/shift?date=${yy}-${mm}-${dd}&shift=${sh}`); await until($('[data-testid=shift-save]:not(:disabled)')); const before = adb('shell ls /sdcard/Download').split(/\s+/);
 await click('[data-testid=shift-save]'); await until($('[data-testid=close-ask]')); shot('05b-close-shift'); await js(`[...document.querySelectorAll('[role=dialog] .btn-primary')].pop().click()`); await sleep(3500); const pdf = adb('shell ls /sdcard/Download').split(/\s+/).find((f) => f.endsWith('.pdf') && !before.includes(f));
 assert.ok(pdf); assert.equal(adb(`shell head -c 5 "/sdcard/Download/${pdf}"`), '%PDF-'); ok('Save PDF → real file in Downloads');
 // checkbox (shift closing list)
