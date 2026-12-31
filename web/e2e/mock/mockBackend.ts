@@ -3,7 +3,7 @@
  * Answers the same routes from an in-browser store (localStorage 'mock.db'), using the real shared order logic,
  * so every screen can be opened with realistic data without Firebase or the emulators.
  */
-import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, billNumber, billSeq, endIn, startIn, waiterPrints, hasBills, shiftDone, clockStarted, waiterShifts, dayOpen, isLocked, openShift, sameShift, prevShift, lostLocks, hotelNow, missingNos, type BillPrint, type DayLocks, type ShiftPrint, type MenuItem, type Order } from '../../../functions/src/orders';
+import { HttpError, buildItems, summarize, mergeItems, priceOrder, orderShift, shiftOf, expenseShift, nextShift, mergeKeeper, mergeBills, splitItems, bizNow, bizToday, checkShifts, setShifts, shifts, billNumber, billSeq, endIn, startIn, waiterPrints, hasBills, shiftDone, clockStarted, waiterShifts, dayOpen, isLocked, openShift, sameShift, prevShift, lostLocks, toClose, hotelNow, missingNos, type BillPrint, type DayLocks, type ShiftPrint, type MenuItem, type Order } from '../../../functions/src/orders';
 import { istParts, addDays } from '../../../functions/src/time';
 const istToday = () => bizToday();
 import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
@@ -181,7 +181,7 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     if (u.role !== 'admin' && !isLocked(locksOf(d), s)) { ((db.locks ??= {})[d] ??= {})[s] = { ...locksOf(d)[s], on: true, at: String(b.at), by: u.id }; note(u, { type: 'lock', date: d, shift: s }); }
     return { ok: true };
   }
-  if (key === 'GET /shift-ready') { const u = me(), n = bizNow(), goes = u.role === 'admin' ? null : openShift(n, locksOf(n.date)); return { prev: goes ? prevOpen(n.date, goes) : null }; }
+  if (key === 'GET /shift-ready') { const u = me(), n = bizNow(), goes = u.role === 'admin' ? null : openShift(n, locksOf(n.date)); const ds = [addDays(n.date, -1), n.date]; return { prev: goes ? prevOpen(n.date, goes) : null, open: toClose(Object.fromEntries(ds.map((d) => [d, dayOf(d)])) as never, Object.fromEntries(ds.map((d) => [d, locksOf(d)])), n) }; }
   if (key === 'GET /shift-lock') { me(); const d = q.date ?? istToday(); heal(d); return { date: d, locks: locksOf(d) }; }
   if (key === 'POST /shift-lock') {
     const a = admin(), d = String(b.date), s = Number(b.shift), t = hotelNow().toISOString(), cur = locksOf(d)[s];

@@ -4,7 +4,7 @@ import { useApi } from '../hooks';
 import { api } from '../services/api';
 import { useUi } from './ui';
 import { clock, istToday } from '../utils/format';
-import { bizNow, shiftName, type Shift } from '../utils/shift';
+import { shiftName, type Shift } from '../utils/shift';
 import type { ShiftDay } from '../../../functions/src/orders';
 import type { DayLocks, ShiftLock } from '../types';
 
@@ -14,13 +14,14 @@ export const useLocks = (date?: string | null) => useLocksApi(date).data?.locks;
 
 /** Waiters: the shift before must be completed (report given) before a new one starts. `prev` = that shift. */
 export const useShiftReady = (waiter: boolean) => useApi<{ prev: ShiftDay | null }>(waiter ? '/shift-ready' : null);
-export function PrevShiftFirst({ prev, onGo }: { prev: ShiftDay; onGo: () => void }) {
+/** `onGo` missing: that shift is the one on the screen. */
+export function PrevShiftFirst({ prev, onGo }: { prev: ShiftDay; onGo?: () => void }) {
   const { t } = useI18n();
-  const name = `${shiftName(t, prev.shift)}${prev.date === bizNow().date ? '' : ` (${prev.date.split('-').reverse().join('/')})`}`;
+  const name = `${shiftName(t, prev.shift)} (${prev.date.split('-').reverse().join('/')})`;
   return (
     <div className="rounded-2xl border-2 border-warning bg-warning/15 p-3" role="status" data-testid="prev-first">
-      <b className="block">⏳ {t('lock.prevFirst', { shift: name })}</b>
-      <button type="button" className="btn-primary mt-2 w-full !min-h-12 sm:w-auto" onClick={onGo} data-testid="prev-go">🧾 {t('lock.prevGo', { shift: name })}</button>
+      <b className="block">⚠️ {t('lock.prevFirst', { shift: name })}</b>
+      {onGo && <button type="button" className="btn-primary mt-2 w-full !min-h-12 sm:w-auto" onClick={onGo} data-testid="prev-go">🧾 {t('lock.prevGo', { shift: name })}</button>}
     </div>
   );
 }

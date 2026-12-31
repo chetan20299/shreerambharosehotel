@@ -893,7 +893,7 @@ export const en = {
   'set.setupSub': 'Printer, Bluetooth, permissions',
   'lock.closed': "This shift is closed. Only the admin can change it now.",
   'lock.dayClosed': "All shifts of today are closed. Ask the admin to open the shift again.",
-  'lock.prevFirst': "Complete {shift} first: give its shift report. Then the next shift can start.",
+  'lock.prevFirst': "{shift} is not closed. Close it first with the correct details (cash, expenses, payments) and give its shift report. Then start the new shift.",
   'lock.prevGo': "Go to {shift}",
   'lock.prev': "Give the report of the shift before first. Then the next shift can start.",
   'lock.cashSet': "This amount is already entered. Only the admin can change it.",

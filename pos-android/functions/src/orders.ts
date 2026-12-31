@@ -431,6 +431,9 @@ export const waiterShifts = (locks?: DayLocks, n = bizNow()): ShiftDay[] => [{ d
 export const hasBills = (day: Partial<DaySummary> | undefined, shift: Shift) => { const s = day?.shifts?.[shift]; return !!s && (s.orderCount ?? 0) + (s.cancelledCount ?? 0) > 0; };
 /** Completed: its report was given or the admin closed it (also when opened again since); a shift without bills needs none. */
 export const shiftDone = (day: Partial<DaySummary> | undefined, locks: DayLocks | undefined, shift: Shift) => !hasBills(day, shift) || !!locks?.[shift] || waiterPrints(day?.prints?.[shift]) > 0;
+/** Shifts before the one running (or coming) that still have to be closed: earlier today and the day before. */
+export const toClose = (days: Record<string, Partial<DaySummary> | undefined>, locks: Record<string, DayLocks | undefined>, n: ShiftDay = bizNow(), list = current): ShiftDay[] =>
+  [addDays(n.date, -1), n.date].flatMap((date) => list.filter((s) => (date < n.date || list.findIndex((x) => x.id === s.id) < list.findIndex((x) => x.id === n.shift)) && !shiftDone(days[date], locks[date], s.id)).map((s) => ({ date, shift: s.id })));
 /**
  * Shifts whose report was given without closing them (printed by an app older than v2.21): they are closed afterwards.
  * An admin's print counts only when the next shift of the day already has bills. A shift the admin opened again stays open.

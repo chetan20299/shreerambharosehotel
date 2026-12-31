@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { nameOf } from '../utils/names';
 import { useSearchParams } from 'react-router';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
 import { Empty, Modal, PageHeader, SkeletonList, Spinner, useUi } from '../components/ui';
 import { SlipPreview } from '../components/SlipPreview';
-import { PrevShiftFirst, ShiftLockBar, useLocksApi, useShiftReady } from '../components/ShiftLock';
+import { PrevShiftFirst, ShiftLockBar, useLocksApi } from '../components/ShiftLock';
 import { DateStepper } from '../components/DateStepper';
 import { ShiftPick } from '../components/ShiftPick';
 import { ExpenseForm, ShiftExpenses } from '../components/ExpenseForm';
@@ -24,7 +24,7 @@ import { ReportPreview } from '../components/ReportPreview';
 import { saveReport } from '../utils/saveFolder';
 import { orderShift, reportName, reportShift, shiftLabel, shiftPos, type Shift } from '../utils/shift';
 import { shiftCalc, shiftSetup, type ShiftRow } from '../utils/shiftReport';
-import { bizNow, clockStarted, dayOpen, endIn, hotelNow, nextShift, sameShift, waiterShifts } from '../../../functions/src/orders';
+import { bizNow, clockStarted, dayOpen, endIn, hotelNow, nextShift, openShift, sameShift, waiterShifts, type ShiftDay } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../services/api';
 import { dayClock, inr } from '../utils/format';
@@ -44,7 +44,7 @@ export default function ShiftPage() {
   const { user } = useAuth(), role = user?.role, isAdmin = role === 'admin';
   const printer = usePrinter();
   const [sp] = useSearchParams();
-  const [first] = useState(() => (sp.get('date') && sp.get('shift') ? { date: sp.get('date')!, shift: Number(sp.get('shift')) } : reportShift())); // between shifts: the one that just ended, ready to close
+  const [first] = useState(() => (sp.get('date') && sp.get('shift') ? { date: sp.get('date')!, shift: Number(sp.get('shift')) } : { date: bizNow().date, shift: bizNow().shift })); // the shift running now, else the next one
   const [date, setDate] = useState(first.date);
   const [shift, setShift] = useState<Shift>(first.shift);
   const { data: got, loading, error, reload } = useApi<ShiftReport>('/shift-report', { date, shift: String(shift) });
@@ -58,8 +58,16 @@ export default function ShiftPage() {
   // A waiter's report closes the shift: nothing is entered any more until the admin opens it again. (Known here at once, also offline.)
   const closed = !!lock?.on || (!isAdmin && printsUsed(printId, data?.waiterPrints) > 0);
   const { data: today, reload: reloadLocks } = useLocksApi(), locks = today?.locks;
-  const { data: ready, reload: reloadReady } = useShiftReady(!isAdmin);
+  const { data: ready, reload: reloadReady } = useApi<{ prev: ShiftDay | null; open?: ShiftDay[] }>('/shift-ready', { open: '1' });
   useEffect(() => { void reloadLocks(true); void reloadReady(true); }, [lock?.on]); // eslint-disable-line react-hooks/exhaustive-deps -- closed or opened here (no read: it is watched)
+  // Opened after this shift was already closed (before its end time): go on with the next one.
+  const looked = useRef(!!sp.get('shift'));
+  useEffect(() => {
+    if (looked.current || !today) return;
+    looked.current = true;
+    const next = openShift(first, today.locks);
+    if (next && next !== first.shift && date === first.date && shift === first.shift) setShift(next);
+  }, [today]); // eslint-disable-line react-hooks/exhaustive-deps -- once, when the locks are known
   // A new shift starts when the one before is completed: at its time, or earlier with its first bill.
   const prev = ready?.prev && sameShift(nextShift(ready.prev.date, ready.prev.shift), { date, shift }) ? ready.prev : null;
   const started = isAdmin || clockStarted({ date, shift }) || !!data && data.summary.orderCount + data.summary.cancelledCount > 0;
@@ -144,7 +152,7 @@ export default function ShiftPage() {
         <ShiftPick value={shift} onChange={setShift} also={[shift, ...(data?.dayShifts ?? [])]} />
       </div>
 
-      {prev && <PrevShiftFirst prev={prev} onGo={() => { setDate(prev.date); setShift(prev.shift); }} />}
+      {(ready?.open ?? []).map((s) => <PrevShiftFirst key={`${s.date}-${s.shift}`} prev={s} onGo={sameShift(s, { date, shift }) ? undefined : () => { setDate(s.date); setShift(s.shift); }} />)}
       {data && (closed && !lock?.on ? <p className="rounded-2xl border-2 border-warning bg-warning/15 p-3 font-semibold" role="status" data-testid="shift-locked">🔒 {t('lock.closed')}</p>
         : <ShiftLockBar date={date} shift={shift} lock={lock} canClose={isAdmin && mine} canOpen={isAdmin && dayOpen(date)} onChange={() => void reload(true)} />)}
 
@@ -177,7 +185,7 @@ export default function ShiftPage() {
               <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="font-bold text-secondary"><Amount n={data.summary.onlineAmount ?? 0} /></div></div>
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
-            {calc && <CashTable calc={calc} summary={data.summary}>{!empty && <CashAdjust disabled={!isAdmin && !open} key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
+            {calc && <CashTable calc={calc} summary={data.summary}><CashAdjust disabled={!isAdmin && !open} key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} /></CashTable>}
             {isAdmin && !empty && <UserCounts summary={data.summary} />}
             {left !== null && <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${left ? 'bg-secondary-soft' : 'bg-warning/15'}`} role="status" data-testid="shift-print-left">{left ? `🖨️ ${t('limit.left', { n: left })}` : `🔒 ${t('limit.shiftOver')}`}</p>}
             {isAdmin && (

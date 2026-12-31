@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, lostLocks, userCountsOk, userMoreOk, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, lostLocks, toClose, userCountsOk, userMoreOk, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
@@ -1404,9 +1404,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(Number.isFinite(amount) && Math.abs(amount) <= 1_000_000 && Math.abs(Math.round(amount * 100) - amount * 100) < 1e-6, 'Enter an amount between ₹0 and ₹10,00,000');
     if (u.role !== 'admin') { const n = bizNow(); if (!waiterShifts(await locksOf(n.date), n).some((s) => sameShift(s, { date, shift }))) fail(423, 'late'); await needOpen(u, date, shift); }
     await runTransaction(db, async (tx) => {
-      const day = (await tx.get(dayRef(date))).data() as DaySummary | undefined ?? fail(404, 'No orders in this shift yet'), old = day.cashAdjust?.[shift] ?? 0;
+      const day = (await tx.get(dayRef(date))).data() as DaySummary | undefined, old = day?.cashAdjust?.[shift] ?? 0;
       if (old === amount) return;
-      tx.update(dayRef(date), { [`cashAdjust.${shift}`]: amount });
+      if (day) tx.update(dayRef(date), { [`cashAdjust.${shift}`]: amount });
+      else if (dayOpen(date)) tx.set(dayRef(date), { ...daySummary([]), date, cashAdjust: { [shift]: amount }, updatedAt: serverTimestamp() }); // no bill yet today
+      else fail(404, 'No orders in this shift yet');
       tx.set(auditRef(), auditDoc(u, { type: 'adjust', date, shift, from: old, to: amount }));
     });
     return { ok: true };
@@ -1431,7 +1433,11 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   // Waiters: the shift that must be completed before the next bill can be taken (null = go on).
   if (key === 'GET /shift-ready') {
     const u = await me(), n = bizNow(), goes = u.role === 'admin' ? null : openShift(n, await locksOf(n.date));
-    return { prev: goes ? await prevOpen(n.date, goes) : null };
+    const prev = goes ? await prevOpen(n.date, goes) : null;
+    if (!q.open) return { prev };
+    // The Shift page: every shift of today and the day before that was not closed (2 reads; the locks are live).
+    const dates = [addDays(n.date, -1), n.date], days = await Promise.all(dates.map(async (d) => [d, (await getDoc(dayRef(d))).data()] as const)), locks = await Promise.all(dates.map(async (d) => [d, await locksOf(d)] as const));
+    return { prev, open: toClose(Object.fromEntries(days), Object.fromEntries(locks), n) };
   }
   if (key === 'GET /shift-lock') { const u = await me(), date = q.date ?? istToday(); need(DATE.test(date), 'Date must be YYYY-MM-DD'); if (u.role !== 'admin') await heal(u, date); return { date, locks: await locksOf(date) }; }
   // Admin: close a shift without printing, or open it again (its report may then be printed again).
