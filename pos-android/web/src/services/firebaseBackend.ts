@@ -22,19 +22,20 @@ import {
 } from 'firebase/firestore';
 import {
   HttpError, buildItems, billNumber, mergeItems, summarize, mergeSummaries, addMonths, toExportJson, HOTEL_NAME, priceOrder,
-  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, lostLocks, userCountsOk, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
+  applyToDay, daySummary, paidSplitOk, endIn, startIn, withStart, hasBills, shiftDone, clockStarted, waiterPrints, isLocked, openShift, waiterShifts, dayOpen, sameShift, prevShift, lostLocks, userCountsOk, userMoreOk, missingNos, hotelNow, setClockSkew, type BillPrint, type DayLocks, type Shift, type ShiftPrint, orderShift, expenseShift, nextShift, shiftPos, mergeKeeper, billSeq, nextOrderNo, mergeBills, splitItems, bizNow, bizToday, dayOffset, shifts, setShifts, checkShifts, oldShiftTimes, normalizeTableLabels, mergePeriods, withDayExtras, groupExpenses, type PeriodSummary, type MenuItem, type Order, type PriceCategory, type Summary, type DaySummary,
 } from '../../../functions/src/orders';
 import { istRange, istToUtc, addDays } from '../../../functions/src/time';
 /** "Today" = the hotel's day (it moves on when the last shift ends, e.g. at 2 AM). */
 const istToday = () => bizToday();
 import { PARTS, keysToFree, keysToMerge, slotKey, tableOrderNo, type AuditEntry, type DayChecks, type Expense, type PrintRow, type Settings, type TableBusy } from '../types';
 import { deviceId, deviceName } from '../utils/device';
+import { nameOf, setNames, type Names } from '../utils/names';
 import { printFont } from '../printing/receipt';
 import { DEFAULT_EXPENSE } from '../utils/expenseItems';
 import { shiftSetup } from '../utils/shiftReport';
 import { nextApkUpdate } from '../utils/apkUpdate';
 import { billUsed, printLimits, printsLeft } from '../utils/printLimit';
-import { cashKey, cashRows, cashTotal, type CashBook } from '../utils/cashBook';
+import { cashKey, cashRows, cashTotal, onlineTotal, type CashBook } from '../utils/cashBook';
 
 // ---------------- setup ----------------
 const env = import.meta.env;
@@ -401,7 +402,7 @@ async function firstSale(date: string, shift: Shift) {
 const cashRef = (date: string, shift: number) => doc(db, 'openingCash', `${date}_${shift}`);
 async function openingCash(from: string, to: string) {
   const docs = (await getDocs(query(col('openingCash'), where('date', '>=', from), where('date', '<=', to)))).docs.map((d) => d.data());
-  return { entries: docs.map((d) => ({ date: d.date as string, shift: d.shift as number, amount: d.amount as number, byName: d.byName as string, at: iso(d.at) })), total: sumOf(docs as { amount: number }[]) };
+  return { entries: docs.map((d) => ({ date: d.date as string, shift: d.shift as number, amount: d.amount as number, by: d.by as string, byName: d.byName as string, at: iso(d.at) })), total: sumOf(docs as { amount: number }[]) };
 }
 
 // ---------------- range totals: closed days / months / years + what is still open ----------------
@@ -466,8 +467,8 @@ async function saveBackup(name: string, data: unknown) {
 /** Kept 90 days: one line per bill, "S1-05|450|ramesh|d:ramesh:1767094200;s:ramesh:1767094260" (one document per day). */
 const logRow = (o: Order) => [o.billNo, o.total, o.waiterId, (o.prints ?? []).map((p) => `${p.kind[0]}:${p.by}:${Math.round(Date.parse(p.at) / 1000)}`).join(';')].join('|');
 const readRow = (row: string): PrintRow => {
-  const [billNo = '', total, waiterName = '', prints = ''] = row.split('|');
-  return { billNo, total: Number(total), waiterName, prints: prints ? prints.split(';').map((p) => { const [k, by = '', at] = p.split(':'); return { kind: k === 'c' ? 'customer' : k === 's' ? 'share' : 'desk', by, at: new Date(Number(at) * 1000).toISOString() }; }) : [] };
+  const [billNo = '', total, waiterId = '', prints = ''] = row.split('|');
+  return { billNo, total: Number(total), waiterId, waiterName: waiterId, prints: prints ? prints.split(';').map((p) => { const [k, by = '', at] = p.split(':'); return { kind: k === 'c' ? 'customer' : k === 's' ? 'share' : 'desk', by, at: new Date(Number(at) * 1000).toISOString() }; }) : [] };
 };
 /** Order numbers given out in each shift that no bill has any more. */
 const missingOf = (day: Partial<DaySummary> | undefined, all: Order[]) => Object.fromEntries(Object.keys(day?.seqs ?? {})
@@ -509,9 +510,9 @@ async function compactDay(date: string) {
   return orders.size;
 }
 
-// ---------------- cash book (admin): cash in hand of every shift of a month ----------------
+// ---------------- cash book (admin): cash in hand and online money of every shift of a month ----------------
 const cashBookRef = (month: string) => doc(db, 'cashBook', month);
-type Book = { rows?: Record<string, number>; notes?: Record<string, string> };
+type Book = { rows?: Record<string, number>; /** Paid online (not there for months ended before v2.23.1). */ online?: Record<string, number>; notes?: Record<string, string> };
 /** Every line of a month: the ones kept when the month ended + those from records that still exist (closed days, live entries). */
 async function monthCash(month: string) {
   const book = ((await getDoc(cashBookRef(month))).data() ?? {}) as Book, kept = book.rows ?? {};
@@ -519,9 +520,13 @@ async function monthCash(month: string) {
   const range = (c: string) => getDocs(query(col(c), where('date', '>=', from), where('date', '<=', to))).then((s) => s.docs.map((d) => d.data()));
   const [days, cash, exps, settings] = await Promise.all([range('dailyStats'), range('openingCash'), range('expenses'), loadSettings()]);
   const live = cashRows(month, days as Parameters<typeof cashRows>[1], cash as Parameters<typeof cashRows>[2], exps as Parameters<typeof cashRows>[3], settings, istToday(), new Set(Object.keys(kept)));
-  const rows = { ...kept };
-  for (const r of live) { const k = cashKey(r.date, r.shift); rows[k] = Math.round(((rows[k] ?? 0) + r.cash) * 100) / 100; } // a bill sent late adds to its line
-  return { rows, notes: book.notes ?? {} };
+  const rows = { ...kept }, online = { ...book.online };
+  for (const r of live) { // a bill sent late adds to its line
+    const k = cashKey(r.date, r.shift);
+    if (!(k in kept) || k in online) online[k] = Math.round(((online[k] ?? 0) + r.online!) * 100) / 100;
+    rows[k] = Math.round(((rows[k] ?? 0) + r.cash) * 100) / 100;
+  }
+  return { rows, online, notes: book.notes ?? {} };
 }
 
 async function compactPeriods(today: string) {
@@ -537,9 +542,9 @@ async function compactPeriods(today: string) {
     for (const d of ds) p = mergePeriods(p, d.data() as PeriodSummary);
     // The month record has no shifts: their cash in hand moves to the cash book in the same batch.
     // ponytail: closing cash of the last shift entered after this moment is not taken off that line.
-    const { rows } = await monthCash(m);
+    const { rows, online } = await monthCash(m);
     const batch = writeBatch(db);
-    batch.set(cashBookRef(m), { rows }, { merge: true });
+    batch.set(cashBookRef(m), { rows, online }, { merge: true });
     batch.set(ref, clean({ ...p, month: m, days: ds.length + Number(((await getDoc(ref)).data()?.days) ?? 0) }));
     ds.forEach((d) => batch.delete(d.ref));
     await batch.commit();
@@ -560,6 +565,8 @@ async function compactPeriods(today: string) {
 }
 
 async function runCompaction() {
+  // Once after the update to v2.23.1 (or when an older app saved the settings without them): the names of all users.
+  if (!(await liveDoc(SETTINGS))?.names) await saveNames(Object.fromEntries((await getDocs(col('users'))).docs.map((d) => [d.id, String(d.data().displayName)])));
   // Days before `today` are closed. The day that just ended stays open until its next first shift starts (shift closing).
   const now = bizNow();
   const today = now.inShift ? now.date : now.ended.date;
@@ -617,8 +624,17 @@ const DEFAULT_SETTINGS = { hotelName: HOTEL_NAME, address: '', phone: '', gstin:
 const loadSettings = async () => {
   const s: DocumentData = { ...DEFAULT_SETTINGS, ...(await liveDoc(SETTINGS)), updatedAt: undefined };
   setShifts(s.shifts ?? s.shiftTimes); // used for every bill's day + shift on this device
+  setNames(s.names as Names | undefined);
   return { ...s, shifts: shifts() } as unknown as Settings & { shifts: ReturnType<typeof shifts> };
 };
+
+/** The display names all phones show (see utils/names.ts), kept in the settings document; a deleted user's name stays for the old entries. */
+async function saveNames(list: Names) {
+  const cur = (await liveDoc(SETTINGS))?.names as Names | undefined;
+  if (cur && Object.entries(list).every(([id, n]) => cur[id] === n)) return;
+  await setDoc(doc(db, SETTINGS), { names: list }, { merge: true });
+  setNames({ ...cur, ...list });
+}
 
 // ---------------- print station ----------------
 // Station heartbeat saved every 2 min (each save = 1 write + 1 read on every phone watching): online = seen in 5 min.
@@ -627,11 +643,11 @@ let lastPersist = 0;
 const stationView = (d: DocumentData | undefined) => {
   if (!d) return null;
   const seen = d.lastSeen?.toMillis?.() ?? 0;
-  return { deviceId: d.deviceId, userName: d.userName, printerName: d.printerName ?? null, lastSeen: seen ? new Date(seen).toISOString() : null, online: Date.now() - seen < STATION_ONLINE_MS };
+  return { deviceId: d.deviceId, userId: d.userId as string | undefined, userName: d.userName, printerName: d.printerName ?? null, lastSeen: seen ? new Date(seen).toISOString() : null, online: Date.now() - seen < STATION_ONLINE_MS };
 };
 const jobView = (d: DocumentSnapshot) => {
   const j = d.data()!;
-  return { id: d.id, orderId: j.orderId, billNo: j.billNo, tableLabel: j.tableLabel, status: j.status, attempts: j.attempts, error: j.error ?? null, requestedByName: j.requestedByName, createdAt: iso(j.createdAt), printedAt: iso(j.printedAt) };
+  return { id: d.id, orderId: j.orderId, billNo: j.billNo, tableLabel: j.tableLabel, status: j.status, attempts: j.attempts, error: j.error ?? null, requestedBy: j.requestedBy, requestedByName: j.requestedByName, createdAt: iso(j.createdAt), printedAt: iso(j.printedAt) };
 };
 const deviceOk = (v: unknown) => need(typeof v === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(v), 'Invalid device id');
 
@@ -743,6 +759,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
   if (key === 'GET /users') {
     await adminOnly();
     const [list, pws] = await Promise.all([getDocs(query(col('users'), orderBy('createdAt'))), getDocs(col('credentials')).catch(() => null)]); // (rules not deployed yet → no passwords)
+    void saveNames(Object.fromEntries(list.docs.map((d) => [d.id, String(d.data().displayName)]))).catch(() => undefined);
     const pw = new Map(pws?.docs.map((d) => [d.id, String(d.data().password)]));
     return list.docs.map((d) => ({ ...publicUser(d.id, d.data()), password: pw.get(d.id),
       phones: Object.values((d.data().phones ?? {}) as Record<string, Phone>).filter((p) => !p.out && Date.now() - (p.at?.toMillis() ?? 0) < 30 * 86_400_000).map((p) => ({ name: p.name, at: iso(p.at) })).sort((p, r) => (r.at ?? '').localeCompare(p.at ?? '')) }));
@@ -760,6 +777,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     batch.set(doc(db, 'logins', username), { email: acct.email });
     await batch.commit();
     await notePassword(username, password);
+    await saveNames({ [username]: displayName }).catch(() => undefined); // (else with the next look at the Users page)
     return publicUser(username, { username, displayName, role, active: true });
   }
   if ((x = m(/^\/users\/([\w.-]+)\/reset-link$/))) return fail(400, 'Use Edit → New password to set a new password.');
@@ -789,6 +807,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
       }
     }
     await updateDoc(users(id), patch);
+    if (patch.displayName) await saveNames({ [id]: String(patch.displayName) }).catch(() => undefined);
     if (b.password) await notePassword(id, String(b.password));
     return publicUser(id, { ...u, ...patch });
   }
@@ -801,7 +820,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     need(id !== a.id, 'You cannot delete your own account');
     const gone = (await getDoc(users(id))).data(), batch = writeBatch(db);
     for (const ref of [users(id), doc(db, 'logins', id), credentials(id)]) batch.delete(ref);
-    batch.set(auditRef(), removed(a, 'user', gone ? `${gone.displayName} (${id})` : id));
+    batch.set(auditRef(), removed(a, 'user', gone ? String(gone.displayName) : nameOf(id)));
     await batch.commit();
     return { ok: true };
   }
@@ -1368,7 +1387,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     let summary = day?.shifts?.[sk] ?? summarize([]);
     // Bills counted before halls kept their cash / online part: the admin's report counts that day once more.
     // The same for the admin's numbers per user (at most every 30 minutes, in case a phone still has an older app).
-    const recount = admin && day && !day.closed && (!paidSplitOk(summary) || (!userCountsOk(summary) && Date.now() - Number(localStorage.getItem(RECOUNTED)) > 30 * 60_000));
+    const recount = admin && day && !day.closed && (!paidSplitOk(summary) || (!(userCountsOk(summary) && userMoreOk(summary)) && Date.now() - Number(localStorage.getItem(RECOUNTED)) > 30 * 60_000));
     if (recount) { localStorage.setItem(RECOUNTED, String(Date.now())); summary = (await recountDay(date)).shifts[sk] ?? summary; }
     const opening = ((cash.data()?.amount as number | undefined) ?? 0) + (day?.openingCashByShift?.[sk] ?? 0);
     const spent = Math.round((sumOf(expenses) + (day?.expensesByShift?.[sk] ?? 0)) * 100) / 100;
@@ -1458,7 +1477,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const log = date < istToday() ? (await getDoc(doc(db, 'printLog', date))).data()?.rows as string[] | undefined : undefined;
     if (log) return { rows: log.map(readRow).sort((p, r) => p.billNo.localeCompare(r.billNo, undefined, { numeric: true })), more: false };
     const r = await queryOrders(a, { from: date, to: date, limit: '50', ...(q.before ? { before: q.before } : {}) });
-    return { rows: r.orders.map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterId, prints: o.prints ?? [] })), more: r.more, before: r.orders.at(-1)?.createdAt };
+    return { rows: r.orders.map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterId: o.waiterId, waiterName: o.waiterName, prints: o.prints ?? [] })), more: r.more, before: r.orders.at(-1)?.createdAt };
   }
   // Counts the bills themselves (1 read per bill, only when the admin asks) and compares with the saved totals.
   if (key === 'GET /checks/recount') {
@@ -1624,10 +1643,12 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     const month = q.month ?? istToday().slice(0, 7);
     need(/^\d{4}-\d{2}$/.test(month), 'Invalid month');
     const book = await monthCash(month);
-    const rows = Object.entries(book.rows).map(([k, cash]) => ({ date: k.slice(0, 10), shift: Number(k.slice(11)), cash, note: book.notes[k] }))
+    const rows = Object.entries(book.rows).map(([k, cash]) => ({ date: k.slice(0, 10), shift: Number(k.slice(11)), cash, online: book.online[k], note: book.notes[k] }))
       .sort((p, r) => p.date.localeCompare(r.date) || shiftPos(p.shift) - shiftPos(r.shift));
-    const missing = !rows.length && month < istToday().slice(0, 7) && (await getDoc(doc(db, 'monthlySummaries', month))).exists();
-    return { month, rows, total: cashTotal(rows), ...(missing ? { missing } : {}) } satisfies CashBook;
+    // Ended before the shifts kept their online money: the month's own total is still there.
+    const old = month < istToday().slice(0, 7) && (!rows.length || rows.some((r) => r.online === undefined)) ? (await getDoc(doc(db, 'monthlySummaries', month))).data() : undefined;
+    const missing = !rows.length && !!old;
+    return { month, rows, total: cashTotal(rows), onlineTotal: old ? Number(old.onlineAmount ?? 0) : onlineTotal(rows), ...(missing ? { missing } : {}) } satisfies CashBook;
   }
   if (key === 'PUT /cash-book/note') {
     await adminOnly();
@@ -1697,7 +1718,7 @@ async function route(method: string, path: string, q: Record<string, string>, b:
     };
     const forOldApps = oldShiftTimes(s.shifts);
     need(s.hotelName, 'Hotel name is required');
-    await setDoc(doc(db, 'hotelSettings/main'), { ...s, ...(forOldApps ? { shiftTimes: forOldApps } : {}), updatedAt: serverTimestamp() });
+    await setDoc(doc(db, 'hotelSettings/main'), { ...s, ...((cur as { names?: Names }).names ? { names: (cur as { names?: Names }).names } : {}), ...(forOldApps ? { shiftTimes: forOldApps } : {}), updatedAt: serverTimestamp() });
     setShifts(s.shifts);
     return s;
   }

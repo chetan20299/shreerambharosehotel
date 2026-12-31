@@ -6,7 +6,7 @@ import { validMoney } from './OpeningCash';
 import { inr } from '../utils/format';
 
 /** Shift report: an amount added to (+) or taken off (−) the calculated cash in hand, e.g. to make it a round figure. Saved with the shift. */
-export function CashAdjust({ date, shift, counted, adjust, onSaved }: { date: string; shift: number; /** Cash in hand before it. */ counted: number; /** Signed; 0 = none. */ adjust: number; onSaved: () => void }) {
+export function CashAdjust({ date, shift, counted, adjust, disabled, onSaved }: { date: string; shift: number; /** Cash in hand before it. */ counted: number; /** Signed; 0 = none. */ adjust: number; /** Waiter, shift completed: shown, not to be changed. */ disabled?: boolean; onSaved: () => void }) {
   const { t } = useI18n();
   const { toast, errorText } = useUi();
   const [edit, setEdit] = useState<string | null>(null);
@@ -20,7 +20,7 @@ export function CashAdjust({ date, shift, counted, adjust, onSaved }: { date: st
   };
   return (
     <>
-      <button type="button" className="btn-ghost mt-2 w-full bg-white !min-h-11" onClick={() => { setOp(adjust > 0 ? '+' : '-'); setEdit(adjust ? String(Math.abs(adjust)) : ''); }} data-testid="adjust-edit">
+      <button type="button" className="btn-ghost mt-2 w-full bg-white !min-h-11" disabled={disabled} onClick={() => { setOp(adjust > 0 ? '+' : '-'); setEdit(adjust ? String(Math.abs(adjust)) : ''); }} data-testid="adjust-edit">
         {adjust ? `✏️ ${t('adjust.edit')}` : `± ${t('adjust.add')}`}</button>
       <Modal open={edit !== null} onClose={() => !saving && setEdit(null)} title={`± ${t('adjust.title')}`}
         footer={<><button className="btn-ghost" disabled={saving} onClick={() => (adjust ? void save(0) : setEdit(null))} data-testid="adjust-remove">{adjust ? `🗑️ ${t('adjust.remove')}` : t('common.cancel')}</button>

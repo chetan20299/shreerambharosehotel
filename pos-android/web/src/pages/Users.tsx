@@ -15,7 +15,8 @@ export default function UsersPage() {
   const { data, loading, error, reload } = useApi<User[]>('/users');
   const [form, setForm] = useState<Form | null>(null);
 
-  const valid = form && form.displayName.trim() && (form.id || /^[a-z0-9._-]{3,32}$/.test(form.username)) && (form.id ? !form.password || form.password.length >= 8 : form.password.length >= 8);
+  const same = (s: string) => s.trim().toLowerCase(), taken = !!form && !!data?.some((u) => u.id !== form.id && same(u.displayName) === same(form.displayName)); // two people could not be told apart
+  const valid = form && form.displayName.trim() && !taken && (form.id || /^[a-z0-9._-]{3,32}$/.test(form.username)) && (form.id ? !form.password || form.password.length >= 8 : form.password.length >= 8);
   const save = async () => {
     if (!form) return;
     try {
@@ -30,7 +31,7 @@ export default function UsersPage() {
     try { await api(`/users/${u.id}`, { method: 'PATCH', body: { active: !u.active } }); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
   };
   const remove = async (u: User) => {
-    if (!(await confirm({ title: t('users.delete'), message: t('users.deleteConfirm', { name: `${u.displayName} (${u.username})` }), danger: true, confirmText: t('users.delete') }))) return;
+    if (!(await confirm({ title: t('users.delete'), message: t('users.deleteConfirm', { name: u.displayName }), danger: true, confirmText: t('users.delete') }))) return;
     try { await api(`/users/${u.id}`, { method: 'DELETE' }); toast(t('users.deleted'), 'success'); void reload(true); } catch (e) { toast(errorText(e), 'error'); }
   };
   return (
@@ -64,7 +65,7 @@ export default function UsersPage() {
         {form && <>
           <Field label={t('login.username')}><input className="input" name="new-username" disabled={!!form.id} autoCapitalize="none" value={form.username}
             onChange={(e) => setForm({ ...form, username: e.target.value.toLowerCase().replace(/\s/g, '') })} placeholder="ramesh" /></Field>
-          <Field label={t('common.name')}><input className="input" name="display-name" maxLength={60} value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} /></Field>
+          <Field label={t('users.displayName')} hint={t('users.displayNameHelp')}><input className="input" name="display-name" maxLength={60} value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} />{taken && <span role="alert" className="mt-1 block text-sm font-semibold text-error" data-testid="name-taken">{t('users.nameTaken')}</span>}</Field>
           <Field label={form.id ? t('users.newPassword') : t('login.password')} hint="8+">
             <input className="input" name="new-password" type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
           <Field label={t('users.role')}>

@@ -15,13 +15,14 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Admin home: money (income − expenses), cash in counter, payments, discount/guest, halls & shifts, items, latest bills. */
 export default function DashboardPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { errorText } = useUi();
   const [f, setF] = useState(initialFilters('today'));
   const { data, loading, error, reload } = useApi<Dash>('/dashboard', filterQuery(f), { poll: 300_000 }); // every 5 min (≈15 reads each)
   const s = data?.summary;
   const [seen] = useState(checksSeen);
   const fresh = useApi<{ count: number; alerts: number }>('/checks/new', { since: seen }).data;
+  const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(`${lang}-IN`, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const avg = s && s.orderCount ? Math.round(s.totalAmount / s.orderCount) : 0;
   const spent = data?.expensesTotal ?? 0;
   const net = r2((s?.totalAmount ?? 0) - spent);
@@ -34,7 +35,8 @@ export default function DashboardPage() {
       {!!fresh?.count && <Link to="/checks" className={`flex min-h-12 items-center justify-between gap-2 rounded-2xl border-2 px-3 py-2 font-semibold ${fresh.alerts ? 'border-error bg-error/10 text-error' : 'border-line bg-white'}`} data-testid="checks-new"><span>🛡️ {t('checks.new', { n: fresh.count >= 20 ? '20+' : fresh.count })}</span><span aria-hidden>→</span></Link>}
       {loading && !data ? <SkeletonGrid count={4} /> : error && !data ? <Empty text={errorText(error)} onRetry={() => reload()} /> : s && data && (
         <>
-          <p className="text-sm text-muted -mt-1" data-testid="dash-period">📅 {t('dash.showing', { range: data.from === data.to ? data.from : `${data.from} → ${data.to}` })}</p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-semibold" data-testid="dash-period"><span>📅 {t('dash.showing', { range: '' }).trim()}</span>
+            <b className="rounded-xl bg-primary px-3 py-1.5 font-sans text-lg tabular-nums text-white shadow-sm sm:text-xl">{data.from === data.to ? longDate(data.from) : `${longDate(data.from)} → ${longDate(data.to)}`}</b></p>
           {data.wholeMonths && <p className="text-sm text-warning font-semibold -mt-2">ℹ️ {t('reports.wholeMonths')}</p>}
 
           {/* Money: income − expenses = gross profit */}

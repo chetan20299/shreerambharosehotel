@@ -5,9 +5,10 @@ import { APK_CODE, directDownload, isNewer, nextApkUpdate, versionCodeOf } from 
 import { appVersion } from '../utils/appUpdate';
 import { nextOrderNo, type DaySummary } from '../../../functions/src/orders';
 import { billSeq, isOrderNo, orderNumbers, endIn, shiftEnd, startIn, withStart } from '../../../functions/src/orders';
-import { bizNow, clockSkew, clockStarted, shiftDone, lostLocks, userCountsOk, dayOpen, hotelNow, missingNos, openShift, prevShift, setClockSkew, waiterPrints, waiterShifts } from '../../../functions/src/orders';
+import { bizNow, clockSkew, clockStarted, shiftDone, lostLocks, userCountsOk, userMoreOk, dayOpen, hotelNow, missingNos, openShift, prevShift, setClockSkew, waiterPrints, waiterShifts } from '../../../functions/src/orders';
 import { deviceName } from '../utils/device';
-import { cashRows, cashTotal } from '../utils/cashBook';
+import { dayClock } from '../utils/format';
+import { cashRows, cashTotal, onlineTotal } from '../utils/cashBook';
 import { billUsed, notePrint, printLimits, printsLeft, printsUsed } from '../utils/printLimit';
 import { receiptLines, shiftLines, columns } from '../printing/receipt';
 import type { Settings, ShiftReport, ShiftSetup } from '../types';
@@ -130,8 +131,8 @@ describe('shift report calculation', () => {
     const cash = [{ date: '2026-12-31', shift: 2, amount: 100 }, { date: '2027-01-01', shift: 1, amount: 150 }], exp = [{ date: '2026-12-31', time: '19:00', shift: 2, amount: 20 }];
     const rows = cashRows('2026-12', days, cash, exp, {}, '2027-01-01');
     // 30-12 S1: 1000+200−100−300−5; S2: 700+300−0; 31-12 S2: 400+100−20−150
-    expect(rows).toEqual([{ date: '2026-12-30', shift: 1, cash: 795 }, { date: '2026-12-30', shift: 2, cash: 1000 }, { date: '2026-12-31', shift: 2, cash: 330 }]);
-    expect(cashTotal(rows)).toBe(2125);
+    expect(rows).toEqual([{ date: '2026-12-30', shift: 1, cash: 795, online: 50 }, { date: '2026-12-30', shift: 2, cash: 1000, online: 50 }, { date: '2026-12-31', shift: 2, cash: 330, online: 50 }]);
+    expect([cashTotal(rows), onlineTotal(rows)]).toEqual([2125, 150]);
     expect(cashRows('2026-12', days, cash, exp, {}, '2027-01-01', new Set(['2026-12-31_2'])).at(-1)!.cash).toBe(480); // its closing cash was taken off before
     expect(cashRows('2026-12', [], [{ date: '2026-12-30', shift: 2, amount: 500 }], [], {}, '2026-12-30')).toEqual([]); // today: only the counter's cash, no bill yet
   });
@@ -240,6 +241,7 @@ describe('closed shifts, server time, who printed', () => {
     expect(summarize(day).byWaiter[0]).toMatchObject({ extra: 70.5, extras: 2 });
     const u = summarize(day).byWaiter[0]!, old = { ...u, ac: undefined, nonac: undefined, parcel: undefined };
     expect((u.ac ?? 0) + (u.nonac ?? 0) + (u.parcel ?? 0)).toBe(u.orders); expect(userCountsOk({ byWaiter: [u] })).toBe(true); expect(userCountsOk({ byWaiter: [old] })).toBe(false);
+    const sum = summarize([bill('1', { discount: 10 }), bill('2', { discount: 5, guest: true, total: 0 }), bill('3')]); expect(sum.byWaiter[0]).toMatchObject({ orders: 3, discounts: 1, guests: 1 }); expect([userMoreOk(sum), userMoreOk({ ...sum, byWaiter: [{ ...sum.byWaiter[0]!, guests: undefined }] })]).toEqual([true, false]);
     localStorage.removeItem('srbh.printed');
     expect(billUsed({ id: 'q1', printCount: 1, shareCount: 2 })).toBe(3); expect(billUsed({ id: 'q1', printCount: 1, shareCount: 2, printExtra: 3 })).toBe(0);
     const s = { hotelName: 'H', address: '', phone: '', gstin: '', footer: '', paperWidth: 58 } as Settings;
@@ -264,6 +266,9 @@ describe('closed shifts, server time, who printed', () => {
     expect(shiftDone(day(), { 1: { on: false, at: '', by: '' } }, 1)).toBe(true); // opened again by the admin
     expect([1, 2].map((shift) => clockStarted({ date: '2026-12-29', shift }, at('17:00')))).toEqual([true, false]);
     expect([1, 2].map((shift) => clockStarted({ date: '2026-12-29', shift }, at('18:00')))).toEqual([true, true]);
+  });
+  it('shift start / end: always date and time', () => {
+    expect([dayClock('2026-12-30T13:55:00Z'), dayClock('2026-12-30T19:35:00Z')]).toEqual(['30 Dec 7:25 PM', '31 Dec 1:05 AM']);
   });
   it('phone names for the admin', () => {
     expect(deviceName('Mozilla/5.0 (Linux; Android 13; SM-A125F Build/TP1A; wv) Chrome/131 Mobile SRBHPOS/2.0')).toBe('SM-A125F (app)');

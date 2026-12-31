@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { nameOf } from '../utils/names';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
@@ -38,12 +39,12 @@ export function BillView({ order, onPrinted, onReload, viewOnly = false }: { ord
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
   const nowHHMM = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(hotelNow());
-  const { user } = useAuth(), isAdmin = user?.role === 'admin', me = user?.username ?? '';
+  const { user } = useAuth(), isAdmin = user?.role === 'admin', me = user?.id ?? '', myName = nameOf(user?.id, user?.displayName);
   const provisional = order.billNo === PROVISIONAL;
   const left = printsLeft(s, 'bill', user?.role, billUsed(order)); // the admin's print limit; null = none
   const canPrint = printable(order) && order.status !== 'cancelled' && left !== 0;
   const waiterStuck = isAdmin && !provisional && order.status !== 'cancelled' && printsLeft(s, 'bill', 'waiter', billUsed(order)) === 0;
-  const lines = receiptLines(order, s, 'desk', me);
+  const lines = receiptLines(order, s, 'desk', myName);
   const fileName = `Shree_Ram_Bharose_Hotel_Order_${order.billNo}_${order.date}_Shift_${orderShift(order)}.pdf`;
 
   const entry = (kind: BillPrint['kind']): BillPrint => ({ at: hotelNow().toISOString(), by: me, kind });
@@ -58,7 +59,7 @@ export function BillView({ order, onPrinted, onReload, viewOnly = false }: { ord
   const doPrint = async (copy: Copy) => {
     setBusy(copy);
     try {
-      await printBluetooth(order, s, copy, me);
+      await printBluetooth(order, s, copy, myName);
       await markPrinted(copy);
       setBusy(null); setPrintedMsg(t('anim.printDone')); await pause(1100); setPrintedMsg('');
       setResult({ kind: 'printed', at: nowHHMM(), text: `${t(copy === 'customer' ? 'bill.customerCopy' : 'bill.deskCopy')} · ${t('bill.resultPrinted', { printer: printer.name ?? t('printer.title') })}` });
@@ -121,7 +122,7 @@ export function BillView({ order, onPrinted, onReload, viewOnly = false }: { ord
     if (left === 0) { toast(t('limit.billOver'), 'error'); return; }
     setBusy('share');
     try {
-      const r = await shareOrDownload(await billPdf(order, s, me), fileName, `${s.hotelName} - Order No ${order.billNo}`);
+      const r = await shareOrDownload(await billPdf(order, s, myName), fileName, `${s.hotelName} - Order No ${order.billNo}`);
       if (r !== 'cancelled') { // counted like a print, and in the bill's history
         const p = entry('share');
         if (!isAdmin) count();

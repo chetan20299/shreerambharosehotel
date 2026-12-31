@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { nameOf } from '../utils/names';
 import { Link } from 'react-router';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
@@ -71,7 +72,7 @@ function Changes({ rows, date }: { rows: AuditEntry[]; date: string }) {
           {(x.type === 'opening' || x.type === 'adjust' || x.type === 'mismatch') && <div className="font-semibold tabular-nums">{money(x.from)} → {money(x.to)}</div>}
           {x.type === 'delete' && <div className="text-sm [overflow-wrap:anywhere]">{x.nos?.join(', ')} · {inr(x.amount ?? 0)}</div>}
           {x.type === 'device' && <div className="text-sm">{x.oldDevice || '—'} → {x.device}</div>}
-          {x.byName && <div className="text-sm text-muted">{x.byName} ({x.by})</div>}
+          {x.byName && <div className="text-sm text-muted">{x.byName}</div>}
         </li>))}</Rows>
       <Pager p={pg} />
     </>
@@ -85,7 +86,7 @@ function Merged({ rows, date }: { rows: AuditEntry[]; date: string }) {
     <>
       <Rows>{pg.rows.map((x) => <li key={x.id} className="py-2" data-testid={`merged-${x.no}`}>
         <div className="font-semibold tabular-nums">{x.no} {inr(x.amount ?? 0)} → {x.into}, {t('checks.newTotal', { amount: inr(x.total ?? 0) })}</div>
-        <div className="text-sm text-muted">{x.byName} ({x.by}) · {x.at ? clock(x.at, date) : ''}</div></li>)}</Rows>
+        <div className="text-sm text-muted">{x.byName} · {x.at ? clock(x.at, date) : ''}</div></li>)}</Rows>
       <Pager p={pg} />
     </>
   );
@@ -143,7 +144,7 @@ function Prints({ date }: { date: string }) {
       <Rows>{pg.rows.map((r) => (
         <li key={r.billNo + (r.id ?? '')} className="py-2" data-testid={`prints-${r.billNo}`}>
           <div className="flex justify-between gap-3">{r.id ? <Link to={`/orders/${r.id}`} className="font-bold text-primary">{r.billNo}</Link> : <b>{r.billNo}</b>}<span className="tabular-nums">{r.waiterName} · {inr(r.total)}</span></div>
-          {r.prints.length ? <ul className="text-sm text-muted tabular-nums">{r.prints.map((p, i) => <li key={i}>{PRINT[p.kind]} {clock(p.at, date)} · <b className="text-ink">{p.by}</b></li>)}</ul> : <div className="text-sm font-semibold text-error">{t('checks.never')}</div>}
+          {r.prints.length ? <ul className="text-sm text-muted tabular-nums">{r.prints.map((p, i) => <li key={i}>{PRINT[p.kind]} {clock(p.at, date)} · <b className="text-ink">{nameOf(p.by)}</b></li>)}</ul> : <div className="text-sm font-semibold text-error">{t('checks.never')}</div>}
         </li>))}</Rows>
       <Pager p={pg} />
       {got.more && btn(t('orders.loadMore'))}

@@ -47,7 +47,7 @@ export default function DeletedPage() {
               {x.label && <div className="[overflow-wrap:anywhere]">{x.label}</div>}
               {(nos || x.shift) && <div className="text-sm tabular-nums [overflow-wrap:anywhere]">
                 {nos && <>{t('bill.billNo')} <b>{nos}</b>{x.into ? <> → <b>{x.into}</b></> : ''}</>}{nos && x.shift ? ' · ' : ''}{x.shift ? shiftName(t, x.shift) : ''}</div>}
-              <div className="text-sm text-muted">{t('deleted.by')}: <b className="text-ink">{x.byName || x.by}</b> ({x.by}){x.at ? ` · ${clock(x.at, date)}` : ''}</div>
+              <div className="text-sm text-muted">{t('deleted.by')}: <b className="text-ink">{x.byName || x.by}</b>{x.at ? ` · ${clock(x.at, date)}` : ''}</div>
             </li>);
         })}</ul>
         <Pager p={pg} />

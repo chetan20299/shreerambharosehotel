@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { nameOf } from '../utils/names';
 import { inPosApp } from '../printing/native';
 import { useNavigate, useParams } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
@@ -96,13 +97,13 @@ export function BillPage() {
 }
 
 const KIND = { desk: ['🖨️', 'bill.deskCopy'], customer: ['🧾', 'bill.customerCopy'], share: ['📤', 'bill.share'] } as const;
-/** Admin: every print and share of a bill: when, who (username), what. */
+/** Admin: every print and share of a bill: when, who, what. */
 export function PrintHistory({ order }: { order: Pick<Order, 'date' | 'prints'> }) {
   const { t } = useI18n();
   return (
     <section className="card mt-4 p-3 text-sm" data-testid="print-history">
       <h2 className="font-bold">🖨️ {t('bill.history')}</h2>
-      <ul className="mt-1 space-y-0.5 tabular-nums">{[...order.prints ?? []].sort((a, b) => b.at.localeCompare(a.at)).map((p, i) => <li key={i}>{KIND[p.kind][0]} {t(KIND[p.kind][1])} · <b>{clock(p.at, order.date)}</b> · {p.by}</li>)}</ul>
+      <ul className="mt-1 space-y-0.5 tabular-nums">{[...order.prints ?? []].sort((a, b) => b.at.localeCompare(a.at)).map((p, i) => <li key={i}>{KIND[p.kind][0]} {t(KIND[p.kind][1])} · <b>{clock(p.at, order.date)}</b> · {nameOf(p.by)}</li>)}</ul>
     </section>
   );
 }

@@ -5,8 +5,10 @@ const inrFmt = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 0, maximu
 export const inr = (n: number) => `₹${inrFmt.format(n)}`;
 /** "13:05:00" → "1:05 PM" (bill times are stored 24-hour, shown 12-hour). */
 export const ampm = (t: string) => { const [h = 0, m = 0] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
-/** Time of day of an ISO time, "4:10 PM"; with its date in front ("31-12 1:10 AM") when that is not `day`. */
-export const clock = (iso: string, day?: string) => { const p = istParts(new Date(iso)); return `${day && p.date !== day ? `${p.date.split('-').reverse().slice(0, 2).join('-')} ` : ''}${ampm(p.time)}`; };
+/** Date and time of an ISO time, "31 Dec 1:05 AM" (English, same on screen, slip and PDF). */
+export const dayClock = (iso: string) => { const p = istParts(new Date(iso)); return `${Number(p.date.slice(8))} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(p.date.slice(5, 7)) - 1]} ${ampm(p.time)}`; };
+/** Time of day of an ISO time, "4:10 PM"; with its date in front ("31 Dec 1:10 AM") when that is not `day`. */
+export const clock = (iso: string, day?: string) => { const p = istParts(new Date(iso)); return day && p.date !== day ? dayClock(iso) : ampm(p.time); };
 export const money2 = (n: number) => n.toFixed(2);
 
 /** The hotel's day: stays yesterday until a Shift 2 that runs past midnight ends (admin's shift hours). */

@@ -1,6 +1,6 @@
 import type { Order, Settings, ShiftReport, Summary } from '../types';
 import { orderShift, shiftHours, shiftLabel } from '../utils/shift';
-import { clock } from '../utils/format';
+import { dayClock } from '../utils/format';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import { ascii, columns, HALL, receiptLines, type Line } from '../printing/receipt';
 
@@ -170,7 +170,7 @@ export function shiftReportModel(r: ShiftReport, settings?: Pick<Settings, 'shif
   const hours = shiftHours(r.shift);
   const sections: Section[] = [
     { title: 'Cash in hand', tone: 'gold', summary: true, right: [1], body: [
-      ['Shift start', r.startAt ? clock(r.startAt, r.date) : '-'], ['Shift end (report printed)', r.endAt ? clock(r.endAt, r.date) : '-'],
+      ['Shift start', r.startAt ? dayClock(r.startAt) : '-'], ['Shift end (report printed)', r.endAt ? dayClock(r.endAt) : '-'],
       ['Orders', s.orderCount], ['Total thalis', s.thaliCount], ...calc.groups.slice(0, 4).flat().map(line), ['Total (+)', money(calc.sum)], ...calc.groups[4]!.map(line),
       ...(calc.adjust ? [['Calculated cash', money(calc.counted)], [`${calc.adjust < 0 ? '-' : '+'} Round off`, rs(Math.abs(calc.adjust))]] : []),
       ['Cash in hand', money(calc.final)],

@@ -208,7 +208,7 @@ export function priceOrder(items: Pick<OrderItem, 'amount'>[], discount = 0, gue
  * `extra`: custom amounts ("Extra") that are inside `amount` — shown separately in the shift report.
  * Halls also have the part paid by cash / online (money, extras inside it, thalis) for the shift report.
  */
-type PaidPart = { cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number; /** Number of extras (users). */ extras?: number; /** Users: their bills in the AC hall, the Non-AC hall and as parcels (each bill is in one of them). */ ac?: number; nonac?: number; parcel?: number };
+type PaidPart = { cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number; /** Number of extras (users). */ extras?: number; /** Users: their bills in the AC hall, the Non-AC hall and as parcels (each bill is in one of them). */ ac?: number; nonac?: number; parcel?: number; /** Users: their bills with a discount, and their guest bills. */ discounts?: number; guests?: number };
 type Bucket = PaidPart & { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; extra?: number };
 const thalisIn = (o: Order) => o.items.reduce((s, i) => s + (i.isThali ? i.quantity : 0), 0);
 
@@ -247,7 +247,7 @@ export function summarize(orders: Order[]) {
     const cat = o.priceCategory ?? 'nonac';
     // Never more than what was billed (discount bigger than the thalis, guest bill), so hall − extra + extra = the bill.
     const exP = Math.min(oP, o.items.reduce((s, i) => s + (i.type === 'custom' ? Math.round(i.amount * 100) : 0), 0));
-    add(byWaiter, o.waiterId, o.waiterName, oP, th, dP, { extra: exP, extras: o.items.reduce((s, i) => s + (i.type === 'custom' ? i.quantity : 0), 0), ac: 0, nonac: 0, parcel: 0, [o.parcel ? 'parcel' : cat]: 1 });
+    add(byWaiter, o.waiterId, o.waiterName, oP, th, dP, { extra: exP, extras: o.items.reduce((s, i) => s + (i.type === 'custom' ? i.quantity : 0), 0), discounts: dP > 0 ? 1 : 0, guests: guest ? 1 : 0, ac: 0, nonac: 0, parcel: 0, [o.parcel ? 'parcel' : cat]: 1 });
     const cash = oP > 0 && o.payment === 'cash' ? 1 : 0, online = oP > 0 && o.payment === 'online' ? 1 : 0;
     add(byCategory, cat, CATEGORY_LABEL[cat], oP, th, dP, { extra: exP, cash: cash * oP, online: online * oP, extraCash: cash * exP, extraOnline: online * exP, thalisCash: cash * th, thalisOnline: online * th });
     const sh = orderShift(o);
@@ -329,7 +329,7 @@ function mergeRows<T extends Row>(a: T[] | undefined, b: T[] | undefined, key: k
 }
 const SCALARS = ['orderCount', 'cancelledCount', 'totalAmount', 'thaliCount', 'extraAmount', 'grossAmount', 'discountAmount', 'discountOrders',
   'discountThalis', 'guestCount', 'guestAmount', 'guestThalis', 'cashAmount', 'onlineAmount', 'unpaidAmount', 'parcelCount', 'parcelAmount'] as const;
-const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra', 'cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline', 'extras', 'ac', 'nonac', 'parcel'] as const;
+const BUCKET_COUNTERS = ['orders', 'amount', 'thalis', 'discount', 'extra', 'cash', 'online', 'extraCash', 'extraOnline', 'thalisCash', 'thalisOnline', 'extras', 'ac', 'nonac', 'parcel', 'discounts', 'guests'] as const;
 
 /** Adds summary `b` into `a` (both shaped like summarize(); older stored docs may miss newer fields). */
 export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
@@ -352,8 +352,11 @@ export function mergeSummaries(a: Summary | undefined, b: Summary): Summary {
 export const paidSplitOk = (s: Pick<Summary, 'cashAmount' | 'onlineAmount'> & { byCategory?: PaidPart[] }) =>
   (['cash', 'online'] as const).every((k) => r2((s.byCategory ?? []).reduce((t, b) => t + (b[k] ?? 0), 0)) === r2(s[`${k}Amount`] ?? 0));
 
+type UserSums = { byWaiter?: Pick<Bucket, 'orders' | 'ac' | 'nonac' | 'parcel' | 'discounts' | 'guests'>[]; discountOrders?: number; guestCount?: number };
+/** False when some bills were counted before users had their discount / guest numbers (then they do not add up to the shift's). */
+export const userMoreOk = (s: UserSums) => ([['discounts', 'discountOrders'], ['guests', 'guestCount']] as const).every(([k, all]) => (s.byWaiter ?? []).reduce((n, b) => n + (b[k] ?? 0), 0) === (s[all] ?? 0));
 /** False when some bills were counted before users had their AC / Non-AC / parcel numbers. */
-export const userCountsOk = (s: { byWaiter?: Pick<Bucket, 'orders' | 'ac' | 'nonac' | 'parcel'>[] }) => (s.byWaiter ?? []).every((b) => (b.ac ?? 0) + (b.nonac ?? 0) + (b.parcel ?? 0) === b.orders);
+export const userCountsOk = (s: UserSums) => (s.byWaiter ?? []).every((b) => (b.ac ?? 0) + (b.nonac ?? 0) + (b.parcel ?? 0) === b.orders);
 
 const negRow = <T extends object>(r: T): T => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'number' ? -v : v])) as T;
 const negate = (s: Summary): Summary => ({

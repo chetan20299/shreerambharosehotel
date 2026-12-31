@@ -100,7 +100,7 @@ export const freedUnprinted = (o: Pick<Order, 'freedAt' | 'printCount' | 'status
 export interface Bucket { key: string; label: string; orders: number; amount: number; thalis?: number; discount?: number; /** Custom "Extra" amounts inside `amount`. */ extra?: number;
   /** Halls: the part paid by cash / online (extras inside it, thalis in those bills). */
   cash?: number; online?: number; extraCash?: number; extraOnline?: number; thalisCash?: number; thalisOnline?: number;
-  /** Users: how many extras (`extra` = their amount), and their bills in the AC hall, the Non-AC hall and as parcels. */ extras?: number; ac?: number; nonac?: number; parcel?: number }
+  /** Users: how many extras (`extra` = their amount), and their bills in the AC hall, the Non-AC hall and as parcels. */ extras?: number; ac?: number; nonac?: number; parcel?: number; /** Users: bills with a discount, guest bills. */ discounts?: number; guests?: number }
 export interface Summary {
   orderCount: number; cancelledCount: number; totalAmount: number; thaliCount: number; extraAmount: number;
   grossAmount?: number; discountAmount?: number; discountOrders?: number; discountThalis?: number;
@@ -167,7 +167,7 @@ export interface DayChecks {
   /** Open bills: never printed, or changed after the print (`printCount` > 0). */
   open: { id: string; billNo: string; total: number; waiterName: string; priceCategory?: PriceCategory; parcel?: boolean; printCount: number; shift: number }[];
 }
-export interface PrintRow { id?: string; billNo: string; total: number; waiterName: string; prints: BillPrint[] }
+export interface PrintRow { id?: string; billNo: string; total: number; waiterId?: string; waiterName: string; prints: BillPrint[] }
 export interface MonthlySummary extends Summary { month: string; updatedAt?: string }
 
 export interface Expense { id: string; description: string; amount: number; date: string; time: string; addedBy: string; addedByName: string; /** Shift it was added for (older entries: from the time). */ shift?: number }

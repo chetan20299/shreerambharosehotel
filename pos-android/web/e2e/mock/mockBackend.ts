@@ -9,8 +9,9 @@ const istToday = () => bizToday();
 import { DEFAULT_EXPENSE } from '../../src/utils/expenseItems';
 import { nextApkUpdate } from '../../src/utils/apkUpdate';
 import { deviceId, deviceName } from '../../src/utils/device';
+import { setNames } from '../../src/utils/names';
 import { printLimits } from '../../src/utils/printLimit';
-import { cashKey, cashRows, cashTotal } from '../../src/utils/cashBook';
+import { cashKey, cashRows, cashTotal, onlineTotal } from '../../src/utils/cashBook';
 import type { AuditEntry, Settings } from '../../src/types';
 
 type Json = Record<string, unknown>;
@@ -20,7 +21,7 @@ interface DB {
   menu: { categories: { id: string; name: string; active: boolean; sort: number }[]; items: (MenuItem & { categoryId: string; description: string; sort: number })[] };
   layout: { halls: Record<'ac' | 'nonac', { cols: number; rows: number; tables: { id: string; label: string; seats: number; x: number; y: number }[]; fixtures: { id: string; type: string; x: number; y: number }[] }> };
   status: Record<string, { orderId: string; orderNo: number; shift?: number; waiterId: string; waiterName: string; since: string; persons?: number; seatName?: string; group?: string }>;
-  cash: { date: string; shift: number; amount: number; byName: string }[]; adjust?: Record<string, number>;
+  cash: { date: string; shift: number; amount: number; by?: string; byName: string }[]; adjust?: Record<string, number>;
   expenses: { id: string; description: string; amount: number; date: string; time: string; shift?: number; addedBy: string; addedByName: string }[];
   prints?: ({ date: string; shift: number } & ShiftPrint)[]; locks?: Record<string, DayLocks>; audit?: AuditEntry[]; notes?: Record<string, string>;
   settings: Json;
@@ -54,7 +55,7 @@ function seed(): DB {
   };
   const tables = (pre: string, n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: `t${pre}${i + 1}`, label: `T${from + i}`, seats: [2, 4, 6, 8][i % 4]!, x: (i % 3) * 2 + 1, y: Math.floor(i / 3) * 2 + 1 }));
   const db: DB = {
-    users, me: null, seq: {}, orders: [], menu, status: {}, cash: [{ date: today, shift: 1, amount: 2000, byName: 'Ramesh Kumar' }],
+    users, me: null, seq: {}, orders: [], menu, status: {}, cash: [{ date: today, shift: 1, amount: 2000, by: 'ramesh', byName: 'Ramesh Kumar' }],
     layout: { halls: {
       ac: { cols: 7, rows: 9, tables: tables('A', 9), fixtures: [{ id: 'f1', type: 'entry', x: 0, y: 0 }, { id: 'f2', type: 'desk', x: 6, y: 0 }, { id: 'f3', type: 'washbasin', x: 0, y: 8 }, { id: 'f4', type: 'kitchen', x: 6, y: 8 }, { id: 'f8', type: 'custom', label: 'Sweets counter', x: 3, y: 0 }, { id: 'f9', type: 'service', x: 2, y: 0 },
         ...[[1, 0], [4, 0], [5, 0], [0, 1], [0, 2], [0, 3], [0, 5], [0, 6], [0, 7], [6, 1], [6, 2], [6, 3], [6, 5], [6, 6], [6, 7], [1, 8], [2, 8], [4, 8], [5, 8]].map(([x, y], i) => ({ id: `w${i}`, type: 'wall', x: x!, y: y! })),
@@ -136,13 +137,13 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
     const a = admin(), list = db.menu[x[1] ? 'categories' : 'items'] as { id: string; name: string }[], k = list.findIndex((v) => v.id === x![2]); if (k < 0) fail(404, 'Item not found');
     note(a, { type: 'removed', date: istToday(), what: x[1] ? 'category' : 'menuItem', label: list.splice(k, 1)[0]!.name }); return { ok: true };
   }
-  if (key === 'GET /settings') { setShifts(db.settings.shifts); return { ...db.settings, shifts: shifts() }; }
+  if (key === 'GET /settings') { const names = Object.fromEntries(db.users.map((v) => [v.id, v.displayName])); setNames(names); setShifts(db.settings.shifts); return { ...db.settings, names, shifts: shifts() }; }
   if (key === 'PUT /settings') { admin(); const n = { ...db.settings, ...b }; if (b.shifts !== undefined) n.shifts = checkShifts(b.shifts) ?? fail(400, 'Check the shift times'); n.printLimit = printLimits(n as Pick<Settings, 'printLimit'>); db.settings = n; setShifts(n.shifts); return n; }
   if (key === 'GET /tables') { me(); return { layout: db.layout, status: db.status }; }
   if (key === 'PUT /layout') { const a = admin(), ids = new Set(Object.values((b as unknown as DB['layout']).halls).flatMap((h) => h.tables.map((t) => t.id))); for (const t of Object.values(db.layout.halls).flatMap((h) => h.tables)) if (!ids.has(t.id)) note(a, { type: 'removed', date: istToday(), what: 'table', label: t.label }); db.layout = b as DB['layout']; return b; }
   if ((x = path.match(/^\/tables\/([\w-]+)\/free$/))) { const oid = db.status[x[1]!]?.orderId; for (const k of Object.keys(db.status)) if (k === x[1] || (b.orderId && db.status[k]!.orderId === b.orderId && oid === b.orderId)) delete db.status[k]; const fo = db.orders.find((v) => v.id === b.orderId && v.status === 'confirmed' && !v.printCount); if (fo) { fo.freedAt = new Date().toISOString(); fo.freedByName = me().displayName; } return { ok: true }; }
   if (key === 'GET /opening-cash') { const f = q.from ?? istToday(), t = q.to ?? f; const e = db.cash.filter((c) => inRange(c, f, t)); return { entries: e, total: e.reduce((s, c) => s + c.amount, 0) }; }
-  if (key === 'PUT /opening-cash') { const u = me(); const d = String(b.date ?? istToday()), sh = Number(b.shift ?? 1), old = db.cash.find((c) => c.date === d && c.shift === sh)?.amount; needNow(u, d, sh, true); if (u.role !== 'admin') { const p = prevShift(d, sh), n = bizNow(), may = (s: { date: string; shift: number }) => clockStarted(s, n) || hasBills(dayOf(s.date), s.shift), closing = may(p) && dayOpen(p.date) && !isLocked(locksOf(p.date), p.shift); if (!closing && !may({ date: d, shift: sh })) fail(423, 'late'); const of = closing ? p : { date: d, shift: sh }; if (prevOpen(of.date, of.shift)) fail(423, 'prev'); if (old !== undefined && old !== Number(b.amount)) fail(423, 'set'); } note(u, { type: 'opening', date: d, shift: sh, from: old ?? null, to: Number(b.amount) }); db.cash = db.cash.filter((c) => !(c.date === d && c.shift === sh)); db.cash.push({ date: d, shift: sh, amount: Number(b.amount), byName: u.displayName }); return { ok: true }; }
+  if (key === 'PUT /opening-cash') { const u = me(); const d = String(b.date ?? istToday()), sh = Number(b.shift ?? 1), old = db.cash.find((c) => c.date === d && c.shift === sh)?.amount; needNow(u, d, sh, true); if (u.role !== 'admin') { const p = prevShift(d, sh), n = bizNow(), may = (s: { date: string; shift: number }) => clockStarted(s, n) || hasBills(dayOf(s.date), s.shift), closing = may(p) && dayOpen(p.date) && !isLocked(locksOf(p.date), p.shift); if (!closing && !may({ date: d, shift: sh })) fail(423, 'late'); const of = closing ? p : { date: d, shift: sh }; if (prevOpen(of.date, of.shift)) fail(423, 'prev'); if (old !== undefined && old !== Number(b.amount)) fail(423, 'set'); } note(u, { type: 'opening', date: d, shift: sh, from: old ?? null, to: Number(b.amount) }); db.cash = db.cash.filter((c) => !(c.date === d && c.shift === sh)); db.cash.push({ date: d, shift: sh, amount: Number(b.amount), by: u.id, byName: u.displayName }); return { ok: true }; }
   if (key === 'GET /apk-update') { me(); return db.settings.apkUpdate ?? null; }
   if (key === 'PUT /apk-update') { admin(); const v = nextApkUpdate(b.url, (db.settings.apkUpdate as { versionCode: number } | undefined)?.versionCode); if (typeof v === 'string') fail(400, v); db.settings.apkUpdate = { ...(v as object), updatedAt: new Date().toISOString() }; return v; }
   if (key === 'GET /expenses') { const u = me(); const f = q.from ?? istToday(), t = q.to ?? f; const e = db.expenses.filter((v) => inRange(v, f, t) && (u.role === 'admin' || v.addedBy === u.id)).map((v) => ({ ...v, shift: expenseShift(v) })); return { from: f, to: t, expenses: e, total: e.reduce((s, v) => s + v.amount, 0) }; }
@@ -195,14 +196,14 @@ function route(db: DB, method: string, path: string, q: Record<string, string>, 
       open: os.filter((o) => o.status === 'confirmed').map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterName, printCount: o.printCount ?? 0, shift: orderShift(o) })) };
   }
   if (key === 'GET /deleted') { admin(); const d = q.date ?? istToday(); return { date: d, rows: (db.audit ?? []).filter((e) => e.date === d && ['delete', 'merge', 'removed'].includes(e.type)).reverse() }; }
-  if (key === 'GET /checks/prints') { admin(); return { rows: db.orders.filter((o) => o.date === q.date).map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterName: o.waiterId, prints: o.prints ?? [] })), more: false }; }
+  if (key === 'GET /checks/prints') { admin(); return { rows: db.orders.filter((o) => o.date === q.date).map((o) => ({ id: o.id, billNo: o.billNo, total: o.total, waiterId: o.waiterId, waiterName: o.waiterName, prints: o.prints ?? [] })), more: false }; }
   if (key === 'GET /checks/recount') { admin(); const d = q.date!; return { rows: dayShifts(d).map((s) => { const os = db.orders.filter((o) => o.date === d && orderShift(o) === s), t = summarize(os).totalAmount; return { shift: s, saved: t, counted: t, missing: missingNos(db.seq[`${d}_${s}`] ?? 0, os.map(billSeq)).map((n) => billNumber(n, s)) }; }) }; }
   if (key === 'GET /checks/new') { const a = admin(), xs = (db.audit ?? []).filter((e) => e.by !== a.id && (e.at ?? '') > (q.since ?? '')); return { count: xs.length, alerts: xs.filter((e) => e.type === 'device').length }; }
   if (key === 'GET /cash-book') {
     admin(); const month = q.month ?? istToday().slice(0, 7);
     const days = [...new Set(db.orders.map((o) => o.date))].map((date) => ({ date, shifts: Object.fromEntries([...new Set(db.orders.filter((o) => o.date === date).map((o) => orderShift(o)))].map((s) => [s, summarize(db.orders.filter((o) => o.date === date && orderShift(o) === s))])), cashAdjust: Object.fromEntries(Object.entries(db.adjust ?? {}).filter(([k]) => k.startsWith(date)).map(([k, n]) => [k.slice(11), n])) }));
     const rows = cashRows(month, days, db.cash, db.expenses, db.settings as Pick<Settings, 'shiftReport'>, istToday()).map((r) => ({ ...r, note: db.notes?.[cashKey(r.date, r.shift)] }));
-    return { month, rows, total: cashTotal(rows) };
+    return { month, rows, total: cashTotal(rows), onlineTotal: onlineTotal(rows) };
   }
   if (key === 'PUT /cash-book/note') { admin(); const k = cashKey(String(b.date), Number(b.shift)), n = String(b.note ?? '').trim(); db.notes = { ...db.notes, [k]: n }; if (!n) delete db.notes[k]; return { ok: true }; }
   if (key === 'GET /monthly' || key === 'GET /history') {

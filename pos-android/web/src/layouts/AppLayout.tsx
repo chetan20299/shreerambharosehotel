@@ -103,7 +103,7 @@ function ProfileMenu({ onLogout }: { onLogout: () => void }) {
             <div className="min-w-0">
               <div className="text-xs text-muted">{t('profile.signedInAs')}</div>
               <div className="font-bold truncate">{user?.displayName}</div>
-              <div className="text-sm text-muted truncate">@{user?.username} · <span className="chip !py-0 !px-2 text-xs bg-secondary-soft text-secondary">{user?.role === 'admin' ? t('users.admin') : t('users.waiter')}</span></div>
+              <div className="text-sm text-muted truncate"><span className="chip !py-0 !px-2 text-xs bg-secondary-soft text-secondary">{user?.role === 'admin' ? t('users.admin') : t('users.waiter')}</span></div>
             </div>
           </div>
           <div className="mt-4" data-testid="profile-printer"><div className="label">{t('printer.title')}</div><PrinterStatus variant="card" /></div>
@@ -289,7 +289,7 @@ export function AppLayout() {
             </div>
             <div className="flex items-center gap-3 rounded-xl bg-bg p-3 mb-3">
               <Avatar user={user} />
-              <div className="min-w-0"><div className="font-bold truncate">{user?.displayName}</div><div className="text-xs text-muted">@{user?.username} · {isAdmin ? t('users.admin') : t('users.waiter')}</div></div>
+              <div className="min-w-0"><div className="font-bold truncate">{user?.displayName}</div><div className="text-xs text-muted">{isAdmin ? t('users.admin') : t('users.waiter')}</div></div>
             </div>
             <nav className="flex flex-col gap-1 overflow-y-auto">{items.map((n) => navLink(n, false))}</nav>
             <div className="mt-auto pt-3 border-t border-line space-y-2">

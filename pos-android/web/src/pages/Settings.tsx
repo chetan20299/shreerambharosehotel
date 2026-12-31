@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { nameOf } from '../utils/names';
 import { useAuth } from '../auth/AuthContext';
 import { LANGS, useI18n } from '../i18n';
 import { useApi } from '../hooks';
@@ -74,7 +75,7 @@ export function SettingsPage() {
     ] },
     { title: t('set.personal'), rows: [
       { id: 'language', icon: 'globe', tone: 'bg-secondary', title: t('lang.label'), sub: LANGS.find((l) => l.code === lang)?.native ?? '', body: <Section><LanguagePicker /></Section> },
-      { id: 'password', icon: 'lock', tone: 'bg-ink', title: t('settings.password'), sub: `@${user?.username ?? ''}`, body: <ChangePassword /> },
+      { id: 'password', icon: 'lock', tone: 'bg-ink', title: t('settings.password'), sub: nameOf(user?.id, user?.displayName), body: <ChangePassword /> },
       { id: 'folder', icon: 'folder', tone: 'bg-[#B7791F]', title: t('folder.title'), sub: t('set.folderSub'), body: <ReportFolder /> },
     ] },
   ].map((g) => ({ ...g, rows: (g.rows as Row[]).filter((r) => isAdmin || !r.admin) })).filter((g) => g.rows.length);

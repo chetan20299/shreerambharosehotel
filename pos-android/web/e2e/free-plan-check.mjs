@@ -318,16 +318,17 @@ step('a day saved without the cash / online split is counted again for the admin
 const month = today0.slice(0, 7), lastMonth = new Date(Date.parse(`${month}-01`) - 86_400_000).toISOString().slice(0, 7);
 const enc = (v) => (v === null ? { nullValue: null } : typeof v === 'number' ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v }) : typeof v === 'string' ? { stringValue: v } : typeof v === 'boolean' ? { booleanValue: v } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } });
 const put = async (d, data) => assert.equal((await fetch(`${DOCS}/dailyStats/${d}`, { method: 'PATCH', headers: adminDb, body: JSON.stringify({ fields: enc({ date: d, closed: true, orderCount: 1, cancelledCount: 0, totalAmount: 1000, ...data }).mapValue.fields }) })).status, 200);
-await put(`${lastMonth}-10`, { shifts: { 1: { orderCount: 1, cancelledCount: 0, cashAmount: 1000, totalAmount: 1000 } }, openingCashByShift: { 1: 200, 2: 300 }, expensesByShift: { 1: 50 }, cashAdjust: { 1: 0.5 } });
+await put(`${lastMonth}-10`, { shifts: { 1: { orderCount: 1, cancelledCount: 0, cashAmount: 1000, onlineAmount: 70.5, totalAmount: 1070.5 } }, openingCashByShift: { 1: 200, 2: 300 }, expensesByShift: { 1: 50 }, cashAdjust: { 1: 0.5 } });
 await put(`${lastMonth}-11`, { shifts: { 1: { orderCount: 1, cancelledCount: 0, cashAmount: 500, totalAmount: 500 } } });
 const cashOf = (r) => Math.round(((r.summary.cashAmount ?? 0) + r.openingCash - r.expensesTotal - (r.nextOpening ?? 0) + r.cashAdjust) * 100) / 100, book = (m) => must('/cash-book', { query: { month: m } });
-const plain = (b) => b.rows.map((r) => [r.date, r.shift, r.cash]), b0 = await book(month), l0 = await book(lastMonth);
+const plain = (b) => [b.onlineTotal, ...b.rows.map((r) => [r.date, r.shift, r.cash, r.online])], b0 = await book(month), l0 = await book(lastMonth);
 for (const [d, s] of [[date, shift], [yday, 1], [yday, 2]].filter(([d]) => d.startsWith(month))) assert.equal(b0.rows.find((r) => r.date === d && r.shift === s)?.cash, cashOf(await must('/shift-report', { query: { date: d, shift: String(s) } })), `${d} ${s}`);
+assert.equal(b0.rows.find((r) => r.date === date && r.shift === shift).online, (await must('/shift-report', { query: { date, shift: String(shift) } })).summary.onlineAmount, 'online as in the shift report');
 const ten = l0.rows.filter((r) => r.date.endsWith('-10')); assert.deepEqual(ten.map((r) => [r.shift, r.cash]), [[1, 850.5], [2, 300]]); // 1000 + 200 − 50 − 300 + 0.5
 await must('/cash-book/note', { method: 'PUT', body: { date: `${lastMonth}-10`, shift: 1, note: ' 200 short ' } });
 await page.evaluate(() => localStorage.removeItem('srbh.compactFull')); await must('/maintenance/rollup', { method: 'POST' });
 assert.equal((await fetch(`${DOCS}/dailyStats/${lastMonth}-10`, { headers: adminDb })).status, 404, 'last month is closed'); assert.deepEqual([plain(await book(month)), plain(await book(lastMonth))], [plain(b0), plain(l0)]);
-const kept = await book(lastMonth); assert.deepEqual([kept.rows.find((r) => r.date.endsWith('-10')).note, kept.total], ['200 short', l0.total]);
+const kept = await book(lastMonth); assert.deepEqual([kept.rows.find((r) => r.date.endsWith('-10')).note, kept.total, kept.rows[0].online], ['200 short', l0.total, 70.5]);
 await must('/cash-book/note', { method: 'PUT', body: { date: `${lastMonth}-10`, shift: 1, note: '' } }); assert.equal((await book(lastMonth)).rows[0].note, undefined);
 const late9 = await late('11:45'); assert.equal((await must('/shift-report', { query: { date: yday, shift: '1' } })).startAt, ys.startAt, 'the start stays when the day is closed'); assert.match(late9.billNo, /^S1-\d\d$/);
 step('cash book: equals the shift reports, unchanged after days and months are closed, notes kept and removed, admin only');
@@ -368,7 +369,7 @@ await must(`/menu/${dish.id}`, { method: 'DELETE' }); await must(`/menu/categori
 const gone = (await must('/deleted', { query: { date } })).rows, line = (w, l) => { const xs = gone.filter((r) => r.what === w && (!l || r.label === l) && (!r.no || r.no === less.billNo)); assert.equal(xs.length, 1, `${w}: ${JSON.stringify(gone)}`); return xs[0]; };
 assert.deepEqual([line('expense', 'Gone').by, line('expense', 'Gone').amount, line('billItem').by, line('billItem').no, line('billItem').amount, line('bill').by, line('bill').no, line('menuItem').label, line('category').label],
   ['ramesh', 12, 'ramesh', less.billNo, 100, 'owner', less.billNo, 'Temp dish', 'Temp']);
-assert.ok(gone.some((r) => r.what === 'user' && r.label.includes('mahesh')));
+assert.ok(gone.some((r) => r.what === 'user' && /^mahesh/i.test(r.label) && !/\(/.test(r.label)));
 const mine1 = (await must('/orders', { query: { from: date, to: date, shift: String(shift) } })).orders; assert.ok(mine1.length && mine1.every((o) => o.shift === shift));
 step('deleted expense, dishes taken off a bill, cancelled bill, menu, category, user: the admin sees what and by whom; bills of one shift are read alone');
 await asWaiter();
@@ -420,7 +421,9 @@ for (const x of [{ payment: 'cash' }, { payment: 'online' }, { guest: true }, { 
 await denied(`/orders/${lk.id}/items`, 'POST', { items: [small(1)] }, 423); await denied('/shift-report/adjust', 'PUT', { date, shift, amount: 9 }, 423);
 assert.deepEqual((({ on, by, given }) => ({ on, by, given }))((await must('/shift-lock', { query: { date } })).locks[shift]), { on: true, by: 'ramesh', given: 'ramesh' }); assert.deepEqual((await shiftNow()).summary.byWaiter, [], 'waiters never get the numbers per user');
 step('a shift whose report came from an older app (no lock) is closed at the first request of a waiter');
-await asOwner(); const per = (await shiftNow()).summary; assert.ok(per.byWaiter.length); for (const w of per.byWaiter) assert.equal(w.ac + w.nonac + w.parcel, w.orders, w.key); assert.equal(per.byWaiter.reduce((n, w) => n + w.orders, 0), per.orderCount);
+await asOwner(); const per = (await shiftNow()).summary; assert.ok(per.byWaiter.length); for (const w of per.byWaiter) assert.equal(w.ac + w.nonac + w.parcel, w.orders, w.key); for (const [k, n] of [['discounts', per.discountOrders], ['guests', per.guestCount]]) assert.equal(per.byWaiter.reduce((a, w) => a + (w[k] ?? 0), 0), n, k); assert.equal(per.byWaiter.reduce((n, w) => n + w.orders, 0), per.orderCount);
+await must('/users/ramesh', { method: 'PATCH', body: { displayName: 'Ramesh Bhai' } }); await must('/settings', { method: 'PUT', body: { footer: 'Thanks' } }); assert.equal((await must('/settings')).names.ramesh, 'Ramesh Bhai', 'saving the settings keeps the names');
+assert.equal((await must(`/orders/${lk.id}`)).order?.waiterName ?? (await must(`/orders/${lk.id}`)).waiterName, 'Ramesh Bhai', 'an old bill shows the new display name'); await must('/users/ramesh', { method: 'PATCH', body: { displayName: 'Ramesh' } }); step('display names: changed once by the admin, seen on old bills too, kept when settings are saved');
 const mineOnly = await must('/orders', { query: { from: today0, to: today0, limit: '50', waiterId: 'ramesh' } }); assert.ok(mineOnly.orders.every((o) => o.waiterId === 'ramesh')); assert.equal(mineOnly.summary.orderCount, mineOnly.summary.byWaiter.find((w) => w.key === 'ramesh')?.orders ?? 0);
 step('admin: orders per user (AC + Non-AC + parcel = total), and the list of one user'); await asWaiter();
 

@@ -1,3 +1,4 @@
+import { withNames } from '../utils/names';
 import { queueOp } from './offlineQueue';
 
 // Single gateway to the backend (Firestore + Firebase Auth via firebaseBackend.ts).
@@ -30,7 +31,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   try {
     const { handle } = await import('./firebaseBackend');
     const q = Object.fromEntries(Object.entries(opts.query ?? {}).filter((e): e is [string, string] => !!e[1]));
-    return (await handle(opts.method ?? 'GET', path, q, (opts.body ?? {}) as Record<string, unknown>)) as T;
+    return withNames((await handle(opts.method ?? 'GET', path, q, (opts.body ?? {}) as Record<string, unknown>)) as T);
   } catch (e) {
     const err = e as { status?: number; message?: string };
     const status = err.status ?? 500;

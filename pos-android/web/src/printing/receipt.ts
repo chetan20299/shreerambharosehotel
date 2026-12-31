@@ -1,4 +1,4 @@
-import { ampm, clock } from '../utils/format';
+import { ampm, dayClock } from '../utils/format';
 import { orderShift, shiftHours, shiftLabel, soldOn } from '../utils/shift';
 import { shiftCalc, shiftSetup, SHIFT_ROW_LABEL, type ShiftRow } from '../utils/shiftReport';
 import type { Order, PrintFont, PrintSize, Settings, ShiftReport } from '../types';
@@ -58,7 +58,7 @@ const pairRs = (l: string, n: number, w: number, extra: Omit<Line, 'text'> = {})
 };
 const ddmmyyyy = (date: string) => date.split('-').reverse().join('-');
 
-/** Bill as text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. `by`: username of the person printing it. `printNo`: which print this is (1 = first). */
+/** Bill as text lines — used by ESC/POS, RawBT and the on-screen/PDF preview so all match. `by`: display name of the person printing it. `printNo`: which print this is (1 = first). */
 export function receiptLines(o: Order, s: Settings, copy?: Copy, by = '', printNo = (o.printCount ?? 0) + 1): Line[] {
   const w = columns(s.paperWidth);
   const hr = { text: '-'.repeat(w) };
@@ -120,7 +120,7 @@ export function shiftLines(r: ShiftReport, s: Settings, printedAt: string, by = 
     ...wrap(ascii(s.hotelName.toUpperCase()), w).map((t) => ({ text: t, bold: true, tall: true, align: 'center' as const })),
     ...wrap(`${shiftLabel(r.shift).toUpperCase()} REPORT`, w).map((text) => ({ text, bold: true, tall: true, align: 'center' as const })),
     { text: `${ddmmyyyy(r.date)}  ${shiftHours(r.shift)}`, align: 'center' },
-    ...row('Shift start', r.startAt ? clock(r.startAt, r.date) : '-'), ...row('Shift end', r.endAt ? clock(r.endAt, r.date) : '-'),
+    ...row('Shift start', r.startAt ? dayClock(r.startAt) : '-'), ...row('Shift end', r.endAt ? dayClock(r.endAt) : '-'),
     hr,
     ...row('Orders', m.orderCount, { bold: true, tall: true }), ...row('Total thalis', m.thaliCount, { bold: true, tall: true }),
     hr,

@@ -81,7 +81,7 @@ async function newOrder(page) {
   assert.match(await page.getByTestId('print-result').innerText(), /Built-in printer/);
   await page.getByText('Print again').waitFor();
   let prints = (await s.log()).filter((x) => x.f === 'print');
-  assert.equal(prints.length, 1); assert.ok(prints[0].text.startsWith('\x1b@') && /Printed by: ramesh/.test(prints[0].text) && prints[0].text.includes('Gujarati Thali') && /Order No/i.test(prints[0].text));
+  assert.equal(prints.length, 1); assert.ok(prints[0].text.startsWith('\x1b@') && /Printed by: Ramesh Kumar/.test(prints[0].text) && prints[0].text.includes('Gujarati Thali') && /Order No/i.test(prints[0].text));
   ok('app: Print → ESC/POS bill through the bridge, marked printed WITHOUT a confirm dialog');
   await page.screenshot({ path: OUT + 'printed.png' });
 
@@ -103,7 +103,7 @@ async function newOrder(page) {
 
   await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('mock.db')); d.settings.printLimit = { bill: { on: true, max: 4 }, shift: { on: true, max: 2 } }; localStorage.setItem('mock.db', JSON.stringify(d)); });
   await page.goto(`${APP}/shift`); await page.getByText('Prints left: 2').waitFor(); await page.getByTestId('shift-print').click(); await page.getByTestId('close-ask').waitFor(); await page.locator('[role=dialog] .btn-primary').last().click(); await page.waitForTimeout(1200);
-  prints = (await s.log()).filter((x) => x.f === 'print'); assert.ok(prints.at(-1).text.includes('SHIFT') && /Printed by: ramesh/.test(prints.at(-1).text) && /Shift end +\d+:\d\d [AP]M/.test(prints.at(-1).text)); await page.getByText('Prints left: 1').waitFor();
+  prints = (await s.log()).filter((x) => x.f === 'print'); assert.ok(prints.at(-1).text.includes('SHIFT') && /Printed by: Ramesh Kumar/.test(prints.at(-1).text) && /Shift end +\d+ [A-Z][a-z]{2} \d+:\d\d [AP]M/.test(prints.at(-1).text)); await page.getByText('Prints left: 1').waitFor();
   await s.set('fake.printError', 'coverOpen');
   await page.getByTestId('shift-print').click(); await page.getByTestId('printer-help').waitFor();
   assert.match(await page.getByTestId('printer-help').innerText(), /cover/i);

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { nameOf } from '../utils/names';
 import { useSearchParams } from 'react-router';
 import { useI18n } from '../i18n';
 import { useApi } from '../hooks';
@@ -28,7 +29,7 @@ import { shiftCalc, shiftSetup, type ShiftRow } from '../utils/shiftReport';
 import { bizNow, clockStarted, dayOpen, endIn, hotelNow, nextShift, sameShift, waiterShifts } from '../../../functions/src/orders';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../services/api';
-import { clock, inr } from '../utils/format';
+import { dayClock, inr } from '../utils/format';
 import { notePrint, printsLeft, printsUsed } from '../utils/printLimit';
 import type { Order, Settings, ShiftReport } from '../types';
 
@@ -73,7 +74,7 @@ export default function ShiftPage() {
   const now = bizNow(), coming = !!data && !closed && !open && date === now.date && shiftPos(shift) >= shiftPos(now.shift);
   /** The report as it is given now: its time is the shift end (an admin's reprint keeps the end). */
   const closing = (at: Date): ShiftReport => ({ ...data!, endAt: (isAdmin && data!.endAt) || endIn([...(data!.endAt ? [{ at: data!.endAt, by: '' }] : []), { at: at.toISOString(), by: '' }], date, shift, data!.nextStart) });
-  const slip = (at = hotelNow(), printing = false) => (data ? shiftLines(printing ? closing(at) : data, settings, stamp(at), user?.username) : []);
+  const slip = (at = hotelNow(), printing = false) => (data ? shiftLines(printing ? closing(at) : data, settings, stamp(at), nameOf(user?.id, user?.displayName)) : []);
   const lines = slip();
   const calc = data && shiftCalc(data, shiftSetup(settings));
   const after = nextShift(date, shift);
@@ -177,7 +178,7 @@ export default function ShiftPage() {
           <div className="space-y-3 order-2 md:order-1">
             <div className="grid grid-cols-2 gap-2" data-testid="shift-times-real">
               {([['shift.startAt', data.startAt, '🟢'], ['shift.endAt', data.endAt, '🔴']] as const).map(([k, at, icon]) => <div key={k} className="card p-3"><div className="text-sm text-muted"><span aria-hidden>{icon}</span> {t(k)}</div>
-                <div className="font-bold tabular-nums" data-testid={k.replace('.', '-')}>{at ? clock(at, date) : <span className="text-sm font-semibold text-muted">{t(k === 'shift.endAt' ? 'shift.notPrinted' : data.summary.orderCount ? 'shift.startUnknown' : 'shift.noOrderYet')}</span>}</div></div>)}
+                <div className="font-bold tabular-nums" data-testid={k.replace('.', '-')}>{at ? dayClock(at) : <span className="text-sm font-semibold text-muted">{t(k === 'shift.endAt' ? 'shift.notPrinted' : data.summary.orderCount ? 'shift.startUnknown' : 'shift.noOrderYet')}</span>}</div></div>)}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="card p-3"><div className="text-sm text-muted">{t('dash.thalis')}</div><div className="text-2xl font-bold tabular-nums">{data.summary.thaliCount}</div></div>
@@ -186,13 +187,13 @@ export default function ShiftPage() {
               <div className="card p-3"><div className="text-sm text-muted">📱 {t('pay.online')}</div><div className="font-bold text-secondary"><Amount n={data.summary.onlineAmount ?? 0} /></div></div>
             </div>
             {(data.summary.unpaidAmount ?? 0) > 0 && <p className="rounded-xl bg-warning/15 px-3 py-2 text-sm font-semibold">⚠️ {t('shift.unpaid', { amount: inr(data.summary.unpaidAmount ?? 0) })}</p>}
-            {calc && <CashTable calc={calc} summary={data.summary}>{!empty && (isAdmin || open) && <CashAdjust key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
-            {isAdmin && !empty && <UserCounts users={data.summary.byWaiter} />}
+            {calc && <CashTable calc={calc} summary={data.summary}>{!empty && <CashAdjust disabled={!isAdmin && !open} key={`a-${date}-${shift}`} date={date} shift={shift} counted={calc.counted} adjust={calc.adjust} onSaved={() => void reload(true)} />}</CashTable>}
+            {isAdmin && !empty && <UserCounts summary={data.summary} />}
             {left !== null && <p className={`rounded-xl px-3 py-2 text-sm font-semibold ${left ? 'bg-secondary-soft' : 'bg-warning/15'}`} role="status" data-testid="shift-print-left">{left ? `🖨️ ${t('limit.left', { n: left })}` : `🔒 ${t('limit.shiftOver')}`}</p>}
             {isAdmin && (
               <div className="card p-3 text-sm" data-testid="shift-prints">
                 <div className="font-semibold">🖨️ {t('shift.printLog')}</div>
-                {data.prints?.length ? <ul className="mt-1 space-y-0.5 tabular-nums">{[...data.prints].reverse().slice(0, 10).map((p, i) => <li key={i} className="text-muted">{p.kind === 'pdf' ? '📤 PDF · ' : p.kind === 'whatsapp' ? '💬 WhatsApp · ' : ''}<b className="text-ink">{stamp(new Date(p.at))}</b> · {p.by}{p.user ? ` (${p.user})` : ''}</li>)}</ul>
+                {data.prints?.length ? <ul className="mt-1 space-y-0.5 tabular-nums">{[...data.prints].reverse().slice(0, 10).map((p, i) => <li key={i} className="text-muted">{p.kind === 'pdf' ? '📤 PDF · ' : p.kind === 'whatsapp' ? '💬 WhatsApp · ' : ''}<b className="text-ink">{stamp(new Date(p.at))}</b> · {p.by}</li>)}</ul>
                   : <p className="text-muted">{t('shift.notPrinted')}</p>}
               </div>
             )}

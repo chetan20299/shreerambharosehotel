@@ -22,6 +22,7 @@ check Firebase console → Usage after a busy day.
 | v2.23.0: closing a shift whose report came from an older app | 1 per waiter phone every 10 minutes at most (about 150) | 1 per such shift |
 | v2.23.0: orders per user (AC / Non-AC / parcel / extra) | 0 (part of the day record). Once after the update: 1 per bill of today; again at most every 30 minutes while a phone still has an older app | 0 (once: 1) |
 | v2.23.0: expenses listed on the Shift page | the expenses of that day (a few), each time it opens | 0 |
+| v2.23.1: display names (inside the settings document) | 0 extra; once after the update 1 per user, and 1 per open phone when a name changes | 1 per changed name |
 
 Saved: the Shift page no longer loads the payments list for earlier dates, and for the current date it reads only the
 bills of the chosen shift instead of the whole day.

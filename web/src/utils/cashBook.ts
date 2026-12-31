@@ -2,12 +2,13 @@ import { expenseShift, nextShift, shiftPos, summarize, type DaySummary } from '.
 import { shiftCalc, shiftSetup } from './shiftReport';
 import type { Settings } from '../types';
 
-/** One line of the cash book: the "Cash in hand" of a shift report. */
-export interface CashRow { date: string; shift: number; cash: number; note?: string }
-export interface CashBook { month: string; rows: CashRow[]; total: number; /** Month closed by an app without the cash book: its shifts are gone. */ missing?: boolean }
+/** One line of the cash book: the "Cash in hand" of a shift report and what was paid online (missing in months ended before v2.23.1). */
+export interface CashRow { date: string; shift: number; cash: number; online?: number; note?: string }
+export interface CashBook { month: string; rows: CashRow[]; total: number; onlineTotal: number; /** Month closed by an app without the cash book: its shifts are gone. */ missing?: boolean }
 type CashDay = Partial<DaySummary> & { date: string };
 export const cashKey = (date: string, shift: number | string) => `${date}_${shift}`;
 export const cashTotal = (rows: { cash: number }[]) => rows.reduce((s, r) => s + Math.round(r.cash * 100), 0) / 100;
+export const onlineTotal = (rows: { online?: number }[]) => rows.reduce((s, r) => s + Math.round((r.online ?? 0) * 100), 0) / 100;
 
 /**
  * Cash in hand of every shift from day records + entries not closed into them yet, with the same calculation as the shift
@@ -29,6 +30,6 @@ export function cashRows(month: string, days: CashDay[], cash: { date: string; s
   return [...keys].filter((k) => k.startsWith(month)).map((k) => {
     const date = k.slice(0, 10), shift = Number(k.slice(11)), next = nextShift(date, shift), day = byDate.get(date);
     const report = { date, shift, summary: day?.shifts?.[shift] ?? summarize([]), openingCash: opening.get(k) ?? 0, expensesTotal: spent.get(k) ?? 0, nextOpening: kept.has(k) ? null : opening.get(cashKey(next.date, next.shift)) ?? null, cashAdjust: day?.cashAdjust?.[shift] ?? 0 };
-    return { date, shift, cash: shiftCalc(report, setup).final };
+    return { date, shift, cash: shiftCalc(report, setup).final, online: report.summary.onlineAmount ?? 0 };
   }).sort((a, b) => a.date.localeCompare(b.date) || shiftPos(a.shift) - shiftPos(b.shift));
 }
